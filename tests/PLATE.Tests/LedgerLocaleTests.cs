@@ -55,6 +55,19 @@ namespace PLATE.Tests
             }
         }
 
+        /// <summary>
+        /// The organ is printed in red, and "поясница" or "шейный отдел" read as soft
+        /// tissue: the words name the nerve structure, short enough not to widen the
+        /// column past what it already is.
+        /// </summary>
+        [Fact]
+        public void Russian_names_the_spine_zones_as_the_nerve_they_are()
+        {
+            Assert.Equal("поясн. отдел", LedgerLocale.Get("organ.lumbar", "ru"));
+            Assert.Equal("спинной мозг", LedgerLocale.Get("organ.cord", "ru"));
+            Assert.Equal("позвоночник", LedgerLocale.Get("organ.spine", "ru"));
+        }
+
         [Fact]
         public void A_language_without_a_table_reads_english_and_an_unknown_key_reads_itself()
         {

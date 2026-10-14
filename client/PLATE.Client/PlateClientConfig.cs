@@ -484,14 +484,17 @@ namespace PLATE.Client
                 "same segment meets rubble), 'gong' steel only degrades at the edges. " +
                 "Radii and coefficients live in the server config material profiles.");
             OrganZones = Bind(sBal, "Organ zones", true,
-                "Heart, liver and spinal cord as thirds of the torso hitboxes. A channel " +
-                "that runs deeper than half the zone through the heart or the cord is " +
-                "fatal — dealt as damage equal to what the body part had left, never as a " +
-                "scripted kill, so the kill feed, statistics and other mods see an " +
-                "ordinary hit. Also switches bleeding over to anatomy: whether a wound " +
-                "opens an artery is decided by the plane the channel swept and by the " +
-                "vessels where it swept it, instead of by a number attached to the " +
-                "cartridge. Requires Physical damage model.");
+                "Organs placed inside the hitboxes where anatomy puts them: brain, cervical " +
+                "and thoracic cord, heart, liver, spleen, aorta, the femoral and iliac " +
+                "arteries, the lumbar spine. A channel through the brain, the cord or deep " +
+                "enough into the heart is fatal — dealt as damage equal to what the body " +
+                "part had left, never as a scripted kill, so the kill feed, statistics and " +
+                "other mods see an ordinary hit. The liver, spleen and aorta bleed " +
+                "internally; a channel across the femoral or an iliac artery opens it; the " +
+                "lumbar spine paralyses (section 3). Also switches bleeding over to " +
+                "anatomy: whether a wound opens an artery is decided by the plane the " +
+                "channel swept and by the vessels where it swept it, instead of by a number " +
+                "attached to the cartridge. Requires Physical damage model.");
             GrenadeFragmentRange = Bind(sBal, "Grenade fragment range, m", 25f,
                 "Maximum grenade fragment kill range. Vanilla hard-caps it at 5-8 m; " +
                 "real lethal fragments travel tens of meters. Does not stretch blast " +
@@ -1298,11 +1301,12 @@ namespace PLATE.Client
                 new AcceptableValueRange<float>(0.1f, 10f));
 
             PlayerOrganCrits = Bind(sSurv, "Critical organ hits on you", true,
-                "On (the model as designed): a channel through YOUR heart, liver or spinal " +
-                "cord is lethal or nearly so, and brain, jaw and neck carry their vital " +
-                "multipliers. Off: those hits deposit ordinary flesh damage and nothing " +
-                "else — no lethality, no multiplier. Organs still bleed when opened; that " +
-                "is the bleeding chance above, not this.");
+                "On (the model as designed): a channel through YOUR brain, cord or heart is " +
+                "lethal, the liver can be torn loose, and every organ zone carries its " +
+                "severity. Off: those hits deposit ordinary flesh damage and nothing " +
+                "else — no lethality, no multiplier. Organs and arteries still bleed when " +
+                "opened, and the lumbar spine still paralyses if that is on; those are " +
+                "the bleeding chance above and Lumbar paralysis, not this.");
 
             // ===== 8. HUD =====
             HudVisible = Bind(sHud, "Show HUD", true,
