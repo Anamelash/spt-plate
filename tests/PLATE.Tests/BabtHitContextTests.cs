@@ -1,3 +1,4 @@
+using UnityEngine;
 using PLATE.Client.Ballistics;
 using PLATE.Server.Services;
 using Xunit;
@@ -187,6 +188,169 @@ namespace PLATE.Tests
             Assert.True(BabtHitContext.TryPrepare(token, fingerprint, out var chain));
             Assert.Equal(240, chain[0].Impact.OutgoingPrimary.NormalVelocityMps, 6);
             Assert.Equal(240, chain[1].Impact.Incoming.NormalVelocityMps, 6);
+        }
+
+        /// <summary>
+        /// Layer n writes the shot's velocity as `dir * vOut` in single precision; layer
+        /// n+1 reads `magnitude` and `normalized` back. The server's continuity check is
+        /// an identity check, so the round trip has to be undone where it happened.
+        /// </summary>
+        [Fact]
+        public void A_float_round_trip_between_layers_is_snapped_back_to_identity()
+        {
+            var shot = new object();
+            var dir = new Vector3(0.31f, -0.27f, 0.91f).normalized;
+            const float vOut = 238.605f;
+            var velocity = dir * vOut;
+            var readBackDir = velocity.normalized;
+
+            var first = Contact(new object(), "plate", 0.0079);
+            first.Impact.Outcome = BabtTransferModel.Outcome.Pierce;
+            first.OutgoingDirectionX = dir.x;
+            first.OutgoingDirectionY = dir.y;
+            first.OutgoingDirectionZ = dir.z;
+            first.Impact.OutgoingPrimary = new BabtTransferModel.ProjectileState
+            {
+                MassKg = 0.003692,
+                SpeedMps = vOut,
+                NormalVelocityMps = vOut,
+                Provenance = "plate exit",
+                Readiness = BabtModel.Readiness.Provisional,
+            };
+            var second = Contact(new object(), "panel", 0.003692);
+            second.IncomingDirectionX = readBackDir.x;
+            second.IncomingDirectionY = readBackDir.y;
+            second.IncomingDirectionZ = readBackDir.z;
+            second.Impact.Incoming.SpeedMps = velocity.magnitude;
+            second.Impact.Incoming.MassKg = (float)0.003692;
+
+            BabtHitContext.AppendResolved(shot, first);
+            BabtHitContext.AppendResolved(shot, second);
+            var fingerprint = Fingerprint(shot, 1);
+            fingerprint.NormalX = dir.x;
+            fingerprint.NormalY = dir.y;
+            fingerprint.NormalZ = dir.z;
+            var token = BabtHitContext.Activate(shot, fingerprint);
+
+            Assert.True(BabtHitContext.TryPrepare(token, fingerprint, out var chain));
+            Assert.Equal(chain[0].Impact.OutgoingPrimary.MassKg, chain[1].Impact.Incoming.MassKg);
+            Assert.Equal(chain[0].Impact.OutgoingPrimary.SpeedMps, chain[1].Impact.Incoming.SpeedMps);
+            Assert.Equal(chain[0].Impact.OutgoingPrimary.NormalVelocityMps,
+                chain[1].Impact.Incoming.NormalVelocityMps);
+            Assert.Contains("snapped", chain[1].Provenance);
+        }
+
+        [Fact]
+        public void A_real_break_between_layers_is_not_snapped()
+        {
+            var shot = new object();
+            var first = Contact(new object(), "plate", 0.0079);
+            first.Impact.Outcome = BabtTransferModel.Outcome.Pierce;
+            first.OutgoingDirectionZ = 1.0;
+            first.Impact.OutgoingPrimary = new BabtTransferModel.ProjectileState
+            {
+                MassKg = 0.0037,
+                SpeedMps = 240,
+                NormalVelocityMps = 240,
+                Provenance = "plate exit",
+                Readiness = BabtModel.Readiness.Provisional,
+            };
+            var second = Contact(new object(), "panel", 0.0037);
+            second.Impact.Incoming.SpeedMps = 240 * (1 - 1e-3);
+
+            BabtHitContext.AppendResolved(shot, first);
+            BabtHitContext.AppendResolved(shot, second);
+            var fingerprint = Fingerprint(shot, 1);
+            var token = BabtHitContext.Activate(shot, fingerprint);
+
+            Assert.True(BabtHitContext.TryPrepare(token, fingerprint, out var chain));
+            Assert.NotEqual(chain[0].Impact.OutgoingPrimary.SpeedMps,
+                chain[1].Impact.Incoming.SpeedMps);
+            Assert.Contains("real break", chain[1].Provenance);
+        }
+
+        /// <summary>
+        /// The plug is declared co-moving with the primary, so its fate is the primary's:
+        /// out through the next hole at the final exit speed, or kept in the assembly
+        /// with a stopped round. Nothing is left Unknown on an ordinary chain.
+        /// </summary>
+        [Fact]
+        public void An_intermediate_plug_follows_the_primary_out_or_stays_with_it()
+        {
+            var pierced = PlugChain(finalPierce: true);
+            Assert.Equal(BabtTransferModel.AggregateDisposition.LeavesAggregateSystem,
+                pierced[0].Impact.OutgoingSecondaries[0].Disposition);
+            Assert.Equal(201.0, pierced[0].Impact.OutgoingSecondaries[0].SpeedMps, 6);
+            Assert.Equal(BabtTransferModel.AggregateDisposition.LeavesAggregateSystem,
+                pierced[1].Impact.OutgoingSecondaries[0].Disposition);
+
+            var stopped = PlugChain(finalPierce: false);
+            Assert.Equal(BabtTransferModel.AggregateDisposition.RetainedInAggregateConstruction,
+                stopped[0].Impact.OutgoingSecondaries[0].Disposition);
+            Assert.Equal(238.0, stopped[0].Impact.OutgoingSecondaries[0].SpeedMps, 6);
+        }
+
+        private static BabtHitContext.ArmorContactResult[] PlugChain(bool finalPierce)
+        {
+            var shot = new object();
+            var first = Contact(new object(), "plate", 0.0079);
+            first.Impact.Outcome = BabtTransferModel.Outcome.Pierce;
+            first.OutgoingDirectionZ = 1.0;
+            first.Impact.OutgoingPrimary = new BabtTransferModel.ProjectileState
+            {
+                MassKg = 0.0037,
+                SpeedMps = 238,
+                NormalVelocityMps = 238,
+                Provenance = "plate exit",
+                Readiness = BabtModel.Readiness.Provisional,
+            };
+            first.Impact.OutgoingSecondaries = new[]
+            {
+                new BabtTransferModel.OutgoingBody
+                {
+                    Name = "plug",
+                    MassKg = 0.0005,
+                    SpeedMps = 238,
+                    NormalVelocityMps = 238,
+                    Provenance = "co-moving plug",
+                    Readiness = BabtModel.Readiness.Provisional,
+                },
+            };
+            var second = Contact(new object(), "panel", 0.0037);
+            second.Impact.Incoming.SpeedMps = 238;
+            second.Impact.Incoming.NormalVelocityMps = 238;
+            second.OutgoingDirectionZ = 1.0;
+            if (finalPierce)
+            {
+                second.Impact.Outcome = BabtTransferModel.Outcome.Pierce;
+                second.Impact.OutgoingPrimary = new BabtTransferModel.ProjectileState
+                {
+                    MassKg = 0.0037,
+                    SpeedMps = 201,
+                    NormalVelocityMps = 201,
+                    Provenance = "panel exit",
+                    Readiness = BabtModel.Readiness.Provisional,
+                };
+                second.Impact.OutgoingSecondaries = new[]
+                {
+                    new BabtTransferModel.OutgoingBody
+                    {
+                        Name = "panel plug",
+                        MassKg = 0.0002,
+                        SpeedMps = 201,
+                        NormalVelocityMps = 201,
+                        Provenance = "co-moving plug",
+                        Readiness = BabtModel.Readiness.Provisional,
+                    },
+                };
+            }
+
+            BabtHitContext.AppendResolved(shot, first);
+            BabtHitContext.AppendResolved(shot, second);
+            var fingerprint = Fingerprint(shot, 1);
+            var token = BabtHitContext.Activate(shot, fingerprint);
+            Assert.True(BabtHitContext.TryPrepare(token, fingerprint, out var chain));
+            return chain;
         }
 
         private static BabtHitContext.DeliveryFingerprint Fingerprint(object victim,

@@ -188,5 +188,36 @@ namespace PLATE.Tests
 
             Assert.False(ObstaclePatches.TryAnchorDistanceMm(same, wall, 0, out _));
         }
+
+        /// <summary>
+        /// The hit ledger's projectile role, read off the same ancestry: a piece of
+        /// anything that broke up is a fragment however far down the chain; a bullet that
+        /// crossed a wall first is still the bullet arriving, not "the same bullet through
+        /// the body". (The through case needs a body part owned by a player, which the
+        /// test host cannot build; it is the same parent link with a body behind it.)
+        /// </summary>
+        [Fact]
+        public void A_projectile_s_role_comes_from_its_ancestry()
+        {
+            if (Skip) return;
+
+            var first = Node(Collider(), Vector3.zero, null);
+            Assert.Equal(PLATE.Client.Overlay.HitRole.Bullet, OverlayPatches.RoleOf(first, null));
+
+            var wall = Node(Collider(), Vector3.zero, null);
+            wall.BulletState = Shot.EBulletState.DeviationHit;
+            var throughWall = Node(Collider(), Vector3.one, wall);
+            Assert.Equal(PLATE.Client.Overlay.HitRole.Bullet,
+                OverlayPatches.RoleOf(throughWall, null));
+
+            var broke = Node(Collider(), Vector3.zero, null);
+            broke.BulletState = Shot.EBulletState.FragmentationHit;
+            var piece = Node(Collider(), Vector3.one, broke);
+            Assert.Equal(PLATE.Client.Overlay.HitRole.Fragment, OverlayPatches.RoleOf(piece, null));
+
+            var deeper = Node(Collider(), Vector3.one * 2f, piece);
+            piece.BulletState = Shot.EBulletState.DeviationHit;
+            Assert.Equal(PLATE.Client.Overlay.HitRole.Fragment, OverlayPatches.RoleOf(deeper, null));
+        }
     }
 }

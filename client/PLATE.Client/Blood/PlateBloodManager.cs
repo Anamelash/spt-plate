@@ -80,6 +80,42 @@ namespace PLATE.Client.Blood
         /// of the torso, the way it does in the combat mortality data.
         /// </summary>
         public readonly float[] PendingExternalMl = new float[4];
+
+        /// <summary>
+        /// The same frame's external bleeding, kept apart by body part instead. Not derived
+        /// from the regions or they from it: a region comes from the wound's collider when
+        /// it is still remembered (a thigh is junctional, a calf is a limb, both are the
+        /// leg), so neither split can be rebuilt from the other. Both get every millilitre.
+        /// </summary>
+        public readonly float[] PendingExternalByPart = new float[PlateBloodManager.PartSlots];
+
+        /// <summary>
+        /// Blood that actually left the body this raid, by body part — external and
+        /// internal apart. Bookkeeping only: nothing in the model reads it. It is a history,
+        /// so a dressing or a tourniquet stops it growing and never makes it smaller.
+        /// Indexed by <see cref="EBodyPart"/>; Common holds what no part could be named for.
+        /// </summary>
+        public readonly float[] LostExternalMl = new float[PlateBloodManager.PartSlots];
+
+        public readonly float[] LostInternalMl = new float[PlateBloodManager.PartSlots];
+
+        /// <summary>
+        /// Per body part, for the Health tab's blood tooltip — bookkeeping, nothing reads it
+        /// back: blood actually leaving that part, ml/s, smoothed like <see cref="DrainMlSec"/>;
+        /// that rate as it was the last time the part bled; when the part's current bleed
+        /// started and when it last bled (Time.time, -1 = never). A pause longer than
+        /// <see cref="PlateBloodManager.BleedEpisodeGapSec"/> ends a bleed, and the next one
+        /// starts its own clock.
+        /// </summary>
+        public readonly float[] PartRateMlSec = new float[PlateBloodManager.PartSlots];
+
+        public readonly float[] PartRateAtLast = new float[PlateBloodManager.PartSlots];
+        public readonly float[] BleedSince = PlateBloodManager.NeverArray();
+        public readonly float[] BleedLast = PlateBloodManager.NeverArray();
+
+        /// <summary>Scratch for the tick: what each part had lost before this frame.</summary>
+        public readonly float[] LostBefore = new float[PlateBloodManager.PartSlots];
+
         public float LastExternalDrainAt; // to pause passive regeneration
 
         /// <summary>
@@ -119,6 +155,87 @@ namespace PLATE.Client.Blood
     {
         private static readonly Dictionary<string, BloodState> States =
             new Dictionary<string, BloodState>();
+
+        /// <summary>Length of a per-body-part array: every <see cref="EBodyPart"/>, Common included.</summary>
+        internal static readonly int PartSlots = MaxPartValue() + 1;
+
+        private static int MaxPartValue()
+        {
+            var max = 0;
+            foreach (int value in Enum.GetValues(typeof(EBodyPart)))
+            {
+                max = Math.Max(max, value);
+            }
+
+            return max;
+        }
+
+        /// <summary>A timestamp that has not happened.</summary>
+        internal const float Never = -1f;
+
+        /// <summary>
+        /// A part that has not bled for longer than this has stopped bleeding, and its next
+        /// bleed is a new one with its own clock. Longer than the gaps between the bursts
+        /// external bleeding arrives in, shorter than any field treatment takes.
+        /// </summary>
+        internal const float BleedEpisodeGapSec = 3f;
+
+        internal static float[] NeverArray()
+        {
+            var a = new float[PartSlots];
+            for (var i = 0; i < a.Length; i++)
+            {
+                a[i] = Never;
+            }
+
+            return a;
+        }
+
+        /// <summary>
+        /// The per-part view of one tick, for the Health tab's blood tooltip: how fast each
+        /// part is losing blood (what actually left it, smoothed by <paramref name="alpha"/>),
+        /// since when, and the rate it had the last time it bled. Reads only what the drain
+        /// already booked into the per-part losses against <see cref="BloodState.LostBefore"/>,
+        /// so the model is untouched. Free of the clock so it is checked at a desk.
+        /// </summary>
+        internal static void TrackParts(BloodState s, float now, float dt, float alpha)
+        {
+            for (var p = 0; p < PartSlots; p++)
+            {
+                var lost = s.LostExternalMl[p] + s.LostInternalMl[p] - s.LostBefore[p];
+                var instant = dt > 1e-6f ? Mathf.Max(0f, lost) / dt : 0f;
+                s.PartRateMlSec[p] += (instant - s.PartRateMlSec[p]) * alpha;
+
+                if (lost <= 0f)
+                {
+                    continue;
+                }
+
+                if (s.BleedLast[p] < 0f || now - s.BleedLast[p] > BleedEpisodeGapSec)
+                {
+                    s.BleedSince[p] = now;
+                }
+
+                s.BleedLast[p] = now;
+                s.PartRateAtLast[p] = s.PartRateMlSec[p];
+            }
+        }
+
+        /// <summary>What every part has lost so far, for <see cref="TrackParts"/>.</summary>
+        internal static void SnapshotParts(BloodState s)
+        {
+            for (var p = 0; p < PartSlots; p++)
+            {
+                s.LostBefore[p] = s.LostExternalMl[p] + s.LostInternalMl[p];
+            }
+        }
+
+        /// <summary>A body part's slot; anything out of range is booked as unattributed (Common).</summary>
+        internal static int PartSlot(EBodyPart? part)
+        {
+            var i = part.HasValue ? (int)part.Value : (int)EBodyPart.Common;
+            return i >= 0 && i < PartSlots ? i : (int)EBodyPart.Common;
+        }
 
         private static MethodInfo _addTremor;
         private static MethodInfo _addTunnelVision;
@@ -200,7 +317,7 @@ namespace PLATE.Client.Blood
         /// this way the total loss (external + internal) is capped by cardiac output.
         /// </summary>
         public static void QueueExternalDrain(Player player, float ml,
-            Ballistics.BleedRegion region)
+            Ballistics.BleedRegion region, EBodyPart part)
         {
             var s = GetOrCreate(player);
             if (s == null || s.Dead)
@@ -208,9 +325,17 @@ namespace PLATE.Client.Blood
                 return;
             }
 
+            QueueExternal(s, ml, region, part);
+            s.LastExternalDrainAt = Time.time;
+        }
+
+        /// <summary>The bookkeeping half of <see cref="QueueExternalDrain"/>, free of the clock.</summary>
+        internal static void QueueExternal(BloodState s, float ml, Ballistics.BleedRegion region,
+            EBodyPart part)
+        {
             var i = (int)region;
             s.PendingExternalMl[i >= 0 && i < s.PendingExternalMl.Length ? i : 0] += ml;
-            s.LastExternalDrainAt = Time.time;
+            s.PendingExternalByPart[PartSlot(part)] += ml;
         }
 
         /// <summary>
@@ -257,6 +382,10 @@ namespace PLATE.Client.Blood
             };
             s.InternalBleeds.Add(bleed);
             s.InternalMlSec += mlSec;
+
+            // not an effect of the game's, so the hit ledger cannot see it in the effect
+            // list; it reads it from here when this frame's hit lands
+            LedgerSlots.AddEffect(player.ProfileId, HitEffect.InternalBleeding, Time.frameCount);
 
             HitFeed.PushPanel($"{OverlayHud.NameOf(player)} +internal bleeding {bleed} " +
                               $"(total {s.InternalMlSec:0.#} ml/s)");
@@ -532,11 +661,43 @@ namespace PLATE.Client.Blood
         }
 
         /// <summary>
+        /// One frame of blood leaving the body: what the open wounds ask for, what the
+        /// cardiac output lets through, and where it is charged. Free of the clock and the
+        /// config so it can be checked at a desk — the caller hands in the rate multiplier,
+        /// the internal rate it allows, the hypotension factor and the cap.
+        /// </summary>
+        /// <returns>Millilitres that actually left.</returns>
+        internal static float Drain(BloodState s, float mult, float internalMlSec,
+            float selfLimit, float capMl, float dt, float[] drainedByRegion)
+        {
+            // total blood loss per frame is capped by cardiac output (~5 L/min):
+            // no matter how many wounds there are, blood physically cannot drain faster.
+            // The cap is scaled by the same multiplier — otherwise a raised bleed rate
+            // would do nothing for anyone already bleeding at the physiological ceiling
+            var external = 0f;
+            for (var i = 0; i < s.PendingExternalMl.Length; i++)
+            {
+                external += s.PendingExternalMl[i] * mult;
+            }
+
+            var internalMl = internalMlSec * selfLimit * dt;
+            var drain = external + internalMl;
+            var applied = Mathf.Min(drain, capMl);
+            s.Cur = Mathf.Max(0f, s.Cur - applied);
+
+            // What actually came out, charged back to where it came from. Under the cap
+            // every source is throttled equally, so the shares are the shares of the rate.
+            AttributeDrain(s, applied, drain, mult, drainedByRegion);
+            return applied;
+        }
+
+        /// <summary>
         /// Charges the blood that actually came out back to where it came from. Under the
         /// cardiac-output cap every source is throttled by the same factor, so each one's
         /// share of the loss is its share of the rate.
         /// </summary>
-        private static void AttributeDrain(BloodState s, float applied, float wanted, float mult)
+        private static void AttributeDrain(BloodState s, float applied, float wanted, float mult,
+            float[] drainedByRegion)
         {
             var scale = wanted > 1e-6f ? applied / wanted : 0f;
 
@@ -545,8 +706,16 @@ namespace PLATE.Client.Blood
             {
                 var ml = s.PendingExternalMl[i] * mult;
                 externalWanted += ml;
-                DrainedByRegion[i] += ml * scale;
+                drainedByRegion[i] += ml * scale;
                 s.PendingExternalMl[i] = 0f;
+            }
+
+            // the same blood once more, by body part: the regions answer "torso or limb",
+            // these answer "which leg"
+            for (var p = 0; p < s.PendingExternalByPart.Length; p++)
+            {
+                s.LostExternalMl[p] += s.PendingExternalByPart[p] * mult * scale;
+                s.PendingExternalByPart[p] = 0f;
             }
 
             // the internal side arrives as one number; split it across the open bleeds in
@@ -559,8 +728,9 @@ namespace PLATE.Client.Blood
 
             foreach (var bleed in s.InternalBleeds)
             {
-                DrainedByRegion[(int)RegionOf(bleed)] +=
-                    internalApplied * bleed.MlSec / s.InternalMlSec;
+                var share = internalApplied * bleed.MlSec / s.InternalMlSec;
+                drainedByRegion[(int)RegionOf(bleed)] += share;
+                s.LostInternalMl[PartSlot(bleed.Part)] += share;
             }
         }
 
@@ -616,26 +786,9 @@ namespace PLATE.Client.Blood
             // both take effect immediately in F12 instead of after the raid
             var mult = BleedRateMult(s.Player);
             var internalMlSec = InternalAllowed(s.Player) ? s.InternalMlSec * mult : 0f;
-
-            // total blood loss per frame is capped by cardiac output (~5 L/min):
-            // no matter how many wounds there are, blood physically cannot drain faster.
-            // The cap is scaled by the same multiplier — otherwise a raised bleed rate
-            // would do nothing for anyone already bleeding at the physiological ceiling
-            var external = 0f;
-            for (var i = 0; i < s.PendingExternalMl.Length; i++)
-            {
-                external += s.PendingExternalMl[i] * mult;
-            }
-
-            var internalMl = internalMlSec * SelfLimit(s) * dt;
-            var drain = external + internalMl;
-            var cap = PlateClientConfig.CardiacOutputMlSec.Value * mult * dt;
-            var applied = Mathf.Min(drain, cap);
-            s.Cur = Mathf.Max(0f, s.Cur - applied);
-
-            // What actually came out, charged back to where it came from. Under the cap
-            // every source is throttled equally, so the shares are the shares of the rate.
-            AttributeDrain(s, applied, drain, mult);
+            SnapshotParts(s);
+            var applied = Drain(s, mult, internalMlSec, SelfLimit(s),
+                PlateClientConfig.CardiacOutputMlSec.Value * mult * dt, dt, DrainedByRegion);
 
             // The same number as a rate, low-passed for the HUD: external bleeding lands
             // in bursts, and an unsmoothed reading flickers between zero and a spike.
@@ -643,6 +796,7 @@ namespace PLATE.Client.Blood
             var instant = dt > 1e-6f ? applied / dt : 0f;
             var alpha = tau > 1e-3f ? 1f - Mathf.Exp(-dt / tau) : 1f;
             s.DrainMlSec += (instant - s.DrainMlSec) * alpha;
+            TrackParts(s, Time.time, dt, alpha);
 
             // passive regeneration: only after 5+ s with no external drain and no internal bleeding
             if (internalMlSec <= 0f && Time.time - s.LastExternalDrainAt > 5f && s.Cur < s.Max)
@@ -661,6 +815,13 @@ namespace PLATE.Client.Blood
                     s.Dead = true;
                     HitFeed.PushPanel($"{OverlayHud.NameOf(s.Player)} EXSANGUINATED " +
                                       $"({s.Cur:0}/{s.Max:0} ml)");
+                    if (PlateClientConfig.CorpseHealthTab.Value)
+                    {
+                        VictimLedger.MarkExsanguination(s.Player.ProfileId, s.Cur, s.Max);
+                        LedgerDiagnostics.Death(OverlayHud.NameOf(s.Player), s.Player.ProfileId,
+                            "bled out");
+                    }
+
                     s.Player.ActiveHealthController?.Kill(EDamageType.HeavyBleeding);
                     return;
                 }

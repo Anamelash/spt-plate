@@ -61,26 +61,74 @@ shared body response repeatedly.
 ## Impulse-to-motion reduction
 
 The transfer path does not invent a second projectile contact force history. It
-uses an instantaneous impulse approximation and two coupled participating panel
-masses. For local mass `m_l`, remaining mass `m_r`, and spatial mode factor `phi`,
+uses an instantaneous impulse approximation on the construction's two panel
+coordinates, which depend on what the construction is (`BabtModel.KinematicsOf`).
+
+**Rigid constructions** (any metal, brittle or bonded-laminate layer) translate
+and bend in one retained mode, the simply-supported `sin(πx/a)·sin(πy/b)` made
+momentum-free against the translation by subtracting its mean:
 
 ```
-M = m_l + m_r
-mu = m_l*m_r/M
-Q = (m_r/M)*phi*J
-V = J/M
-q_dot = Q/mu
-v_l = V + (m_r/M)*q_dot
-v_r = V - (m_l/M)*q_dot
-E_seed = J^2/(2*M) + Q^2/(2*mu)
+psi' = psi - 4/pi^2                        mean of sin·sin over the span
+mu = (1/4 - 16/pi^4) * M                   generalised mass of psi'
+phi' = phi - 4/pi^2                        shape value at the hit, less the mean
+V = J/M                                    translation
+q_dot = phi'*J/mu                          mode
+E_seed = J^2/(2*M) + mu*q_dot^2/2
+E_seed <= min(E_deposited, J^2/(2*m_zone))  the mode cannot hold more than the
+                                            local zone carried beyond translation
 E_unresolved = E_deposited - E_seed
 ```
 
-At a centered local impulse (`phi=1`), `v_l=J/m_l` and `v_r=0`; a translation-only
-impulse (`phi=0`) moves both masses at `J/M`. Negative unresolved energy is an
-inconsistent reduction, not permission to create energy or tune a damage cap.
-Unresolved armor/projectile dissipation includes mechanisms the existing model
-does not individually identify. It is not measured heat and is not body work.
+The surface at the hit moves at `V + phi'*q_dot`; past the mean of the shape
+(`phi < 4/pi^2`) the mode runs backward and the plate rocks. `m_zone` is the
+stack under the bulge zone `pi*r^2` of the impact spot (each component's areal
+mass times the zone's share of its area), less the known ejecta, plus the
+retained projectile; the kinetic energy it carried beyond the translation that
+the retained mode does not take radiated into modes the reduction does not keep,
+and is unresolved dissipation. A zone that was not resolved is the whole panel
+and caps nothing.
+
+**Woven packages** (soft layers only) have no bending stiffness; their local zone
+is a cone that carries the whole impulse and grows as it deepens:
+
+```
+m_fabric(q) = min((M - m_p)/3, max(m_zone - m_p, rho_A*pi*(r_0 + q*tan(alpha))^2))
+m_c(t)      = max over the run so far of m_fabric(q) + m_p      (state: never shrinks)
+v_c = J/m_c(0),  v_rest = 0
+E_seed = J^2/(2*m_c(0))
+m_c*a_c = F_surface - F_membrane                    forces on the cone it has now
+per step, dm = m_c(new) - m_c(old) > 0:             inelastic merge of fabric at v_rest
+  v_c' = (m_c*v_c + dm*v_rest)/(m_c + dm)           momentum kept exactly
+  E_accretion += m_c*dm/(m_c + dm) * (v_c - v_rest)^2 / 2
+```
+
+`rho_A` is the panel's areal mass (its fabric, without the round), `r_0` the
+bulge radius, `alpha` the pad spread angle of the client config, `m_p` the
+projectile the panel retained — it rides the cone's apex, is counted in `m_zone`
+and `M`, and is not fabric; `(M - m_p)/3` is the generalised mass of the
+paraboloid membrane mode `w = q(1 - r^2/R^2)`, at which the cone is the whole
+panel's mode. The merge is exact for any increment, so accretion needs no step
+bound of its own; the first-order error left is the split between the force step
+and the merge, which the solver-independence tests bound. An accretion drag
+`m_c_dot*q_dot` with the mass a function of depth was tried first: on the
+rebound the cone shed the fabric it had taken up, and the energy of that fabric
+left the ledger — a third of the seed on every pierced soft panel of a raid. A
+cone too light to carry `J` within `E_deposited` is widened to the lightest one
+that does, `m_c = J^2/(2*E_deposited)` (`BabtTransferModel.WidenedLocalMass` at
+`phi = 1`, noted in the provenance); one that would have to exceed the cone's
+cap (`BabtModel.ConeMassCapKg`) is refused. For either kinematics
+`J^2/(2M) > E_deposited` — the whole panel translating cannot carry it — is
+refused as before. Unresolved armor/projectile dissipation includes mechanisms
+the existing model does not individually identify. It is not measured heat and
+is not body work.
+
+The earlier two-mass reduction — the footprint's mass on a spring of the whole
+panel's first-mode stiffness — paired a mass of grams with a stiffness of tens of
+MN/m: a mode of 100 kHz that no plate has, which set the explicit step below what
+the workload ceiling could afford (nine refusals in one raid) and made the force
+on the body a function of the footprint radius knob (×4.6 in body work between a
+20 g and a 500 g zone).
 
 The model then integrates panel motion, elastic/plastic deformation and contact
 with the body, without reintroducing the incoming projectile energy. The full
@@ -100,27 +148,72 @@ projectile energy in armor/projectile mechanisms while passing relatively little
 mechanical energy to the body; a rifle or pistol caliber is not assigned a fixed
 damage tier.
 
-## Game injury adapter
+## Impact spot, pad and deformation injury
 
-Only nonnegative **net work on the body** reaches `BabtInjuryModel`. It reuses the
-existing low-velocity contact-bruise branch of `ClientWoundModel`:
+The modal factor `phi` of the reduction above is no longer a fixed centre hit.
+The hit's position in the plate collider's own frame, over the collider box's
+in-plane half extents, gives the retained shape's value at the hit:
 
 ```
-BABT_HP = W_body_net / Wound.EnergyCapPerHp
+phi = cos(pi*u/2) * cos(pi*v/2),   u, v in [-1, 1]
 ```
 
-The shipped contact scale is 7 J/HP. This is a game-health conversion already used
-by the wound model, not a medical conversion from joules to injury. There is no
-2 HP plateau or fixed 40 HP maximum in this adapter. The computed contact area
-enters the existing Blunt Criterion effects mapping; it is not applied again as
-an energy multiplier. Zero work causes no BABT damage or effects.
+The body behind the spot is found by rays along the plate's **inward normal** (the
+bulge's direction, not the projectile's) from the centre and four rim points of
+the bulge footprint, against the victim's flesh colliders within 0.35 m. The
+share of rays that meet flesh is the coupling `kappa`; the flesh met names the
+body region. `kappa = 0` is a complete zero response, not a refusal. The
+footprint radius is `r = d*calibres + h_stack*tan(alpha)` — bulge radius in
+calibres and pad spread angle from the client config — and the prescribed body
+contact area is `kappa*pi*r^2`. The tangential impulse is not delivered.
 
-For penetration, the wound model receives the residual projectile state and its
-damage is preserved. The adapter adds blunt HP once at the final health call,
-after vanilla absorbed-damage accounting. Existing winded, trauma and blood
-endpoints receive the body response, rather than the projectile's entire lost
-energy. The underlying effects thresholds remain game approximations requiring
-BABT-specific calibration.
+Soft panels behind the plate (woven packs of a material with a crush law in the
+client config) form one equivalent pad in series: thicknesses add, moduli
+combine in series, the weakest plateau and earliest densification govern. The
+panel/body contact law becomes
+
+```
+F = k1*(s - s_crush)                     elastic, until F reaches F_plateau
+F = F_plateau, s_crush advances          crush plateau: pad dissipation
+F += K_contact*(s - eps_d*h)             densification, past eps_d*h
+```
+
+with elastic unloading from the crushed offset and no tension. Pad crush is a
+dissipation term of the closed ledger (`PadDissipationJ`), counted once.
+
+The pad is in series with the body's skin (`k12` of the body chain below), so
+every branch of the law carries the same force as the skin does; a crushed-solid
+pad leaves the skin alone to carry the rest. There is no numerical contact
+stiffness: the earlier penalty spring (`100*K_foundation`) was the stiffest
+element in the system, and the force, the work and the Viscous Criterion all
+scaled with it — three decades of it moved the force on a .408 stop fifty times
+and the work nine times, with no convergence in sight.
+
+`BabtInjuryModel.Deformation` replaces the energy-per-HP adapter for a plate's
+chain (a woven panel's cone is read against the witness below by
+`BabtInjuryModel.Backface`). The solver
+reports the Viscous Criterion `VC = max(v_body * x_body / D)`, the compression
+fraction `C = x_body,max / D` (D = the region's configured depth) and the peak
+force on the body (through the skin, what a pendulum's load cell reads), with
+`x_body` the wall's deflection against the torso plus the skin's own
+compression, what the pendulum's face measures against the spine. Thorax:
+`AIS = 4 * max(VC/1.0, C/0.40)` (VC: Viano & Lau 1988, 25 % AIS 4+; C: Kroell et
+al.). Abdomen: `AIS = 4 * max(VC/1.98, C/0.437, F/6730 N)`, the three criteria
+Viano et al. (1989) correlated their lateral abdominal injuries with at a 25 %
+chance of AIS 4+, force the best of them. Each is capped at the configured AIS
+cap. `HP = k_HP * AIS^2`, the AIS squares the organ zones use. The existing
+effects band (internal bleed, winded) is driven by `AIS/4` laid across
+`BC1..BC2`. Net body work remains a ledger diagnostic. For penetration the blunt
+HP is still added once at the final health call, after vanilla absorbed-damage
+accounting. The pad laws (aramid 5 MPa / 2 MPa / 0.5, UHMWPE pack 8 MPa / 3 MPa /
+0.4) are estimates to be replaced by measurements, and are marked so in their
+provenance. The earlier abdominal criterion — a penalty spring's force divided
+by an impactor face against a 300 kPa estimate — read every abdominal stop of a
+raid as the cap, a 9x18 included.
+
+Simple mode applies one blunt response per hit: with two or more layers in the
+collision, the mean of the per-layer Sturdivan estimates, each from the energy
+that layer actually met.
 
 ## Active construction and body estimates
 
@@ -164,40 +257,143 @@ and prior body work remain in the same trajectory. The energy released by the
 stiffness loss enters the fracture reservoir. This is an ideal-brittle reduction
 using a supplied strain limit, not a prediction of crushing or fragment motion.
 
-The runtime body reductions cover the thorax and abdomen:
+The runtime body is the lumped chain its impact corridors were fitted with:
 
-- Thorax: an estimated anterior mass of 0.45 kg, foundation stiffness 26.3 kN/m
-  and compression damping 525 Ns/m. These adapt a low-speed Lobdell-style chest
-  model to a fixed-foundation reduction; they are not BABT measurements. The
-  underlying lumped chest representation is discussed in the
-  [NHTSA thoracic biofidelity study](https://www-nrd.nhtsa.dot.gov/departments/esv/23rd/files/23ESV-000327.PDF)
-  and the [DOT biomechanical impact-response report](https://www.autosafetyresearch.org/Thor/AATD%20Phase%201%20Task%20B%20Report%20%2C%20Melvin%2C%20Biomechanical%20Impact%20Response%20%26%20Injury%20in%20the%20Auto%20Envronment%2C%20Mar%201985.pdf).
-- Abdomen: stiffness 12.9 kN/m and damping 765 Ns/m are adapted from
-  [Trosseille et al.'s seatbelt-loading experiments](https://pubmed.ncbi.nlm.nih.gov/17096219/).
-  The moving mass is a separate geometric tissue-slab estimate,
-  `rho_tissue*A_contact*h_participating`, not a fitted mass from that experiment.
-  Its depth comes from the caller's body-wall setting, not measured anatomy.
+```
+panel surface --k12 (skin)--> m2 (wall) --[k23 bilinear || c23 comp/ext || kve23-cve23]--> m3 (torso, free)
+F_body = k12 * s_skin                       the force the pendulum's load cell reads
+x_body = (x2 - x3) + F_body/k12             what its face measures against the spine
+```
 
-Direct panel/body contact uses a unilateral numerical penalty spring with
-`K_contact=100*K_foundation` and zero contact dashpot. The approximately 1% added
-series compliance is a numerical approximation, not a measured trauma pad.
-The construction footprint is an estimated effective contact area; the model
-does not resolve an evolving pressure footprint. Head, neck and limb injury
-responses retain the legacy path pending appropriate regional models.
+- Thorax: Lobdell et al. (1973) as reproduced in the DOT AATD reports — `m2`
+  0.45 kg, `k12` 281 kN/m, `k23` 26.3 kN/m doubling past 3.8 cm, `c23` 525 N·s/m
+  in compression and 919 in extension, `kve23` 13.2 kN/m with `cve23` 180 N·s/m,
+  `m3` 27.2 kg. The parameters were fitted to the Kroell 23.4 kg, 15.2 cm
+  pendulum at 4.3–10 m/s ([Schneider et al. 1989, DOT HS 807 511](https://www.autosafetyresearch.org/Thor/Advanced%20ATD%20Thorax%20Interim%20Report%2C%20Schneider%2C%20Design%20Requirements%20%26%20Specifications%2C%20November%201989.pdf));
+  BABT loading is a short-pulse extrapolation of them.
+- Abdomen: the same chain reduced from the AATD idealized abdominal impact
+  response (10 kg rigid 4 × 35 cm bar at 4.3, 6.7 and 12 m/s; Schneider 1989
+  Table 12 and Fig. 46): a 1 kg wall (THUMS front flesh), the thorax skin, the
+  [Trosseille et al.](https://pubmed.ncbi.nlm.nih.gov/17096219/) 12.9 kN/m stage
+  stiffening 6.4-fold past 5 cm (the corridors' 0.83 kN/cm rise), and a
+  309 N·s/m damper — the corridors' plateau force over impactor speed, the same
+  number at all three speeds, so the plateau is viscous. No Maxwell branch.
 
-When a resolved torso/abdomen impact cannot use the full mechanical reduction,
-the active path reports `TRANSFER_ESTIMATE_FALLBACK`. It uses the existing
-material throughput/spread approximation against each contact's own energy
-loss and a bounded aggregate budget. This estimate can accompany a penetrating
-wound, but supplies no measured or predicted BFD. Missing or uncertain outgoing
-material and unknown support state are reported rather than silently called a
-complete mechanical result. Simple retains the old injury scale.
+`tests/PLATE.Server.Tests/BabtAnchorLadderTests.cs` drives each chain with the
+pendulum its corridors came from — the thorax with the Kroell disc at 4.3 and
+6.7 m/s against the union of the Melvin 1988a cadaver corridors and the Neathery
+1974 muscle-adjusted ones (force 1.5–3.3 / 3.0–4.8 kN, total deflection 50–80 /
+75–105 mm), the abdomen with the bar at 4.3, 6.7 and 12 m/s against Table 12's
+plateau ± 2σ plus the drawn stiffening rise — and checks that a halved step and a
+doubled resolution requirement move no criterion by more than a tenth. As
+shipped: thorax 2.39 kN / 58 mm at 4.3 m/s and 3.96 kN / 88 mm at 6.7; abdomen
+within the corridors at all three speeds.
+
+There is no numerical contact stiffness anywhere in the chain. The construction
+footprint is an estimated effective contact area; it picks the pad's crush law
+and the footprint coupling, and the model does not resolve an evolving pressure
+footprint: the profile is the 15 cm impactor's whatever the footprint. Head,
+neck and limb injury responses retain the legacy path pending appropriate
+regional models.
+
+**The witness.** The chain is the body behind a plate — a load the width of the
+pendulum's face. A woven panel's cone (Cone kinematics) is a few centimetres
+wide, and its body is the rigid-plastic witness of the backface-signature
+standard, `BodyProfile.WitnessYieldPressurePa > 0`:
+
+```
+p_y = m*g*h / V_cap(d),  V_cap = pi*d^2*(3R - d)/3     the calibration drop
+r(q) = r_round + q*tan(alpha)                             the cone starts at the round
+V(q) = pi*q*r(q)^2/3                                      the volume a deepening cone displaces
+F_witness = p_y * dV/dq = p_y*pi*(r^2 + 2*q*r*tan(alpha))/3   while q >= q_crater and q_dot > 0, else 0
+q_crater  = max q so far                                  the backface signature
+rest: B <= face; what it carries into the face is the witness's (impulse, 1/2 m v^2)
+E_witness += F_witness * dq                               plastic, into the ledger
+m_c(0) >= J / v_arrival                                   the fabric cannot outrun the round
+```
+
+`m`, `R`, `h`, `d` are the book's `BabtWitness` (NIJ 0101.06 §7.3: 1 kg, 44.5 mm
+sphere, 2 m, 19 mm dent → about 1.1 MPa). The witness charges its pressure per
+volume displaced, so the generalised force on the apex is a third of the base
+area at a fixed radius, not the whole of it. The cone's base is the round's own
+radius (`projectileAreaM2` in `BabtConstructionResolver.TryResolveCoupling`), its
+zone the fabric under the round plus the round the panel kept; the 2.5-calibre
+bulge footprint and the pad spread stay a plate's. A cone the impulse would drive
+faster than the round arrived is widened in the transfer to `J/v_arrival`. The
+witness stores no energy and returns none; the momentum ledger closes on the
+panel plus `FoundationImpulseNs`, the impulse the witness took (the panel bounces
+off it on its membrane, so this can exceed the round's impulse). A witness takes
+no pad. `BackfaceSignatureMm` and `WitnessDissipationJ` report it;
+`ViscousCriterionMps` and the compression fraction stay zero.
+`BabtInjuryModel.Backface` reads the depth linearly against `BABT: witness BFS at
+AIS 1, mm` (29.2, the mean depth of the recreated field cases that bruised) and
+`BABT: witness BFS at AIS 4, mm` (43.6, the mean of those with more, the
+standard's 44 mm limit, a few per cent of lethality in Prather's goats).
+`tests/PLATE.Server.Tests/BabtWitnessTests.cs` closes the drop on itself, fires
+the standard's own shot (9 mm 8.0 g at 436 m/s on a 0.376 kg panel, the class-2
+vests' areal mass → 34 mm, required inside 15–44), presses the raid's panels
+(9x19 at 435 m/s on 0.376 kg → 29 mm; .45 ACP AP at 293 m/s on 0.339 kg →
+35 mm; 5.45 at 197 m/s on 0.15 kg → 17 mm), checks both ledgers and the solver
+independence.
+
+The energy ledger is the acceptance of the transferred integration, and the step
+is the solver's own choice from the stiffness bounds: when the ledger does not
+close at that step — a cone of a gram taking up fabric at a few hundred metres a
+second is first order in the step — the solver doubles its resolution and runs
+again, up to three times within the caller's workload ceiling, and notes the
+refinement in the provenance. A run that still does not close is refused as
+before.
+
+When a resolved impact cannot use the full mechanical reduction, the active
+path delivers **zero** blunt injury and says why: the journal line reads
+`BABT mechanical Extended refused: <reason>; zero BABT delivered`, and the raid
+summary counts refusals by reason (`-- BABT refused: N (...)`). A stopped round
+then keeps no blunt damage at all and a pierced one keeps its residual wound
+unchanged. There is no estimate in between: the previous
+`TRANSFER_ESTIMATE_FALLBACK`, which priced body work as projectile energy loss
+times the vanilla `BluntThroughput`, stood two orders of magnitude above the
+mechanics on the same plates (14–30 % of the energy loss against 0.1 %) and
+inferred from a coefficient what the resolver is forbidden to infer. A refusal
+is a defect with an address — a missing span, a region without a body profile,
+an unmet acceptance criterion — and is fixed where it arises. Simple retains
+the old injury scale.
+
+Four refusals that used to be structural are closed by construction:
+
+- **Integrated hard inserts** (the 6B5 ceramic and titanium fronts, the
+  Kora-Kulon steel front, the UNTAR aluminium front) are vest components in a
+  soft-armour pocket and now receive the pocket's estimated span for any
+  supported form, not only for woven packs; their thickness and backing were
+  already resolved, so the span gives them area and mass.
+- **Chain continuity** is restored where it was lost. Layer n writes the
+  projectile's velocity in single precision and layer n+1 reads it back; the
+  round trip moved states by up to 5.7e-6 relative, and the aggregate's identity
+  check is 1e-9. The incoming state of a following contact is now defined as the
+  preceding outgoing state when they agree within 1e-5; a larger gap is a real
+  break and is still refused.
+- **Intermediate plugs** follow the primary. The existing armour model declares a
+  plug co-moving with the primary, so it leaves the assembly when the primary
+  leaves it, at the primary's final exit speed, and stays in the assembly with a
+  stopped primary. Nothing is left `Unknown` on an ordinary chain.
+- **The horizon is a minimum.** The configured duration is the least the
+  integration runs; past it the run continues until panel/body work is stable
+  by the acceptance criterion (no contact force, the free panel receding, four
+  retained flexural periods without contact) and stops as soon as it is. The
+  caller's step ceiling remains the hard bound and ends in
+  `IncompleteTimeHorizon`. A pierced ceramic's thinned backing rings at a few
+  hundred rad/s and needs 25–55 ms after its last contact; a whole plate
+  settles in some 30 ms instead of being run to 50.
 
 Numerical time steps are selected from an upper bound on tangent stiffness,
 including membrane stiffening at the available seed energy, and the damping
-stability bound. The configured step is a maximum, not an instruction to skip
-resolution checks. Convergence of body work is distinguished from the plate
-coming to rest: free recoil can retain kinetic energy after contact has ended.
+stability bound of the linear dampers (the cone's accretion is an exact merge and
+needs none). The configured step is a
+maximum, not an instruction to skip resolution checks. With the retained mode on
+its own generalised mass and the skin in place of a penalty spring, the stiffest
+period in the system is the plate's own first bending mode — a few kHz — and the
+workload ceiling is a guard, not a cost of doing business. Convergence of body
+work is distinguished from the plate coming to rest: free recoil can retain
+kinetic energy after contact has ended.
 
 ## Projectile-contact research solver
 
@@ -455,10 +651,9 @@ scale. Removing the old floor/cap therefore does not imply every rifle hit must
 exceed 2 HP or every .50 hit must exceed 40 HP: the result follows estimated work
 on the body, with experimental calibration still outstanding.
 
-Full mechanical response remains unavailable for unknown stacks, curved regional
-geometry, and unknown intermediate-secondary fate. Resolved torso/abdomen chains
-can use the labeled, energy-bounded estimate described above. A missing exact
-shot ledger retains the established game armor result. In addition, the late
+Full mechanical response remains unavailable for unknown stacks and curved
+regional geometry; those hits deliver zero blunt injury with a counted reason.
+A missing exact shot ledger retains the established game armor result. In addition, the late
 health-call update does not rewrite the outer `ApplyShot` value copy used by
 vanilla reaction/notification code; health receives the combined damage and the
 PLATE overlay has its own wound/BABT breakdown. These event paths require raid

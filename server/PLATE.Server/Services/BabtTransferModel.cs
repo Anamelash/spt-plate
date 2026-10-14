@@ -7,12 +7,16 @@ namespace PLATE.Server.Services;
 /// has already been decided elsewhere. It never computes a ballistic limit, residual
 /// velocity, armour work or projectile fate.
 ///
-/// The coherent mechanical seed is the impulse response of two orthogonal reduced
-/// coordinates: translation of the participating construction and one flexural mode.
-/// E_translation = J^2/(2 M). For q=x_local-x_rigid, the flexural generalized impulse
-/// is (m_rigid/M) phi J and E_flex=Q_q^2/(2 M_mode). Everything deposited but not
-/// carried by those coordinates remains explicitly unresolved armour/projectile
-/// dissipation. It is not silently called heat, armour work or body work.
+/// The coherent mechanical seed is the impulse response of the construction's two
+/// panel coordinates (<see cref="BabtModel.Kinematics"/>). A rigid construction takes
+/// the impulse J as translation, E = J²/(2M), plus the momentum-free retained mode,
+/// generalised impulse φ'·J on the modal mass μ, capped by what the local zone under
+/// the hit carried beyond translation (the remainder radiated into modes the
+/// reduction does not keep). A woven package takes it as a cone of the local zone's
+/// mass at J/m_c, widened to the lightest cone that fits the deposited energy.
+/// Everything deposited but not carried by those coordinates remains explicitly
+/// unresolved armour/projectile dissipation. It is not silently called heat, armour
+/// work or body work.
 /// </summary>
 public static class BabtTransferModel
 {
@@ -136,10 +140,26 @@ public static class BabtTransferModel
         public double FlexuralMechanicalEnergyJ { get; set; }
         public double MechanicalSeedEnergyJ { get; set; }
         public double UnresolvedArmorProjectileDissipationJ { get; set; }
+        /// <summary>Centre-of-mass velocity of the participating panel, m/s.</summary>
         public double TranslationVelocityMps { get; set; }
+
+        /// <summary>Initial rate of the flexural coordinate: the mode amplitude (plate) or the cone's lead over the rest (package).</summary>
         public double FlexuralVelocityMps { get; set; }
+
+        /// <summary>Initial velocity of the panel surface at the hit (plate) or of the cone (package).</summary>
         public double LocalInitialVelocityMps { get; set; }
+
+        /// <summary>Initial velocity of the centre of mass (plate) or of the rest of the package.</summary>
         public double RigidInitialVelocityMps { get; set; }
+
+        /// <summary>Which panel kinematics the seed was projected on.</summary>
+        public BabtModel.Kinematics Kinematics { get; set; }
+
+        /// <summary>Value of the retained mode shape at the hit, as the coupling gave it.</summary>
+        public double ImpactModeFactor { get; set; }
+
+        /// <summary>The local zone's mass after any widening, kg.</summary>
+        public double LocalZoneMassKg { get; set; }
 
         public double ExistingBarrierWorkJ { get; set; }
         public double EmbeddedProjectileEnergyJ { get; set; }
@@ -219,17 +239,83 @@ public static class BabtTransferModel
                 "Outgoing forward normal momentum exceeds incoming normal momentum.");
 
         var construction = coupling.PostImpactConstruction;
-        var translatingMass = construction.LocalEffectiveMassKg + construction.RigidEffectiveMassKg;
-        var modalMass = construction.LocalEffectiveMassKg * construction.RigidEffectiveMassKg /
-                        translatingMass;
-        // X is the centre-of-mass translation and q = x_local - x_rigid. With
-        // x_local = X + (m_r/M)q, a physical impulse at the retained mode produces
-        // Q_q = (m_r/M) phi J. At phi=1 this reconstructs v_local=J/m_local,
-        // v_rigid=0; at phi=0 the construction translates without flexural velocity.
-        var modalImpulse = construction.RigidEffectiveMassKg / translatingMass *
-                           coupling.ImpactModeFactor * impulse;
-        var translationEnergy = impulse * impulse / (2.0 * translatingMass);
-        var flexuralEnergy = modalImpulse * modalImpulse / (2.0 * modalMass);
+        var totalMass = construction.ParticipatingMassKg;
+
+        // J²/(2M) is the least coherent energy the impulse costs: a panel that cannot
+        // carry it even translating as a whole is an inconsistent reduction, not
+        // permission to create energy
+        var translationEnergy = impulse * impulse / (2.0 * totalMass);
+        if (translationEnergy > deposited + energyTolerance)
+        {
+            return Failure(EvaluationStatus.InconsistentBudget,
+                "The resolved impulse requires more coherent mechanical energy than the projectile deposited, even as a whole-panel translation.");
+        }
+
+        var kinematics = BabtModel.KinematicsOf(construction);
+        var translationVelocity = impulse / totalMass;
+        var zoneNote = "";
+        double flexuralEnergy;
+        double flexuralVelocity;
+        double localVelocity;
+        double rigidVelocity;
+        if (kinematics == BabtModel.Kinematics.PlateMode)
+        {
+            // the momentum-free mode takes the generalised impulse φ'·J on its modal
+            // mass; it cannot hold more than the local zone carried beyond the
+            // translation, nor more than was deposited — the rest radiated into modes
+            // the reduction does not keep
+            var modalMass = BabtModel.ModalMassKg(construction);
+            var modeValue = BabtModel.ModeValue(coupling.ImpactModeFactor);
+            flexuralVelocity = modeValue * impulse / modalMass;
+            flexuralEnergy = 0.5 * modalMass * flexuralVelocity * flexuralVelocity;
+            // a zone that is the whole panel was not resolved and caps nothing
+            var zoneEnergy = construction.LocalZoneMassKg < totalMass
+                ? impulse * impulse / (2.0 * construction.LocalZoneMassKg)
+                : double.PositiveInfinity;
+            var available = Math.Max(0.0, Math.Min(deposited, zoneEnergy) - translationEnergy);
+            if (flexuralEnergy > available + energyTolerance)
+            {
+                var scale = flexuralEnergy > 0 ? Math.Sqrt(available / flexuralEnergy) : 0.0;
+                flexuralVelocity *= scale;
+                zoneNote = "; retained mode capped at the " +
+                           (zoneEnergy < deposited ? "local zone's" : "deposited") + " energy (" +
+                           flexuralEnergy.ToString("0.###") + " J asked, " +
+                           available.ToString("0.###") + " J available)";
+                flexuralEnergy = available;
+            }
+            localVelocity = translationVelocity + modeValue * flexuralVelocity;
+            rigidVelocity = translationVelocity;
+        }
+        else
+        {
+            // the cone carries the whole impulse at J/m_c; too light a zone to hold it
+            // within the deposited energy is widened to the lightest cone that does,
+            // the hinge spread by the stop itself — and the fabric cannot outrun the
+            // round that pushes it, so the cone is at least the mass that carries the
+            // impulse at the round's own arrival speed
+            var widened = WidenedLocalMass(impulse, deposited, totalMass,
+                construction.LocalZoneMassKg, 1.0);
+            var arrival = impact.Incoming.NormalVelocityMps;
+            if (arrival > 0) widened = Math.Max(widened, impulse / arrival);
+            if (widened > construction.LocalZoneMassKg)
+            {
+                if (widened > BabtModel.ConeMassCapKg(construction))
+                {
+                    return Failure(EvaluationStatus.InconsistentBudget,
+                        "The resolved impulse requires more coherent mechanical energy than the projectile deposited, even as the package's whole membrane mode.");
+                }
+                zoneNote = "; cone widened from " + construction.LocalZoneMassKg.ToString("0.####") +
+                           " to " + widened.ToString("0.####") +
+                           " kg to carry the impulse within the deposited energy";
+                construction.LocalZoneMassKg = widened;
+                construction.Provenance += zoneNote;
+            }
+            var coneMass = BabtModel.ConeMassKg(construction, 0.0);
+            localVelocity = impulse / coneMass;
+            rigidVelocity = 0.0;
+            flexuralVelocity = localVelocity;
+            flexuralEnergy = impulse * impulse / (2.0 * coneMass) - translationEnergy;
+        }
         var seed = translationEnergy + flexuralEnergy;
         if (seed > deposited + energyTolerance)
         {
@@ -248,7 +334,7 @@ public static class BabtTransferModel
             Reason = coupling.OutgoingInventoryComplete
                 ? "Closed resolved-impact seed; remaining deposited energy is unresolved armour/projectile dissipation."
                 : "Outgoing armour/projectile inventory is incomplete; deposited energy and impulse are upper bounds.",
-            ProvenanceSummary = impact.Provenance + "; coupling: " + coupling.Provenance,
+            ProvenanceSummary = impact.Provenance + "; coupling: " + coupling.Provenance + zoneNote,
             Outcome = impact.Outcome,
             IncomingEnergyJ = incomingEnergy,
             OutgoingPrimaryEnergyJ = outgoingPrimaryEnergy,
@@ -262,25 +348,44 @@ public static class BabtTransferModel
             FlexuralMechanicalEnergyJ = flexuralEnergy,
             MechanicalSeedEnergyJ = seed,
             UnresolvedArmorProjectileDissipationJ = deposited - seed,
-            TranslationVelocityMps = impulse / translatingMass,
-            FlexuralVelocityMps = modalImpulse / modalMass,
+            TranslationVelocityMps = translationVelocity,
+            FlexuralVelocityMps = flexuralVelocity,
+            LocalInitialVelocityMps = localVelocity,
+            RigidInitialVelocityMps = rigidVelocity,
+            Kinematics = kinematics,
+            ImpactModeFactor = coupling.ImpactModeFactor,
+            LocalZoneMassKg = construction.LocalZoneMassKg,
             ExistingBarrierWorkJ = impact.ExistingBarrierWorkJ,
             EmbeddedProjectileEnergyJ = impact.EmbeddedProjectileEnergyJ,
             FaceWearFraction = impact.FaceWearFraction,
             BackingWearFraction = impact.BackingWearFraction,
         };
-        result.LocalInitialVelocityMps = result.TranslationVelocityMps +
-                                         construction.RigidEffectiveMassKg / translatingMass *
-                                         result.FlexuralVelocityMps;
-        result.RigidInitialVelocityMps = result.TranslationVelocityMps -
-                                         construction.LocalEffectiveMassKg / translatingMass *
-                                         result.FlexuralVelocityMps;
         result.EnergyBalanceErrorJ = outgoingPrimaryEnergy + secondaryEnergy +
                                      result.MechanicalSeedEnergyJ +
                                      result.UnresolvedArmorProjectileDissipationJ - incomingEnergy;
         result.MomentumBalanceErrorNs = outgoingPrimaryMomentum + secondaryMomentum +
                                         result.TransferredNormalImpulseNs - incomingMomentum;
         return result;
+    }
+
+    /// <summary>
+    /// The lightest local mass that carries impulse <paramref name="impulseNs"/> within
+    /// <paramref name="depositedJ"/>: from E_seed = J^2/(2M)(1 + phi^2 (M - m_l)/m_l) = E,
+    /// m_l = M / (1 + (R - 1)/phi^2) with R = 2EM/J^2. Returns the current local mass when
+    /// it already fits (or the mode factor is zero, where the seed does not depend on it).
+    /// </summary>
+    public static double WidenedLocalMass(double impulseNs, double depositedJ, double totalMassKg,
+        double localMassKg, double modeFactor)
+    {
+        if (!(impulseNs > 0) || !(totalMassKg > 0) || !(modeFactor > 0) || !(localMassKg > 0))
+            return localMassKg;
+        var ratio = 2.0 * depositedJ * totalMassKg / (impulseNs * impulseNs);
+        if (ratio < 1.0)
+            return totalMassKg; // not even whole-panel translation fits: the caller refuses
+        var current = 1.0 + modeFactor * modeFactor * (totalMassKg - localMassKg) / localMassKg;
+        if (current <= ratio)
+            return localMassKg;
+        return totalMassKg / (1.0 + (ratio - 1.0) / (modeFactor * modeFactor));
     }
 
     public static Chain EvaluateChain(ResolvedImpact[] impacts, Coupling[] couplings)
@@ -440,7 +545,7 @@ public static class BabtTransferModel
 
         var mechanicalDissipation = response.ContactDissipationJ + response.BodyDissipationJ +
                                     response.StructuralDissipationJ + response.PlasticDissipationJ +
-                                    response.BrittleFractureDissipationJ;
+                                    response.BrittleFractureDissipationJ + response.PadDissipationJ;
         var outgoing = transfer.OutgoingPrimaryEnergyJ + transfer.OutgoingSecondaryEnergyJ;
         var error = outgoing + transfer.UnresolvedArmorProjectileDissipationJ +
                     response.FinalMechanicalEnergyJ + mechanicalDissipation - transfer.IncomingEnergyJ;
@@ -478,10 +583,12 @@ public static class BabtTransferModel
             return "Coupling readiness must be defined.";
         if (String.IsNullOrWhiteSpace(coupling.Provenance))
             return "Coupling provenance is required.";
-        if (!PositiveFinite(coupling.PostImpactConstruction.LocalEffectiveMassKg) ||
-            !PositiveFinite(coupling.PostImpactConstruction.RigidEffectiveMassKg) ||
+        if (!PositiveFinite(coupling.PostImpactConstruction.ParticipatingMassKg) ||
+            !PositiveFinite(coupling.PostImpactConstruction.LocalZoneMassKg) ||
+            coupling.PostImpactConstruction.LocalZoneMassKg >
+            coupling.PostImpactConstruction.ParticipatingMassKg ||
             !UnitInterval(coupling.ImpactModeFactor))
-            return "Post-impact effective masses and impact mode factor are invalid.";
+            return "Post-impact participating/local-zone masses and impact mode factor are invalid.";
         return null!;
     }
 

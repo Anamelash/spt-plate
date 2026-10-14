@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Globalization;
 
 namespace PLATE.Client.Blood
@@ -162,6 +164,67 @@ namespace PLATE.Client.Blood
             }
 
             return lines;
+        }
+
+        /// <summary>
+        /// Blood lost per body part, one line each, in the order the names come in:
+        /// <c>LeftLeg -850 ml (ext 600, int 250)</c>. Parts that lost nothing a whole
+        /// millilitre would show are left out, and so is whichever side of the split is
+        /// zero — a leg that only bled outside reads "(ext 850)".
+        ///
+        /// It is a history, not the current state: a tourniquet stops a line growing and
+        /// never takes it away, which is what makes it worth reading after the fight.
+        ///
+        /// The words are the caller's to give — the ledger's block writes them in the
+        /// client's language and puts the unit in its title, so it passes no
+        /// <paramref name="unit"/>; the numbers stay invariant either way.
+        /// </summary>
+        public static List<string> PartLosses(IReadOnlyList<string> names,
+            IReadOnlyList<float> externalMl, IReadOnlyList<float> internalMl,
+            string extWord = "ext", string intWord = "int", string unit = "ml",
+            string splitSeparator = ", ")
+        {
+            var lines = new List<string>();
+            if (names == null || externalMl == null || internalMl == null)
+            {
+                return lines;
+            }
+
+            var n = Math.Min(names.Count, Math.Min(externalMl.Count, internalMl.Count));
+            for (var i = 0; i < n; i++)
+            {
+                var ext = NonNegative(externalMl[i]);
+                var inner = NonNegative(internalMl[i]);
+                var total = Whole(ext + inner);
+                if (total == "0")
+                {
+                    continue;
+                }
+
+                var split = new List<string>(2);
+                if (Whole(ext) != "0")
+                {
+                    split.Add(extWord + " " + Whole(ext));
+                }
+
+                if (Whole(inner) != "0")
+                {
+                    split.Add(intWord + " " + Whole(inner));
+                }
+
+                lines.Add(names[i] + " -" + total +
+                          (string.IsNullOrEmpty(unit) ? "" : " " + unit) +
+                          (split.Count > 0
+                              ? " (" + string.Join(splitSeparator, split.ToArray()) + ")"
+                              : ""));
+            }
+
+            return lines;
+        }
+
+        private static float NonNegative(float value)
+        {
+            return float.IsNaN(value) || float.IsInfinity(value) || value < 0f ? 0f : value;
         }
 
         /// <summary>Seconds as a countdown: "41s" close in, "2:15" further out.</summary>

@@ -63,7 +63,9 @@ namespace PLATE.Client.Ballistics
             public float BleedMlSec;
         }
 
-        private ZoneMemory[] _zones = new ZoneMemory[8];
+        // one slot per zone kind, and a second bank above them for what a zone does
+        // besides wounding (the lumbar spine's cripple), so neither can shadow the other
+        private ZoneMemory[] _zones = new ZoneMemory[OrganZones.Count * 2];
 
         private bool Valid(int zone) => zone > 0 && zone < _zones.Length;
 

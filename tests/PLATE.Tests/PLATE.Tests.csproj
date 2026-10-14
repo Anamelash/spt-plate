@@ -30,6 +30,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\client\PLATE.Client\PLATE.Client.csproj" />
+    <ProjectReference Include="..\PLATE.Pipeline.Runtime\PLATE.Pipeline.Runtime.csproj" />
   </ItemGroup>
 
   <!-- Game assemblies, same HintPaths as the client. Copied locally here (unlike in

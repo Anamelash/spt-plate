@@ -141,7 +141,13 @@ namespace PLATE.Tests
             BloodPatches.Apply(harmony);
             HealthTabPatch.Apply(harmony);
             CripplePatches.Apply(harmony);
+            OverlayPatches.ApplyCapture(harmony);
             OverlayPatches.Apply(harmony);
+            VictimLedgerPatches.Apply(harmony);
+            // same discipline as the Player targets: the UI widgets' own bodies are
+            // prepared raw first, so the test accepts only what fails without a patch
+            TestHostLimitations.CaptureLedgerUiEvidence();
+            HealthTabExtrasPatches.Apply(harmony);
 
             _applied = harmony;
             return harmony;

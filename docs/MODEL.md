@@ -15,6 +15,7 @@ shipped defaults, not hardcoded truths.
 - [Principle](#principle)
 - [Notation](#notation)
 - [Wound channel](#wound-channel)
+- [Hitbox anatomy](#hitbox-anatomy)
 - [Organs](#organs)
 - [Spread](#spread)
 - [Path through the body](#path-through-the-body)
@@ -223,28 +224,255 @@ negative and the model produces nonsense at the low end.
 
 ### Vital zones
 
-The result is multiplied by a zone factor taken from the collider that was hit,
-not from the body part: brain zones (eyes, parietal, back of head, ears) carry the
-largest multiplier, neck is next, jaw is grievous but survivable. The head is
-several distinct colliders in EFT, and treating them as one is what makes helmet
-and head hits feel arbitrary.
+There is no multiplier by collider type. What makes a head or a neck hit grave is
+the brain or the cord, and those are zones of the body like the heart
+([Organs](#organs)): a round through the face that never reaches the brain's core
+is a face wound, a round through the orbit that does is a brain wound, whichever
+collider either entered. The head is several distinct colliders in EFT, and the
+zones are what keeps helmet and head hits from being arbitrary.
+
+## Hitbox anatomy
+
+EFT's hitboxes are not organs, and nothing in the game says what each one stands
+for. This section is the reading every zone rule in this document is written
+against: which piece of a person each collider represents, and where inside it the
+tissue that decides a wound lies. It is a fundamental part of the model, not an
+implementation detail — a rule that cuts the liver out of a collider that is not
+the abdomen is wrong whatever its arithmetic says.
+
+The geometry is the rig's own, measured in raid (`hitbox-layout.log`, 2026-10-12):
+27 flesh colliders on every character, plus one `ArmorPlateCollider` per plate
+slot. All nominal sizes are in millimetres at unit scale. The frame is the
+character's: *right* is their right.
+
+Two conventions are used below. **"The inner X% of the nominal radius"** is the
+core of the shape, measured from the centre: the outer (100 − X)% is a shell of
+something else, and a projectile is inside the tissue named once it has gone
+deeper than that shell. The brain is the inner 90% of the skull colliders, the
+outer 10% being bone and scalp; the cervical cord is the inner 70% of the neck
+colliders, the outer 30% being muscle and skin. **"A central strip of X% of the
+width"** is a vertical band of that share of the box's nominal width, centred on
+the box.
+
+### Head (body part Head)
+
+| Collider | Shape | Stands for | Rule |
+|---|---|---|---|
+| `ParietalHead` | capsule r 80, length 182 | The skull vault. | Brain in the inner 90% of the radius; the outer 10% is bone and scalp. |
+| `BackHead` | capsule r 80, length 220 | The back of the skull and the top of the spinal cord, down to the cervical spine. | Brain in the inner 90%; the spinal cord in the inner 70%, the outer 30% being muscle and skin. |
+| `Ears` ×2 | box 72 × 71 × 30 | The external ears, standing off the head. | No ballistic meaning: there is no wound worth scoring, and a through shot meets `ParietalHead` or `BackHead` next. Possibly relevant to what a helmet or a headset covers. |
+| `HeadCommon` | sphere r 73 | The face: cheeks, cheekbones, nose, mouth. | — |
+| `Jaw` | sphere r 50 | The chin and the mandible. | — |
+| `Eyes` | capsule r 50, length 129 | Brow ridges, eyes, orbits, cheekbones. | — |
+
+### Neck (body part Chest in the game)
+
+| Collider | Shape | Stands for | Rule |
+|---|---|---|---|
+| `NeckBack` | sphere r 60 | The back of the neck with the cervical spine. | The upper spinal cord in the inner 70% of the radius; the outer 30% is muscle and skin. |
+| `NeckFront` | sphere r 60 | The front of the neck: throat, trachea, the carotid arteries. | — |
+
+### Thorax (body part Chest)
+
+| Collider | Shape | Stands for | Rule |
+|---|---|---|---|
+| `RibcageUp` | box 233 × 194 × 310 | The ribcage. | — |
+| `SpineTop` | box 226 × 17 × 325 | A thin plate over the back of `RibcageUp`. **Not the spine.** | A central strip of 15% of the width is the spinal column. |
+| `LeftSideChestUp`, `RightSideChestUp` | box 89 × 190 × 11 | Thin plates on the sides of the ribcage, marking the armpits. | — |
+
+### Arms (body parts LeftArm, RightArm)
+
+| Collider | Shape | Stands for |
+|---|---|---|
+| `LeftUpperArm`, `RightUpperArm` | capsule r 74, length 297 | The upper arm. |
+| `LeftForearm`, `RightForearm` | capsule r 45, length 290–320 | The forearm. |
+
+### Abdomen (body part Stomach)
+
+| Collider | Shape | Stands for | Rule |
+|---|---|---|---|
+| `LeftSideChestDown`, `RightSideChestDown` | box 223 × 184 × 154 | The left and the right half of the abdomen. | — |
+| `RibcageLow` | box 213 × 28 × 325 | A thin plate in front of the two abdomen boxes. | Its role in the model is undecided. |
+| `Pelvis` | box 200 × 200 × 280 | The pelvis and the lower abdomen. | Interpenetrates the two abdomen boxes by about half their height, so a through shot crosses the same tissue twice: the chord of the first crossing has to be accounted for, or the wound is scored twice. |
+| `PelvisBack` | box 200 × 50 × 280 | A thin plate over the back of `Pelvis`: the buttocks and the lower spine. **Not the cord.** | A central strip of 15% of the width is the lumbar and sacral spine. A hit there must never be an instant death: the cord ends above it, and what a lumbar wound costs is mobility, not life. |
+| `SpineDown` | box 220 × 13 × 325 | A thin plate over the back of the abdomen boxes, between `SpineTop` and `PelvisBack`. **Not the spine.** | The same as `SpineTop`: a central strip of 15% of the width is the spinal column. |
+
+### Legs (body parts LeftLeg, RightLeg)
+
+| Collider | Shape | Stands for |
+|---|---|---|
+| `LeftThigh`, `RightThigh` | capsule r 100, length 480–492 | The thigh, above the knee. |
+| `LeftCalf`, `RightCalf` | capsule r 86–97, length 476–507 | The lower leg, below the knee. |
+
+### Armour plate colliders
+
+These are a separate collider class (`ArmorPlateCollider`), one per
+`EArmorPlateCollider` slot, parented to bones named after the plate model
+(`Plate_Granit_SAPI_back`, `Plate_Korund_chest`, …). The name says which slot the
+fitted plate occupies, not what the plate looks like: a Korund chest slot measured
+the same box, to the millimetre, as a Granit SAPI chest slot. Their geometry is
+universal; only the slot is specific. They reuse flesh collider types and body
+parts (`SpineTop`/Chest, `RibcageUp`/Chest, `RibcageLow`/Stomach), which is why
+they are so easily read as flesh.
+
+| Collider | Shape | Stands for |
+|---|---|---|
+| `SpineTop@Plate_*_back` | box 502 × 100 × 350 | The back plate. Grossly oversized in both area and thickness: the real plate has about half this area around the same centre. The thickness is evidently chosen so that the plate covers the abdomen and pelvis hitboxes in any pose. |
+| `RibcageUp@Plate_*_chest` | box 386 × 93 × 310 | The front plate; the same exaggeration. |
+| `RibcageLow@Plate_*_side_*` | box 223 × 240 × 65 | The side plates; the same exaggeration. |
+
+### Which colliders armour attaches to
+
+Armour reaches a hitbox by one of two mechanisms, and a collider's role follows from
+which one names it. Soft armour — helmets, visors, mandibles, face covers, collars,
+aventails and most panels of a vest — is attached **by collider type**
+(`ArmorColliders.Contains(BodyPartColliderType)`): the collider stays flesh, and the
+same surface serves the armour decision and the chord. Plates are attached **by slot
+mask** on the plate colliders, which are never flesh. The panels of a plate carrier
+are the exception that uses the plate's own mechanism: of the 347 built-in panel
+templates in the SPT 4.1.5 database, 321 are named on flesh types and 26 — the
+front and back panels of the Slick, Tactec, AVS, CPC, Banshee, TV-110/115, A18,
+Strandhogg, MMAC and Stich Defense carriers — are named on the plate slot flag
+itself, so the engine meets them in the same collision as the plate, right after
+it. No template names both lists. Counted over every item template:
+
+| Role | Colliders | Covered by |
+|---|---|---|
+| Armour only (12) | the `Plate_*` slot colliders | plates, and the panels of plate carriers behind them |
+| Flesh only (8) | `LeftForearm`, `RightForearm`, `LeftThigh`, `RightThigh`, `LeftCalf`, `RightCalf`, `LeftSideChestUp`, `RightSideChestUp` | nothing: no armour template names them. The chest's side skins are the flank between armpit and the abdomen's side boxes; the model lets a flank panel named on the latter reach up to them (rule 7 below). |
+| Flesh and soft armour (19) | head: `ParietalHead`, `BackHead`, `Ears`, `Eyes`, `HeadCommon`, `Jaw`; neck: `NeckFront`, `NeckBack`; torso: `RibcageUp`, `RibcageLow`, `SpineTop`, `SpineDown`, `LeftSideChestDown`, `RightSideChestDown`; `Pelvis`, `PelvisBack`; `LeftUpperArm`, `RightUpperArm` | helmets and their side pieces (`Ears` is named only by those), visors (`Eyes`, `HeadCommon`), mandibles (`Jaw`, `NeckFront`), collars and aventails, vest panels, groin panels, shoulder panels |
+
+So the `Ears` boxes exist for armour, not for wounds; a visor or a mandible is the
+armour of the head zones, and a round that defeats it enters `Eyes` or `Jaw` in its
+post-armour state and is then tested against the brain like any other.
+
+### How a hit is computed through these colliders
+
+The rules the implementation follows, numbered so code and tests can cite them.
+
+1. **The entry collider decides armour and nothing else.** A plate collider gives
+   the plate that was struck, the point and the angle on its surface, and the
+   block-or-pierce decision with the projectile's state after it. A flesh collider
+   does the same for the soft armour attached to its type (helmets, visors,
+   mandibles, vest panels are attached by collider type and have no geometry of
+   their own), and is also where the flesh starts. The wound is measured from the
+   **flesh entry**: for a flesh collider the entry itself; for a plate, the first
+   point along the ray where any flesh collider is entered, in whatever body part
+   that flesh belongs to — the back plate hangs over the pelvis, and what it covers
+   there is the abdomen. The gap between a plate and the body is not tissue. A
+   pierced plate with no flesh behind it on the line is no wound.
+2. **The pool is the flesh's.** When the flesh behind a plate belongs to another
+   part than the plate's, the hit is delivered to that part: the body part argument
+   of the engine's `ApplyShot` is rewritten on the way in, so armour, damage,
+   bleeding and the hit ledger all follow.
+3. **The chord** runs from the flesh entry to the farthest exit among the flesh
+   colliders of that part. Plates never count. The part is one solid volume and
+   its thin skins — `SpineTop` over the ribcage, `SpineDown` and `RibcageLow` over
+   the abdomen, `PelvisBack` over the pelvis — are not bodies of their own: a round
+   that enters one of them enters the volume, and its chord runs to the volume's
+   far side.
+4. **Zones are the body's, not the collider's.** The channel, from the flesh entry
+   and for its length within the part's flesh (the chord of rule 3; past it the
+   round is in another part, whose zones its own hit there tests — a channel run
+   on past an arm's 25 mm found the spine 300 mm further along the line), is
+   tested against every zone of the body: the heart
+   (middle third of `RibcageUp`), the liver (upper two thirds of
+   `RightSideChestDown`), the cord (a central strip of 15% of the width of
+   `SpineTop` and `SpineDown`), the lumbar spine (the same strip of `PelvisBack`),
+   the brain (the inner 90% of `ParietalHead` and `BackHead`) and the cervical cord
+   (the inner 70% of `BackHead` and `NeckBack`). Nearest first, so the first lethal
+   one is the one that killed. A lethal zone floors the damage of the pool the
+   wound lands in and, outside the head and chest, continues to the chest as a
+   central wound; a severity multiplier is taken only from zones of that same
+   pool; organ bleeding is charged to the organ's own pool wherever the entry was.
+5. **A continuation inside the same part is not a second wound.** The child the
+   engine spawns when a round leaves one collider and meets another of the same
+   part of the same body — the skin of the back, the pelvis the abdomen boxes
+   overlap — deals no damage, rolls no bleeding and tests no zone: the tissue was
+   paid for at the first entry, and the zones were tested along the part's chord
+   then. The part a hit continues in is the flesh its wound path lands in, not the
+   part the collider is filed under: a round leaving the pelvis into the back
+   plate's box, whose flesh along the shot is the abdomen's, is the same crossing.
+   The armour named on that collider — a back panel, met from inside — still pays
+   its durability (the engine's decision stands), and it loads no body: the round
+   leaves the body through it and pushes it away, so a stop or a pierce from inside
+   is a complete BABT answer of nothing, not a refusal. The hit ledger writes no
+   row for it unless armour was met.
+6. **The panel behind a pierced plate is the second layer, whichever way the
+   template names it** (see above). A panel named on the plate slot is iterated
+   by the engine in the plate's own collision, after the plate, and the model's
+   decision runs for it there with the projectile as the plate left it — mass,
+   calibre, velocity, deformation. A panel named on flesh types would be met by
+   the engine only one collision later, on the flesh collider behind the plate;
+   the model decides it in the plate's collision instead, against the flesh
+   collider the ray enters first and with the same post-plate state, and marks
+   the projectile as having paid it, so the engine's own call for that panel on
+   the next collision decides nothing, blocks nothing and wears nothing. Either
+   way the panel's pierce thins the round before the wound is measured, its
+   block leaves no wound and only its own blunt trauma, and its durability is
+   charged once. The child a pierced plate spawns leaves with the post-armour
+   speed: it is in the gap, the body still ahead of it, and the body's exit is
+   drawn on the flesh collider's own collision.
+7. **A panel protects the face of the torso it is named for.** The engine applies
+   the panel named on whichever collider type the round touched first, and tells
+   the back and the flanks from the front only by the thin skins laid on the
+   volume boxes: `SpineTop` (17 mm) on the back of `RibcageUp`, the side skins
+   (11 mm) on 89 of its 233 mm of height; at the abdomen the volumes are the two
+   side boxes and the skins are `RibcageLow` in front and `SpineDown` behind;
+   `PelvisBack` lies on the pelvis. Whatever enters a volume box past its skins —
+   over the shoulder from behind, through the flank above the side skin, through
+   the bottom — the engine reads as a hit on the box's own type, and the front
+   panel answers a round in the back. Here the **face entered** decides, read from
+   the entry point's position in the box (width and depth; height does not
+   decide — a round through the top face is a front or a back hit by where on the
+   top it came in): the panel type is the skin of that face, as if the skins were
+   complete. What lies on a face is read off the rig itself, from the flesh boxes
+   around the one entered, each measured on its axes (`TorsoFacing.SkinOnFace`):
+   a skin whose near surface sits at the face plane answers for the face (the one
+   covering most of it when several do); a face that another volume of flesh
+   abuts is the middle of the body and no panel lies there (a round entering
+   there came out of the other half); a face that is the body's surface with no
+   skin on it answers to the box's own type. No table of faces exists to drift
+   from the rig. On the rig as it is: `RibcageUp`: front → `RibcageUp`, back →
+   `SpineTop`, flank → `Left/RightSideChestUp`, and since no template names
+   those, the flank panel named on `Left/RightSideChestDown` extends up to the
+   armpit (`FlankFallback`, the one rule about worn items); the abdomen's side
+   boxes: front → `RibcageLow`, back → `SpineDown`, outer flank → themselves,
+   the inner face where the two halves abut → nothing; `Pelvis`: back →
+   `PelvisBack`, every other face → `Pelvis`, as the engine itself reads the
+   groin flap. Skins, capsules and the head answer to their own type. A panel the
+   engine iterated that is not
+   named on the face entered is **not met**: it decides nothing, wears nothing,
+   mitigates nothing; the panel of the face entered that the engine did not
+   iterate is decided the way the panel behind a plate is (rule 6) — against this
+   flesh collider at the entry, paid and worn there. Behind a plate the same rule
+   names the panel of the flesh the ray enters.
 
 ## Organs
 
-There is no heart among BSG's hitboxes, but there are boxes in the right places,
-and an organ is a share of one. The middle third of `RibcageUp` is the heart and
-the mediastinum behind it; the right third of `RibcageLow` is the liver; a thin
-`SpineTop` or `SpineDown` collider is the cord. Lungs get no zone of their own,
-because nearly the whole ribcage is lung and a multiplier on everything is a
+There is no heart among BSG's hitboxes, but there are shapes in the right places,
+and an organ is a share of one. Which collider stands for what is fixed in
+[Hitbox anatomy](#hitbox-anatomy). The middle third of `RibcageUp` is the heart
+and the mediastinum behind it; the upper two thirds of `RightSideChestDown` are
+the liver; a central strip, 15% of the width, of `SpineTop` and `SpineDown` is
+the cord and the same strip of `PelvisBack` the lumbar spine; the inner 90% of
+the skull capsules (`ParietalHead`, `BackHead`) is the brain, the outer 10% being
+bone and scalp; the inner 70% of `BackHead` and of the `NeckBack` sphere is the
+cervical cord, the outer 30% being muscle and skin. Lungs get no zone of their
+own, because nearly the whole ribcage is lung and a multiplier on everything is a
 multiplier on nothing — in the AIS table one lobe of lung *is* the reference the
 other zones are scored against, so it is already there at 1.0.
 
-Which local axis of a box runs across the body is not a constant, so it is
-resolved at the moment of a hit: the axis nearest the character's own up is
+The zones belong to the body, not to the collider that was entered. They are
+built from the body's flesh colliders at the moment of a hit (plate colliders
+never contribute) and the channel is run against all of them from the flesh
+entry, nearest first. Which local axis of a box runs across the body is not a
+constant, so it is resolved then: the axis nearest the character's own up is
 height, the one nearest their right is width, the remainder is depth. The same
 comparison gives the sign, which is what keeps the liver on the body's own right
-when the target turns around. `SpineTop` is two boxes under one name — a 17 mm
-plate and half a metre of upper back — and the thickness tells them apart.
+when the target turns around. The strip of a back skin is cut along its width,
+the liver along the height of its box, a core is the same capsule or sphere with
+a smaller radius.
 
 **Direct hit.** What decides it is how far the channel ran *inside* the zone
 against how deep the zone is:
@@ -255,9 +483,14 @@ path_in_zone > depth_zone / 2
 
 That is the distinction the trauma scales draw: a tangential wound of the
 myocardium that does not breach the endocardium is survivable, a perforated
-ventricle is not. The cord is the exception — 13–17 mm of collider has no
-half-depth to be short of, so anything that comes out the far side has been
-through it.
+ventricle is not. The spine strips are the exception — 13–50 mm of collider has
+no half-depth to be short of, so anything that comes out the far side has been
+through it. The brain has a depth of its own: a channel 20 mm into the core, past
+the skull, is death, and one that stops short earns the brain's severity by how
+far in it got. The cervical cord runs down the middle of its core, so the channel
+has to reach past half the core's span. The lumbar strip is crossed the same way
+the cord is and is **never lethal**: the cord has ended above it, and what a
+crossing costs is both legs, dealt as the game's own fracture.
 
 **Cavity reach.** The channel can miss an organ and the stretch still reach it.
 The cavity radius comes from the energy given up per unit length:
@@ -268,12 +501,18 @@ dE/dx = π · r² · σ
 
 One constant, tied to published gelatin diameters: 7.62×51 lands near 60 mm of
 radius and 9×19 near 30. Overlap is how far that reaches into the zone,
-normalised on the narrowest way across it — the cord is 226 mm wide and 17 mm
-thick, and it is the 17 that a cavity has to sweep to engulf it.
+normalised on the narrowest way across it — the cord's strip is 49 mm wide and
+17 mm thick, and it is the 17 that a cavity has to sweep to engulf it; for a core
+it is the core's radius.
 
 **Severity** comes from the ratio of AIS squares against one lobe of lung: heart
-and mediastinum 2.8, cord 2.3, liver 1.8. Squares, because AIS is an ordinal
-scale and two moderate wounds must stay lighter than one severe.
+and mediastinum 2.8, cord 2.3 (the lumbar spine and the cervical cord the same),
+liver 1.8, brain 3.0 for a channel that stopped short of the lethal depth.
+Squares, because AIS is an ordinal scale and two moderate wounds must stay lighter
+than one severe. A multiplier is applied once per hit, the largest among the zones
+that belong to the pool the wound lands in; a zone of another pool reached along
+the way reports, bleeds and can kill, but does not multiply damage it does not
+own.
 
 **Death is dealt as damage**, never as a scripted kill. A fatal zone raises the
 hit to what the body part had left — a floor, not a replacement, so a category
@@ -322,21 +561,38 @@ tests meaning nothing.
 Damage depends on how much body the projectile actually crossed, so a graze must
 not be a torso hit.
 
-EFT's hitboxes are a mix of volumes and thin plates — measured in game, `SpineTop`
+EFT's hitboxes are a mix of volumes and thin skins — measured in game, `SpineTop`
 is about 17 mm thick and `SideChestUp` about 11 mm, while `HeadCommon` is a sphere
 of 73 mm radius. Using a single collider's thickness therefore gives absurd
-results depending on which plate the ray happened to enter.
+results depending on which skin the ray happened to enter.
 
-Instead the body is treated as solid between its outer surfaces. From the actual
-entry point the model casts back through **every** collider belonging to the same
+Instead the body is treated as solid between its outer surfaces. From the flesh
+entry the model casts back through **every flesh collider** belonging to the same
 body part and takes the farthest exit surface:
 
 ```
-T = distance from entry point to the farthest exit among all colliders of that body part
+T = distance from the flesh entry to the farthest exit among the flesh colliders of that body part
 ```
 
-If the back-ray misses — a tangential clip — the chord falls back to a minimum of
-two calibers rather than to a table of thicknesses: a graze should be a graze.
+Plate colliders never take part: a plate is armour geometry, and it stands
+30–100 mm proud of the body it covers. A hit on a plate is measured from where
+the ray first enters flesh behind it — in whatever part that flesh belongs to —
+and the gap is not tissue (Hitbox anatomy, rule 1). The projectile the engine
+spawns behind a pierced plate is born in that gap and leaves with the speed the
+armour left it, not with a body-exit speed: it has crossed nothing yet. It meets
+the flesh collider as a continuation of the part whose flesh the plate hit was
+measured on (rule 5), deposits nothing there, rolls no second bone, and only then
+is its exit from the body decided. If the back-ray misses — a
+tangential clip — the chord falls back to a minimum of two calibers rather than to
+a table of thicknesses: a graze should be a graze.
+
+The engine spawns a child whenever a round leaves a collider, so a round through
+the pelvis leaves the `Pelvis` box and meets `PelvisBack` as a new hit. That is
+the same tissue twice — the chord above already ran to the far skin — so a
+continuation inside the same part of the same body deals no damage, rolls no
+bleeding and tests no zone; the armour on the collider it meets (a back panel,
+from inside) still pays its durability and loads no body (Hitbox anatomy,
+rule 5).
 
 ## Overpenetration and fragments
 
@@ -927,20 +1183,192 @@ J_normal = p_in_normal - p_out_primary_normal - p_out_secondary_normal
 ```
 
 An estimated reduced armor/body model separates the coherent motion excited by
-that impulse from unresolved armor/projectile dissipation. Net work at the body
-surface drives blunt injury. Returned elastic energy reduces that work, and
-energy retained in armor, damaged projectile material or outgoing ejecta is not
-automatically converted to trauma. Material/construction inputs reuse the
-existing `Plates` and `Materials` data, extended with mechanical properties and
-explicit engineering estimates.
+that impulse from unresolved armor/projectile dissipation. Returned elastic
+energy stays in the ledger, and energy retained in armor, damaged projectile
+material or outgoing ejecta is not converted to trauma. Material/construction
+inputs reuse the existing `Plates` and `Materials` data, extended with
+mechanical properties and explicit engineering estimates.
 
-The health adapter uses the same `E / EnergyCapPerHp` conversion as the existing
-low-velocity contact-bruise branch of the wound model, supplied with **body work**
-instead of incoming projectile energy. This game-health scale is not clinical
-calibration. It has neither a fixed 2 HP floor nor a fixed 40 HP ceiling. For a
-penetrating hit its blunt HP is added once to the residual projectile's wound at
-the health call, after vanilla absorbed-damage accounting. Existing trauma,
-winded and blood systems handle the effects.
+**What the impulse moves.** The panel has two coordinates, and which two depends
+on what it is made of. A **rigid construction** (metal, ceramic, bonded laminate)
+translates as a whole and bends in one retained mode — the simply-supported
+`sin(πx/a)·sin(πy/b)` with its mean `4/π²` subtracted, so that the mode carries
+no momentum of its own and translation and bending are independent. Its
+generalised mass is `μ = (1/4 − 16/π⁴)·M ≈ 0.086·M`; the impulse `J` gives the
+translation `J/M` and the mode `φ'·J/μ` with `φ' = φ − 4/π²`, the shape value at
+the hit less the mean (negative near an edge: the plate rocks). The seed is
+`J²/(2M) + ½·μ·q̇²`, capped at what the **local zone** — the stack under the
+bulge footprint `π·r²` of the impact spot, less the ejecta that left it, plus the
+projectile retained in it — carried beyond the translation, `J²/(2·m_zone)`; the
+remainder radiated into modes the reduction does not keep, and is written off as
+unresolved armour dissipation, never body work. A **woven package** has no
+bending stiffness: its local zone is a **cone** that carries the whole impulse at
+`J/m_cone` and grows as it deepens, its base radius widening by `tan α` of the
+pad spread angle per metre of depth and taking up fabric from the rest of the
+panel. The fabric joins inelastically: it was moving with the rest, it leaves at
+the cone's speed, so momentum is kept exactly and the kinetic energy the merge
+costs — `½·m·Δm/(m+Δm)·(q̇_cone − q̇_rest)²` per increment — is the package's own
+energy absorption, into the ledger. The cone's mass is state, not a function of
+its depth: what it has taken up stays with it on the rebound. A projectile the
+panel retained rides the cone at its apex — it is in the cone's mass and the
+zone's, but it is not fabric, so it neither spreads with the base nor stands in
+for fabric still to be taken up; the fabric grows from the first millimetre of
+depth whatever the round weighs. The cone is restrained by the membrane's cubic
+law and capped at a third of the panel's fabric (plus the rider) — the
+generalised mass of the paraboloid membrane mode, at which the cone is the whole
+panel's mode. A cone too light to carry the impulse within the
+energy the projectile deposited is widened to the lightest one that does,
+`m_c = J²/(2·E_dep)`; an impulse the whole panel cannot carry even translating
+as one, `J²/(2M) > E_dep`, is an inconsistent reduction and is refused. The
+earlier two-mass reduction paired the footprint's mass with the whole panel's
+bending stiffness — a 100 kHz mode that does not exist, which both set the step
+the solver could not afford and made the answer depend on the footprint knob.
+
+**The impact spot.** The reduction keeps one flexural mode of the panel, the
+simply-supported `sin(πx/a)·sin(πy/b)`, and excites it by a modal factor
+`phi` — the value of that shape at the hit. The hit's position across the plate
+collider's own box gives `phi = cos(πu/2)·cos(πv/2)` with `u, v` the in-plane
+coordinates normalised to the box's half extents: one at the centre, zero on an
+edge, where the impulse goes into translating the whole plate (which the carrier
+straps take, not the body). The box is what the engine stopped the round with,
+and twice the real plate's area (Hitbox anatomy); mapping the item's footprint
+onto it is not done. The bulge moves along the plate's **normal**, not along the
+projectile, so what is behind the spot is found by rays along the inward normal
+from the centre and the rim of the bulge footprint: the share of them that meet
+flesh is the coupling `κ` of the footprint to the body, and the flesh they meet
+names the body region — a back plate hanging over the pelvis loads the abdomen,
+and its lower edge below the pelvis loads nothing (`κ = 0`, no blunt injury, a
+complete answer rather than a refusal). The footprint is the bulge on the
+plate's rear, a few calibres wide (`BABT: bulge radius, calibres`), widened at
+the pad's spread angle through everything between the plate and the body, and
+the body-contact area is `κ` times it. The tangential component of the impulse
+is not passed to the body.
+
+**The panel behind the plate as the pad.** Any vest of class 3 and above carries
+a trauma pad in reality; in the model the sewn-in panel (and nothing else, no
+pad entity of its own) plays that part, by two mechanisms. As a woven layer of
+the assembly it stretches under the bulge (the membrane law). As a thickness
+between panel and body it **crushes**: the pad is an elastic / crush-plateau /
+densification law over the contact footprint, in series with the body's own
+skin, with the panel's own thickness, a through-thickness modulus, a plateau
+stress and a densification strain per material (section 4 of the client config,
+engineering estimates to be replaced by measured compression curves). The body
+sees no more than the plateau force until the pad is crushed solid, after which
+the skin alone carries the rest; the work spent crushing is the pad's own
+dissipation in the closed ledger, counted once. A stack of panels is one
+equivalent pad: thicknesses add, moduli combine in series, the weakest plateau
+and the earliest densification govern. A carrier with its soft slot empty has no
+pad and the panel presses on the skin directly.
+
+**The body.** The loaded region is the lumped chain its impact corridors were
+fitted with, and nothing else stands between the panel and it — in particular no
+numerical penalty spring, whose stiffness used to set the force, the work and
+the Viscous Criterion alike (a decade of it moved the force on a .408 stop by
+fifty times and the body work by nine, and the model converged on nothing as it
+stiffened). The chain is Lobdell's: the panel presses through the **skin**
+(`k12`, 281 kN/m) on the **wall** (`m2`, the sternum and what moves with it,
+0.45 kg), which loads the **torso** (`m3`, 27.2 kg, free to recoil) through a
+visco-elastic stage — a spring (`k23`, 26.3 kN/m, doubling past 3.8 cm), a
+damper with different values in compression and extension (`c23`, 525 and
+919 N·s/m) and a Maxwell branch (`kve23` 13.2 kN/m in series with `cve23`
+180 N·s/m). The **abdomen** is the same chain with its own parameters, reduced
+from the AATD idealized abdominal corridors (Melvin et al. 1988, Schneider et
+al. 1989): a 1 kg wall, the thorax skin, Trosseille's 12.9 kN/m stage stiffening
+6.4-fold past 5 cm, and a 309 N·s/m damper — the plateau force of those
+corridors over the impactor's speed, the same number at 4.3, 6.7 and 12 m/s. The
+force on the body is the force through the skin, what a pendulum's load cell
+reads; the body's deflection is the wall against the torso plus the skin's own
+compression, what the pendulum's face measures against the spine. Every number
+is a parameter of the reference book with its source, and the ladder test
+(`BabtAnchorLadderTests`) drives each chain with the pendulum its corridors came
+from — Kroell's 23.4 kg disc at 4.3 and 6.7 m/s, the 10 kg bar at 4.3, 6.7 and
+12 m/s — and refuses any result that moves by more than a tenth when the solver
+is told to step twice as finely. The profile is the 15 cm impactor's: a plate's
+push over its whole face is read on that face, which the deliberately-not-modelled
+list records.
+
+**Two bodies: the body follows the width of the load.** The chain above is the
+body behind a **plate**, which translates into the chest with its whole face —
+the load the pendulum applied and the corridors were drawn for. A **woven
+panel's cone** is a few centimetres wide, and it is nothing of the kind: its few
+grams and the round they stopped, still at a hundred metres a second after a few
+millimetres of cone, would meet a skin as stiff as the pendulum's whole face and
+be read by criteria that measure a chest wall, so the Viscous Criterion read a
+two-centimetre dent as a chest-wall velocity and every pistol round stopped by a
+thin vest as a lethal blow. For a load that narrow there is one published
+witness: the **clay of the backface-signature standard** (Roma Plastilina No. 1
+as NIJ 0101.06 conditions it), the medium soft armour has been judged in since
+the 1970s, chosen because its permanent deformation tracked the gelatin and
+goat-thorax data the standard's limit was drawn from (Hanlon and Gillich 2012).
+It is modelled as what it is, a rigid-plastic medium that charges its **yield
+pressure per volume displaced**: the generalised force on the crater depth is
+`p_y·dV/dq`, and for a cone whose base stays at the face while the apex deepens,
+`V = π·q·r(q)²/3` with `r(q) = r₀ + q·tan α`, so a third of the base area at a
+fixed radius, not the whole of it — the flanks sweep less clay than the apex.
+The force acts while the cone deepens, is nothing while it retreats or until it
+returns to the crater's bottom, and gives nothing back; the rest of the panel lies
+on the witness's face and cannot enter, and whatever it carries into the face —
+impulse and energy — is the witness's. The yield pressure is not a parameter but
+a derivation from the standard's own calibration drop in the reference book
+(`BabtWitness`: a 1 kg, 44.5 mm sphere from 2 m leaves 19 mm): the energy the
+sphere arrived with over the spherical cap it displaced, about 1.1 MPa. **The
+cone starts at the round**, not at a plate's bulge: its base is the round's own
+radius, its mass the fabric under the round plus the round the panel kept, and
+the fabric cannot outrun the round that pushes it — a cone the impulse would
+drive faster than the round arrived is widened to the mass that carries it at
+that speed. The 2.5-calibre bulge footprint stays a plate's: the rear-face bulge
+of a rigid construction and the pad spread behind it. The spread angle is kept
+at the configured 45°, which is also what the craters the standard produces
+look like — 25–40 mm deep and 50–80 mm wide. The crater the cone leaves is the
+**backface signature**; the panel's momentum the witness keeps is the ground's,
+so the momentum ledger closes on the panel plus the impulse the witness took
+(more than the round's when the panel bounces off on its membrane, as a ball
+takes up to twice its own off a wall), and the energy ledger on the plastic
+work done in it. The witness takes no pad: a cone is a soft panel's own, with
+nothing between it and the body. The witness tests (`BabtWitnessTests`) close
+the drop on itself, fire the standard's own 9 mm shot (8.0 g at 436 m/s) at a
+panel of the class-2 vests' areal mass and require the signature inside the
+standard — 34 mm as shipped — press the panels the raids stopped pistol rounds
+on (9x19 at 435 m/s on 0.38 kg: 29 mm; .45 ACP AP at 293 m/s on 0.34 kg: 35 mm;
+5.45 at 197 m/s on 0.15 kg: 17 mm), and refuse a signature that moves when the
+solver is told to step twice as finely.
+
+**Injury from deformation, not from energy.** What the body wall did decides the
+harm. For the chest the solver reports the compression fraction (`C`, body
+deflection over `BABT: chest depth, cm`) and the Viscous Criterion
+(`VC = max(v·C)`, Lau and Viano), and the worse of the two against its AIS 4
+anchor (`BABT: VC at AIS 4, m/s` 1.0, Viano and Lau's 25 % chance of AIS 4+;
+`BABT: chest compression at AIS 4` 0.40, Kroell) gives an estimated AIS. For the
+abdomen the three criteria Viano et al. (1989) correlated their lateral
+abdominal injuries with, each at the value they read as a 25 % chance of AIS 4+:
+the Viscous Criterion (`BABT: abdomen VC at AIS 4, m/s` 1.98), the compression
+over `BABT: abdomen depth, cm` (`BABT: abdomen compression at AIS 4` 0.437) and
+the peak force on the body (`BABT: abdomen force at AIS 4, kN` 6.73 — force was
+the best correlate there), whichever says worse. The force is the force through
+the skin, a quantity of the body chain; the earlier pressure anchor divided a
+penalty spring's force by an impactor face and read every abdominal stop, a
+9x18 included, as the cap. The abdomen here is what the hitboxes make it (Hitbox
+anatomy): the two side boxes, the thin front plate over them, the pelvis and the
+back skins over both. Blunt HP is `BABT: HP per AIS squared` times the AIS
+squared — the same squares the organ zones are scored on (Organs), with 5.3
+putting AIS 4 at a full chest — capped at `BABT: AIS cap`. Net work on the body
+remains in the ledger as the energy control and is no longer the measure of harm.
+For a penetrating hit the blunt HP is added once to the residual projectile's
+wound at the health call, after vanilla absorbed-damage accounting; the existing
+trauma, winded and blood effects read the AIS laid across their band.
+
+**Injury from the backface signature.** Behind a woven panel the crater in the
+witness is read the way the standard and the field read it. The recreation of
+forty-seven field cases of behind-armour blunt trauma (30th International
+Symposium on Ballistics, 2017) put the cases with no more than a bruise at a
+mean depth of 29.2 mm and the cases with more at 43.6 mm — the 44 mm the
+standard limits, where Prather's goat series put a few per cent of lethality
+and no deaths (Hanlon and Gillich 2012). The estimated AIS is linear in the
+depth: `BABT: witness BFS at AIS 1, mm` (29.2) reads as AIS 1, `BABT: witness BFS
+at AIS 4, mm` (43.6) as AIS 4, nothing as nothing, capped at `BABT: AIS cap`, and
+the HP follow the same AIS squares. A 9x19 stopped by a class-2 vest at 29 mm is
+AIS 1, some 5 HP of bruise; the .45 AP at 35 mm AIS 2.2, 26 HP; where the chain
+and its Viscous Criterion read all of them as the cap.
 
 The **Simple** branch retains the previous Blunt Criterion approximation:
 
@@ -960,12 +1388,17 @@ The response is piecewise: below `BC1 = 1.8`, damage is a fixed `2 HP`; between
 not logistically. It is subject to the blood system's eligibility and
 survivability gates. The severe branch adds a stamina penalty; it does not
 calculate a distinct heart or lung lesion. This replaces vanilla blunt damage
-when BABT is enabled and a shot context is available.
+when BABT is enabled and a shot context is available. **One response per hit:**
+when the round went through more than one layer — a plate pierced, the panel
+behind it stopping it — each layer is estimated from the energy it actually met
+the round with, and the blunt HP applied is the mean of the layers, never a sum
+and never twice.
 
 An explicit reference solver with authored contact profiles remains separate from
 the active transfer path. Unsupported geometry, body regions or inconsistent
-physical budgets are reported and follow the documented fallback; an unknown
-profile is not silently represented as a measured product. Neither numerical
+physical budgets deliver zero blunt injury with a diagnostic, counted per raid;
+there is no energy-based estimate in their place, and an unknown profile is not
+silently represented as a measured product. Neither numerical
 conservation tests nor successful integration establish real-product deflection
 or clinical injury accuracy. Equations, provenance, runtime limitations and
 validation are recorded in [BABT.md](BABT.md).
@@ -2023,6 +2456,24 @@ effect is added through the same call the game uses, only without that one guard
 A limb still above zero goes through the game's own path unchanged, so the
 departure is confined to the case the game would have refused.
 
+**The overflow is a rule of the game, not of the body.** Vanilla takes whatever a hit
+carries past what the struck part had left, multiplies it by a factor of the source
+(arms 0.7, legs 1.0, stomach 1.5) and spreads it over every surviving part by maximum,
+each taking 0.7 of its share. No body works like that: a wound does its damage where it
+is, and reaches the rest of the body through blood and through the organs it opened —
+both already modelled here (the internal bleed of a destroyed abdomen, the central wound
+reaching the chest, the organ zones). The spread is therefore a second route to death
+on top of the model's own, and a blacked-out stomach makes it the dominant one: every
+later hit to it lands whole on the head and the limbs, so a body shot nine times in the
+belly died of a head that was never hit. The model neither needs nor replaces the
+spread, so it is a choice rather than a parameter (`Damage overflow`): the game's
+spread, the same spread at a chosen share per source, only into the attached part (arm
+and stomach into the thorax, leg into the stomach; when the stomach is gone, a leg's
+excess either stops there or, as its own mode, goes on to the thorax at both shares, as
+a hit on the gone stomach itself would), only stomach into thorax, or none. A share is what lands in total, so the game's figures read 49, 70 and
+105% and are the defaults. The damage to the struck part itself, and everything the
+model derives from it, is the same in every mode.
+
 Whether it bleeds *badly* is decided by what the channel crossed, not by what was
 fired. A round does not carry a bleeding rate around with it: it cuts whatever was
 in front of it. A channel of diameter `d` over a length `L` sweeps a plane of
@@ -2488,6 +2939,19 @@ third, separate knob.
 
 ## What is deliberately not modelled
 
+- **A body that knows how wide it is being pushed.** The BABT body chains are the
+  15 cm impactor's: their wall mass and stiffness are those under a pendulum
+  face of 177 cm². A hard plate translating into the chest pushes over its whole
+  face, several times that, and is read on the pendulum's face, because no
+  published chain carries an area; the contact area only picks the pad's crush
+  law and the footprint coupling `κ`. A woven panel's cone, a few centimetres
+  wide, is not read on that face at all but in the standard's clay witness
+  (BABT, two bodies) — a witness, not a body: the clay's yield pressure stands
+  in for tissue that is viscous and regional, and the injury it predicts is the
+  standard's correlation of crater depth with field and goat outcomes, not a
+  mechanics of the ribs or the liver behind the crater. Between the two there is
+  no body of intermediate width: a small hard plate is the chain's, a cone the
+  witness's.
 - **A product-validated mechanical replacement for BABT injury.** Extended BABT
   is the default reduced mechanical calculation with explicit applicability limits;
   Simple remains available and retains the established 2/40 HP plateaus. Full
@@ -2501,8 +2965,8 @@ third, separate knob.
   let a player be harder to kill than the physics says: a floor of 1 HP under their
   own head and thorax, a multiplier on the chance a hit on them starts a bleeding,
   a multiplier on the chance a bullet breaks one of their bones, and their own
-  critical organ and vital-zone damage turned off (config section 7, "Player
-  Survivability"), plus arms and legs removed as a route to death for everyone
+  critical organ damage — the lethal zones, the brain and the cord included —
+  turned off (config section 7, "Player Survivability"), plus arms and legs removed as a route to death for everyone
   (section 3, since it changes bots too). Nothing here is derived from
   anything, and none of it is on by default — the defaults leave every formula
   below untouched. They exist because wanting to survive a raid is a
@@ -2518,10 +2982,28 @@ third, separate knob.
   velocity modifier that the item database does not identify as a barrel, a
   device, or anything else — it is left alone and reported rather than clamped on
   a guess.
-- **Organ shape.** The zones are thirds of BSG's boxes, not anatomy: no
-  ellipsoids, no per-organ geometry, and the same organ comes out a different size
-  depending on which of a body part's boxes the bullet went into. The one thing
-  that is resolved properly is which way round a box is.
+- **Organ shape.** The zones are shares of BSG's colliders, not anatomy: a third
+  of a box, a strip of a skin, the core of a capsule — no ellipsoids, no per-organ
+  geometry. They are the body's and are met in order along the channel, so which
+  collider the bullet entered no longer decides which organ it finds, but the
+  organs themselves are only as true as the boxes they are cut from: the heart is
+  a slab the full depth of the chest, the liver a block the full depth of the
+  abdomen, the spine a straight strip.
+- **A panel's own surface.** A panel decided behind a plate (Hitbox anatomy,
+  rule 6) is read at the plate's angle of incidence — the panel is taken to lie
+  against the plate — and its wear spots are recorded on the flesh collider it is
+  named on, where its own direct hits land. Its durability loss is written outside
+  the engine's armour call and so does not appear in the hit ledger's armour
+  column for that hit.
+- **What the impact spot does not resolve.** The plate does not rotate about its
+  support under an off-centre blow (the modal factor covers how much of the bulge
+  mode is excited, not a rocking plate); the stress wave and the early contact
+  phase are still an instantaneous impulse; the body-contact footprint is
+  prescribed from the bulge radius and the pad's spread angle, not solved as a
+  pressure field; the pad's crush law and the AIS anchors are engineering
+  estimates with sources, not measurements of the products in the game; the
+  plate's footprint is read as the collider box the engine stops the round with,
+  which is twice the real plate's area.
 - **A measured bullet length for most cartridges.** The reference book carries one
   where somebody published it, and it wins wherever it exists; everything else
   falls back on mass over calibre at a single lead-ish density, which is right to
@@ -2538,15 +3020,17 @@ third, separate knob.
 - **Bone geometry.** Bone is a probability per collider scaled by energy, not a
   skeleton.
 - **A separate deposit for the flesh behind a pierced plate.** The engine spawns
-  the post-plate projectile inside the torso box the plate collider is embedded
-  in, so its hits on that box arrive at the back face and are discarded wholesale
-  (`ApplyHit` forwards forward hits only — no damage, no armor roll). The wound
-  model therefore prices the whole chord through the body part into the plate
-  hit's own damage — which vanilla zeroes for a pierced plate collider and the
-  mod restores after the vanilla armor call — and the discarded flesh hits stay
-  discarded: applying them too would count the same tissue twice. Every such
-  discard above 1 HP on a live, non-blacked part is called out in the event log
-  with a `!` line, so the bookkeeping is visible rather than assumed.
+  the post-plate projectile two millimetres behind the plate's face, in the gap
+  between plate and body, and it meets the flesh collider on its front face as an
+  ordinary hit. The wound model has already priced the whole chord from the flesh
+  entry into the plate hit's own damage — which vanilla zeroes for a pierced
+  plate collider and the mod restores after the vanilla armour call — so that
+  next hit is a continuation (Hitbox anatomy, rule 5) and deposits nothing:
+  applying it too would count the same tissue twice. Hits that do arrive on a
+  back face — exits — are discarded by the engine itself (`ApplyHit` forwards
+  forward hits only), and every such discard above 1 HP on a live, non-blacked
+  part is called out in the event log with a `!` line, so the bookkeeping is
+  visible rather than assumed.
 - **How many fragments a bullet breaks into.** The engine draws that count, and the
   mass split needs it one call before the count becomes visible — the list of
   fragments is still growing while they are being created. The draw is therefore
@@ -2738,6 +3222,34 @@ third, separate knob.
 - **Sturdivan, Viano & Champion**, *Journal of Trauma* (2004) — the Blunt Criterion
   and injury-risk curves for blunt ballistic chest impact; validated in blunt
   impact research at **Wayne State University** (Bir, Viano).
+- **Lobdell, Kroell, Schneider, Hering & Nahum**, *Impact Response of the Human
+  Thorax* (1973, DOI 10.1007/978-1-4757-1502-6_11) — the lumped thorax chain
+  (skin, sternal mass, bilinear ribcage spring, compression/extension damper,
+  Maxwell branch, torso mass) the BABT body is; its parameters as reproduced in
+  the DOT AATD reports.
+- **Melvin et al.**, *AATD System Technical Characteristics* (1988) and
+  **Schneider, King & Beebe**, *Design Requirements and Specifications:
+  Thorax-Abdomen Development Task*, DOT HS 807 511 (1989) — the Kroell thoracic
+  corridors (23.4 kg disc at 4.3, 6.7 and 10 m/s) and the idealized abdominal
+  impact response (10 kg bar at 4.3, 6.7 and 12 m/s) the BABT body chains are
+  driven with, and the abdominal plateau and stiffening the abdomen chain was
+  reduced from.
+- **Viano, Lau, Asbury, King & Begeman**, *Biomechanics of the human chest,
+  abdomen, and pelvis in lateral impact*, Accident Analysis & Prevention 21
+  (1989) — the abdominal tolerances at a 25 % chance of AIS 4+: VC 1.98 m/s,
+  compression 43.7 %, force 6.73 kN.
+- **NIJ Standard-0101.06**, *Ballistic Resistance of Body Armor* (2008), §7.3 —
+  the backface-signature witness (Roma Plastilina No. 1) and its calibration drop:
+  a 1 kg, 44.5 mm sphere from 2 m leaves 19 ± 2 mm; the 44 mm limit. The witness's
+  yield pressure is derived from the drop.
+- **Hanlon & Gillich**, *Origin of the 44-mm Behind-Armor Blunt Trauma Standard*,
+  Military Medicine 177(3) (2012), DOI 10.7205/MILMED-D-11-00303 — how the clay and
+  the 44 mm limit were drawn from Prather's 1970s goat series (a few per cent of
+  lethality at 44 mm, no deaths from backface effects at that depth).
+- *Behind Armor Blunt Trauma: Recreation of Field Cases for the Assessment of
+  Backface Signature Testing*, 30th International Symposium on Ballistics (2017) —
+  47 recreated field cases: bruising at 29.2 ± 12.4 mm, more severe injuries at
+  43.6 ± 27.3 mm; the two depths the witness's AIS is read between.
 - **Bir**, Wayne State University — thoracic response to less-lethal kinetic
   impacts: the energy band where transient respiratory disruption begins in
   volunteers, the anchor of the winded onset.

@@ -499,8 +499,12 @@ public class ReferenceBook(ISptLogger<ReferenceBook> logger)
     }
 
     /// <summary>
-    /// Lumped mechanical target for one anatomical region. It is separate from armour:
-    /// a helmet and a vest cannot share the old whole-body mass/chest-wall constants.
+    /// Lumped mechanical target for one anatomical region, the chain the impact
+    /// corridors were fitted with: skin stiffness (Lobdell k12) between the loading face
+    /// and the wall mass (m2), a visco-elastic stage (bilinear k23, compression/extension
+    /// c23, Maxwell kve23/cve23) between the wall and a free torso mass (m3). It is
+    /// separate from armour: a helmet and a vest cannot share the old whole-body
+    /// mass/chest-wall constants.
     /// </summary>
     public class BabtBodyProfileRef
     {
@@ -509,16 +513,18 @@ public class ReferenceBook(ISptLogger<ReferenceBook> logger)
 
         /// <summary>Named pad/liner stacks; empty means applicability is not established.</summary>
         public string[] PadKeys { get; set; } = [];
-        public BabtParameterRef EffectiveMassKg { get; set; } = new();
-        public BabtParameterRef ContactStiffnessNPerM { get; set; } = new();
-        public BabtParameterRef ContactDampingNsPerM { get; set; } = new();
-        public BabtParameterRef FoundationStiffnessNPerM { get; set; } = new();
-        public BabtParameterRef FoundationDampingNsPerM { get; set; } = new();
+        public BabtParameterRef WallMassKg { get; set; } = new();
+        public BabtParameterRef SkinStiffnessNPerM { get; set; } = new();
+        public BabtParameterRef StageStiffnessNPerM { get; set; } = new();
+        public BabtParameterRef StageStiffeningDeflectionMm { get; set; } = new();
+        public BabtParameterRef StageStiffeningFactor { get; set; } = new();
+        public BabtParameterRef StageCompressionDampingNsPerM { get; set; } = new();
+        public BabtParameterRef StageExtensionDampingNsPerM { get; set; } = new();
+        public BabtParameterRef ViscoelasticStiffnessNPerM { get; set; } = new();
+        public BabtParameterRef ViscoelasticDampingNsPerM { get; set; } = new();
+        public BabtParameterRef TorsoMassKg { get; set; } = new();
         public BabtParameterRef InitialGapMm { get; set; } = new();
         public BabtParameterRef EffectiveContactAreaM2 { get; set; } = new();
-        /// <summary>Fixed | TissueSlab. TissueSlab resolves mass as rho*A*depth.</summary>
-        public string MassModel { get; set; } = "Fixed";
-        public BabtParameterRef TissueDensityKgM3 { get; set; } = new();
         public string Source { get; set; } = "";
     }
 
@@ -536,6 +542,21 @@ public class ReferenceBook(ISptLogger<ReferenceBook> logger)
         public BabtParameterRef MaximumRelativeEnergyError { get; set; } = new();
         public BabtParameterRef SettledVelocityToleranceMps { get; set; } = new();
         public BabtParameterRef SettledForceToleranceN { get; set; } = new();
+        public string Source { get; set; } = "";
+    }
+
+    /// <summary>
+    /// The rigid-plastic witness the backface-signature standard is written in, as the
+    /// calibration drop that sets its yield pressure: a sphere of this mass and diameter
+    /// dropped from this height leaves this dent. The core derives the pressure; nothing
+    /// here is a tissue property.
+    /// </summary>
+    public class BabtWitnessRef
+    {
+        public BabtParameterRef DropMassKg { get; set; } = new();
+        public BabtParameterRef SphereDiameterMm { get; set; } = new();
+        public BabtParameterRef DropHeightM { get; set; } = new();
+        public BabtParameterRef IndentationMm { get; set; } = new();
         public string Source { get; set; } = "";
     }
 
@@ -650,6 +671,8 @@ public class ReferenceBook(ISptLogger<ReferenceBook> logger)
         public Dictionary<string, BabtBodyProfileRef> BabtBodyProfiles { get; set; } = new();
 
         public BabtNumericsRef BabtNumerics { get; set; } = new();
+
+        public BabtWitnessRef BabtWitness { get; set; } = new();
 
         /// <summary>
         /// Key — the GOST class, "Бр1".."Бр6"; value — every cartridge the standard
@@ -810,6 +833,7 @@ public class ReferenceBook(ISptLogger<ReferenceBook> logger)
         loaded.BabtBodyProfiles ??= new();
         loaded.BabtImpactProfiles ??= new();
         loaded.BabtNumerics ??= new();
+        loaded.BabtWitness ??= new();
 
         AmmoReference? shipped = null;
         AmmoReference Shipped() => shipped ??= Parse(DefaultReferenceJsonc) ?? new AmmoReference();
@@ -867,8 +891,26 @@ public class ReferenceBook(ISptLogger<ReferenceBook> logger)
         Fill(nameof(loaded.BabtImpactProfiles), loaded.BabtImpactProfiles,
             s => s.BabtImpactProfiles);
         FillNumerics(loaded.BabtNumerics, Shipped().BabtNumerics);
+        FillWitness(loaded.BabtWitness, Shipped().BabtWitness);
 
         return filled;
+
+        void FillWitness(BabtWitnessRef into, BabtWitnessRef from)
+        {
+            into.DropMassKg = FillParameter(nameof(BabtWitnessRef.DropMassKg),
+                into.DropMassKg, from.DropMassKg, nameof(loaded.BabtWitness));
+            into.SphereDiameterMm = FillParameter(nameof(BabtWitnessRef.SphereDiameterMm),
+                into.SphereDiameterMm, from.SphereDiameterMm, nameof(loaded.BabtWitness));
+            into.DropHeightM = FillParameter(nameof(BabtWitnessRef.DropHeightM),
+                into.DropHeightM, from.DropHeightM, nameof(loaded.BabtWitness));
+            into.IndentationMm = FillParameter(nameof(BabtWitnessRef.IndentationMm),
+                into.IndentationMm, from.IndentationMm, nameof(loaded.BabtWitness));
+            if (string.IsNullOrWhiteSpace(into.Source) && !string.IsNullOrWhiteSpace(from.Source))
+            {
+                into.Source = from.Source;
+                filled.Add(nameof(loaded.BabtWitness) + "." + nameof(BabtWitnessRef.Source));
+            }
+        }
 
         void FillMechanical(ArmorMaterialRef into, ArmorMaterialRef from)
         {
@@ -2364,38 +2406,63 @@ public class ReferenceBook(ISptLogger<ReferenceBook> logger)
             "SettledForceToleranceN":       { "Value": 1, "Status": "Estimated", "Source": "BABT numerical verification policy: inactive-contact force tolerance" },
             "Source": "engineering integration and acceptance policy reviewed with the reduced BABT solver; these controls are not measured armour or tissue properties"
           },
+          // The witness a woven panel's cone is read against: the rigid-plastic medium of
+          // the backface-signature standard, given as the drop that calibrates it. The
+          // yield pressure follows from the drop (its energy over the cap it displaces);
+          // the standard's own injury reading of the depth lives in the client config.
+          // tests/PLATE.Server.Tests/BabtWitnessTests.cs closes the drop on itself.
+          "BabtWitness": {
+            "DropMassKg":        { "Value": 1.0,  "Status": "Estimated", "Source": "NIJ Standard-0101.06 (2008) §7.3, clay calibration drop: 1000 ± 5 g steel sphere" },
+            "SphereDiameterMm":  { "Value": 44.5, "Status": "Estimated", "Source": "NIJ Standard-0101.06 (2008) §7.3: 44.5 ± 0.5 mm sphere" },
+            "DropHeightM":       { "Value": 2.0,  "Status": "Estimated", "Source": "NIJ Standard-0101.06 (2008) §7.3: dropped from 2.0 m" },
+            "IndentationMm":     { "Value": 19.0, "Status": "Estimated", "Source": "NIJ Standard-0101.06 (2008) §7.3: the conditioned Roma Plastilina No. 1 block must show 19 ± 2 mm; the mean is taken" },
+            "Source": "Roma Plastilina No. 1 as conditioned for NIJ Standard-0101.06 backface-signature testing; chosen in the 1970s Lightweight Soft Body Armor Program because its permanent deformation tracked the gelatin and goat-thorax data the 44 mm limit was drawn from (Hanlon & Gillich, Military Medicine 177(3), 2012, DOI 10.7205/MILMED-D-11-00303); a witness, not a body"
+          },
+          // The loaded body as the lumped chain its impact corridors were fitted with:
+          // skin stiffness between the loading face and the wall mass, a visco-elastic
+          // stage between the wall and a free torso mass. No numerical penalty anywhere:
+          // the force on the body is the force through the skin, what a pendulum's load
+          // cell reads. tests/PLATE.Server.Tests/BabtAnchorLadderTests.cs drives each
+          // profile with the pendulum its corridors came from.
           "BabtBodyProfiles": {
             "Thorax": {
-              "MassModel": "Fixed",
-              "EffectiveMassKg":           { "Value": 0.45, "Status": "Estimated", "Source": "anterior sternum/rib mass m2 reproduced in Melvin et al., Biomechanical Impact Response and Injury in the Automotive Environment, DOT HS 806 921 (1985), https://www.autosafetyresearch.org/Thor/AATD%20Phase%201%20Task%20B%20Report%20%2C%20Melvin%2C%20Biomechanical%20Impact%20Response%20%26%20Injury%20in%20the%20Auto%20Envronment%2C%20Mar%201985.pdf; original Lobdell et al. DOI 10.1007/978-1-4757-1502-6_11; BABT use is a low-speed short-pulse extrapolation" },
-              "ContactStiffnessNPerM":      { "Value": 2630000, "Status": "Estimated", "Source": "numerical penalty contact K=100*26.3 kN/m, adding 0.99% series compliance; it is not a measured carrier/pad stiffness" },
-              "ContactDampingNsPerM":       { "Value": 0, "Status": "Estimated", "Source": "undamped numerical penalty contact; the Lobdell damping remains in the thorax foundation branch" },
-              "FoundationStiffnessNPerM":   { "Value": 26300, "Status": "Estimated", "Source": "initial k23 reproduced in Schneider et al., Advanced Anthropomorphic Test Device Thorax Design Requirements and Specifications (1989), https://www.autosafetyresearch.org/Thor/Advanced%20ATD%20Thorax%20Interim%20Report%2C%20Schneider%2C%20Design%20Requirements%20%26%20Specifications%2C%20November%201989.pdf; original Lobdell et al. DOI 10.1007/978-1-4757-1502-6_11; BABT use is a low-speed short-pulse extrapolation" },
-              "FoundationDampingNsPerM":    { "Value": 525, "Status": "Estimated", "Source": "compression c23=5.25 N s/cm reproduced in Melvin et al., DOT HS 806 921 (1985), https://www.autosafetyresearch.org/Thor/AATD%20Phase%201%20Task%20B%20Report%20%2C%20Melvin%2C%20Biomechanical%20Impact%20Response%20%26%20Injury%20in%20the%20Auto%20Envronment%2C%20Mar%201985.pdf; original Lobdell et al. DOI 10.1007/978-1-4757-1502-6_11; BABT use is a low-speed short-pulse extrapolation" },
-              "InitialGapMm":               { "Value": 0, "Status": "Estimated", "Source": "contacting armour/body reduction; carrier fit and pad gaps are unresolved" },
-              "EffectiveContactAreaM2":     { "Status": "Missing", "Reason": "resolved per construction as an explicit upper-spread footprint estimate" },
-              "Source": "provisional one-mass reduction: anterior m2 moves against a fixed spine-side foundation; secondary Lobdell/Viano parameter reproduction, low-speed short-pulse extrapolation; bilinear and viscoelastic branches are outside this profile"
+              "WallMassKg":                     { "Value": 0.45, "Status": "Estimated", "Source": "Lobdell et al. 1973 m2 (sternum and the chest wall moving with it), reproduced in Melvin et al., DOT HS 806 921 (1985), https://www.autosafetyresearch.org/Thor/AATD%20Phase%201%20Task%20B%20Report%20%2C%20Melvin%2C%20Biomechanical%20Impact%20Response%20%26%20Injury%20in%20the%20Auto%20Envronment%2C%20Mar%201985.pdf; original DOI 10.1007/978-1-4757-1502-6_11" },
+              "SkinStiffnessNPerM":             { "Value": 281000, "Status": "Estimated", "Source": "Lobdell et al. 1973 k12, the thorax skin/flesh between the impactor and the sternal mass (topology reproduced in the IFSTTAR/Toyota THOR abdomen prototype thesis, Fig. 3.4a, and in Kent et al. 2004); the commonly quoted 281 is read as N/mm: the Kroell corridors rise to their plateau within about a centimetre (Melvin et al. 1988a, Fig. 5), which a 281 N/cm skin could not do" },
+              "StageStiffnessNPerM":            { "Value": 26300, "Status": "Estimated", "Source": "Lobdell et al. 1973 initial k23 = 263 N/cm, reproduced in Schneider et al., Design Requirements and Specifications: Thorax-Abdomen Development Task, DOT HS 807 511 (1989), https://www.autosafetyresearch.org/Thor/Advanced%20ATD%20Thorax%20Interim%20Report%2C%20Schneider%2C%20Design%20Requirements%20%26%20Specifications%2C%20November%201989.pdf" },
+              "StageStiffeningDeflectionMm":    { "Value": 38, "Status": "Estimated", "Source": "Lobdell et al. 1973 bilinear k23: the stiffness doubles once the relative deflection exceeds 3.8 cm (as reproduced in the Stuhmiller thorax model, Stottmeister et al. 2020, DOI 10.1007/s42452-020-03834-4); the same 3.8 cm marks the plateau end in Melvin et al. 1988a, Fig. 7" },
+              "StageStiffeningFactor":          { "Value": 2, "Status": "Estimated", "Source": "Lobdell et al. 1973: k23 doubles beyond the stiffening deflection" },
+              "StageCompressionDampingNsPerM":  { "Value": 525, "Status": "Estimated", "Source": "Lobdell et al. 1973 c23 in compression = 5.25 N s/cm, reproduced in Melvin et al., DOT HS 806 921 (1985); Melvin et al. 1988a fit the Kroell data with C = 5.45 N s/cm (Schneider 1989, Table 6)" },
+              "StageExtensionDampingNsPerM":    { "Value": 919, "Status": "Estimated", "Source": "Lobdell et al. 1973 c23 in extension = 9.19 N s/cm, the velocity-orientation dependence that models the force decay (Stottmeister et al. 2020, eq. 19)" },
+              "ViscoelasticStiffnessNPerM":     { "Value": 13200, "Status": "Estimated", "Source": "Lobdell et al. 1973 kve23 = 132 N/cm, the Maxwell branch in parallel with k23/c23" },
+              "ViscoelasticDampingNsPerM":      { "Value": 180, "Status": "Estimated", "Source": "Lobdell et al. 1973 cve23 = 1.8 N s/cm, the damper in series with kve23" },
+              "TorsoMassKg":                    { "Value": 27.2, "Status": "Estimated", "Source": "Lobdell et al. 1973 m3, the thoracic mass behind the stage, free to recoil as the seated cadavers were" },
+              "InitialGapMm":                   { "Value": 0, "Status": "Estimated", "Source": "contacting armour/body reduction; carrier fit and pad gaps are unresolved" },
+              "EffectiveContactAreaM2":         { "Status": "Missing", "Reason": "resolved per construction as an explicit upper-spread footprint estimate" },
+              "Source": "Lobdell et al. 1973 lumped thorax (m2, k12, bilinear k23, c23 compression/extension, kve23/cve23, m3) as reproduced in the DOT AATD reports; the parameters were fitted to the Kroell 23.4 kg, 15.2 cm pendulum at 4.3-10 m/s, and BABT loading is a short-pulse extrapolation of them"
             },
             "Abdomen": {
-              "MassModel": "TissueSlab",
-              "EffectiveMassKg":           { "Status": "Missing", "Reason": "computed as tissue density times resolved area times runtime participating depth" },
-              "TissueDensityKgM3":          { "Value": 1000, "Status": "Estimated", "Source": "water-density soft-tissue engineering approximation; exact abdominal composition is not resolved" },
-              "ContactStiffnessNPerM":      { "Value": 1290000, "Status": "Estimated", "Source": "numerical penalty contact K=100*12.9 kN/m, adding 0.99% series compliance; it is not a measured carrier/pad stiffness" },
-              "ContactDampingNsPerM":       { "Value": 0, "Status": "Estimated", "Source": "undamped numerical penalty contact; abdominal damping remains in the foundation branch" },
-              "FoundationStiffnessNPerM":   { "Value": 12900, "Status": "Estimated", "Source": "Trosseille et al., Abdominal Response to High-Speed Seatbelt Loading, Stapp 46 (2002), DOI 10.4271/2002-22-0004, abstract https://pubmed.ncbi.nlm.nih.gov/17096219/; use under a plate footprint is an engineering extrapolation from belt loading" },
-              "FoundationDampingNsPerM":    { "Value": 765, "Status": "Estimated", "Source": "Trosseille et al., Abdominal Response to High-Speed Seatbelt Loading, Stapp 46 (2002), DOI 10.4271/2002-22-0004, abstract https://pubmed.ncbi.nlm.nih.gov/17096219/; use under a plate footprint is an engineering extrapolation from belt loading" },
-              "InitialGapMm":               { "Value": 0, "Status": "Estimated", "Source": "contacting armour/body reduction; carrier fit and pad gaps are unresolved" },
-              "EffectiveContactAreaM2":     { "Status": "Missing", "Reason": "resolved per construction as an explicit upper-spread footprint estimate" },
-              "Source": "provisional tissue-slab mass plus Trosseille spring-damper abdomen reduction"
+              "WallMassKg":                     { "Value": 1.0, "Status": "Estimated", "Source": "front flesh of the abdomen measured on the THUMS model, 0.92 kg, used as 1 kg in the IFSTTAR/Toyota THOR abdomen prototype thesis, section 3.2.1.5.1" },
+              "SkinStiffnessNPerM":             { "Value": 281000, "Status": "Estimated", "Source": "the thorax skin (Lobdell k12) reused: the abdominal corridors' apparent initial stiffness (0.67-1.86 kN/cm, Schneider 1989 Table 12) is the slope of the whole viscous response, not a series compliance, and no separate abdominal skin stiffness is published" },
+              "StageStiffnessNPerM":            { "Value": 12900, "Status": "Estimated", "Source": "Trosseille et al., Abdominal Response to High-Speed Seatbelt Loading, Stapp 46 (2002), DOI 10.4271/2002-22-0004, abstract https://pubmed.ncbi.nlm.nih.gov/17096219/: the quasi-static abdominal stiffness under the plateau" },
+              "StageStiffeningDeflectionMm":    { "Value": 50, "Status": "Estimated", "Source": "end of the plateau of the AATD idealized abdominal corridors, 4.3-7.3 cm across 4.3-12 m/s (Schneider 1989 Table 12, d_PF); a rate-independent middle value" },
+              "StageStiffeningFactor":          { "Value": 6.4, "Status": "Estimated", "Source": "the post-plateau rise of the AATD idealized abdominal corridors, 0.83 kN/cm (Schneider 1989 Fig. 46, 3.71 kN at 7.25 cm to 6.9 kN at 11 cm), over the 12.9 kN/m quasi-static stage" },
+              "StageCompressionDampingNsPerM":  { "Value": 309, "Status": "Estimated", "Source": "plateau force over impactor velocity of the AATD idealized abdominal corridors, 1.33/4.3, 2.07/6.7 and 3.71/12 kN per m/s, all 309 N s/m (Schneider 1989 Table 12): the plateau is viscous" },
+              "StageExtensionDampingNsPerM":    { "Value": 309, "Status": "Estimated", "Source": "no extension data for the abdomen; the compression value is kept (the hysteresis ratio of 75-85 % in Schneider 1989 section B1.2.1 is not resolved into a separate rebound damper)" },
+              "ViscoelasticStiffnessNPerM":     { "Value": 0, "Status": "Estimated", "Source": "no Maxwell branch: the abdominal corridors are reproduced by the viscous plateau and the stiffening spring alone" },
+              "ViscoelasticDampingNsPerM":      { "Value": 0, "Status": "Estimated", "Source": "no Maxwell branch" },
+              "TorsoMassKg":                    { "Value": 27.2, "Status": "Estimated", "Source": "the thoracic effective mass of Lobdell et al. 1973 reused as the torso behind the abdominal wall; the abdominal corridors were measured on free seated cadavers of about this effective mass" },
+              "InitialGapMm":                   { "Value": 0, "Status": "Estimated", "Source": "contacting armour/body reduction; carrier fit and pad gaps are unresolved" },
+              "EffectiveContactAreaM2":         { "Status": "Missing", "Reason": "resolved per construction as an explicit upper-spread footprint estimate" },
+              "Source": "the Lobdell chain with abdominal parameters reduced from the AATD idealized abdominal impact response (Melvin et al. 1988a, 10 kg rigid bar 4 by 35 cm at 4.3/6.7/12 m/s, Schneider 1989 Table 12 and Fig. 46) and Trosseille 2002; BABT loading is a short-pulse extrapolation of them"
             },
             "Head": {
-              "EffectiveMassKg":           { "Status": "Missing", "Reason": "a thorax or whole-body mass cannot be applied to a helmet" },
-              "ContactStiffnessNPerM":      { "Status": "Missing", "Reason": "no validated helmet-pad-head force/deflection curve" },
-              "ContactDampingNsPerM":       { "Status": "Missing", "Reason": "no validated helmet-pad-head force/deflection curve" },
-              "FoundationStiffnessNPerM":   { "Status": "Missing", "Reason": "no validated head-neck support reduction" },
-              "FoundationDampingNsPerM":    { "Status": "Missing", "Reason": "no validated head-neck support reduction" },
-              "InitialGapMm":               { "Status": "Missing", "Reason": "depends on the suspension and pad stack" },
-              "EffectiveContactAreaM2":     { "Status": "Missing", "Reason": "must come from the liner pressure field" },
+              "WallMassKg":                     { "Status": "Missing", "Reason": "a thorax or whole-body mass cannot be applied to a helmet" },
+              "SkinStiffnessNPerM":             { "Status": "Missing", "Reason": "no validated helmet-pad-head force/deflection curve" },
+              "StageStiffnessNPerM":            { "Status": "Missing", "Reason": "no validated head-neck support reduction" },
+              "StageCompressionDampingNsPerM":  { "Status": "Missing", "Reason": "no validated head-neck support reduction" },
+              "TorsoMassKg":                    { "Status": "Missing", "Reason": "no validated head-neck support reduction" },
+              "InitialGapMm":                   { "Status": "Missing", "Reason": "depends on the suspension and pad stack" },
+              "EffectiveContactAreaM2":         { "Status": "Missing", "Reason": "must come from the liner pressure field" },
               "Source": "diagnostic gap register"
             }
           },
@@ -2497,7 +2564,14 @@ public class ReferenceBook(ISptLogger<ReferenceBook> logger)
           //    and provisional thorax/abdomen impedance reductions gained explicit
           //    Estimated provenance; penetration thicknesses and strengths are unchanged
           // 23: ChargeG, the propellant mass of the rounds that publish one, for recoil
-          "Version": 23
+          // 24: the BABT body profiles are the lumped chain their impact corridors were
+          //    fitted with (Lobdell k12/m2/k23/c23/kve23/cve23/m3 for the thorax, the
+          //    AATD idealized abdominal corridors for the abdomen) in place of a
+          //    numerical penalty contact whose stiffness set the answer
+          // 25: BabtWitness, the backface-signature standard's clay as its calibration
+          //    drop: the body a woven panel's cone is read against, where the pendulum
+          //    chain's face-wide skin and criteria do not apply
+          "Version": 25
         }
         """;
 }

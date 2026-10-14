@@ -72,7 +72,7 @@ namespace PLATE.Tests
                 Assert.True(scenario.Response.BodyNetWorkJ <=
                             scenario.Transfer.MechanicalSeedEnergyJ * 1.011);
                 Assert.True(scenario.Response.IntegrationSteps >= 1 &&
-                            scenario.Response.IntegrationSteps <= 20000, state);
+                            scenario.Response.IntegrationSteps <= 60000, state);
                 Assert.Equal(0.05, scenario.Response.SimulatedDurationS, 9);
                 Assert.True(scenario.Closed.IsValid, scenario.Closed.Reason);
                 Assert.InRange(Math.Abs(scenario.Closed.EnergyBalanceErrorJ), 0,
@@ -219,7 +219,7 @@ namespace PLATE.Tests
             var construction = ResolveConstruction(plate, damage, out var coupling);
             var area = construction.WidthM * construction.HeightM;
             Assert.True(BabtConstructionResolver.TryResolveBody(BodyProfiles(), region,
-                area, 0.08, out var body, out var bodyDiagnostic), bodyDiagnostic);
+                area, out var body, out var bodyDiagnostic), bodyDiagnostic);
             var transfer = BabtTransferModel.Evaluate(hit, coupling);
             var response = BabtModel.EvaluateTransferred(construction, transfer, body,
                 numerics ?? Numerics(2e-5));
@@ -440,28 +440,8 @@ namespace PLATE.Tests
         {
             return new Dictionary<string, AmmoDataCache.BabtBodyProfile>
             {
-                ["Thorax"] = new AmmoDataCache.BabtBodyProfile
-                {
-                    MassModel = "Fixed",
-                    EffectiveMassKg = Estimated(0.45),
-                    ContactStiffnessNPerM = Estimated(2630000),
-                    ContactDampingNsPerM = Estimated(0),
-                    FoundationStiffnessNPerM = Estimated(26300),
-                    FoundationDampingNsPerM = Estimated(525),
-                    InitialGapMm = Estimated(0),
-                    Source = "shipped provisional Lobdell reduction",
-                },
-                ["Abdomen"] = new AmmoDataCache.BabtBodyProfile
-                {
-                    MassModel = "TissueSlab",
-                    TissueDensityKgM3 = Estimated(1000),
-                    ContactStiffnessNPerM = Estimated(1290000),
-                    ContactDampingNsPerM = Estimated(0),
-                    FoundationStiffnessNPerM = Estimated(12900),
-                    FoundationDampingNsPerM = Estimated(765),
-                    InitialGapMm = Estimated(0),
-                    Source = "shipped provisional Trosseille reduction",
-                },
+                ["Thorax"] = BabtConstructionResolverTests.EngineeringThorax(),
+                ["Abdomen"] = BabtConstructionResolverTests.EngineeringAbdomen(),
             };
         }
 

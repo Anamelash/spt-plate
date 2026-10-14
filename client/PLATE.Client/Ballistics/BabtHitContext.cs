@@ -113,6 +113,16 @@ namespace PLATE.Client.Ballistics
         private static readonly ConditionalWeakTable<object, ShotRecord>.CreateValueCallback
             NewRecord = _ => new ShotRecord();
 
+        /// <summary>
+        /// How far a float round trip may move a state before it stops being the same
+        /// state. Layer n writes the shot's velocity as `dir * vOut` in single precision
+        /// and layer n+1 reads back `magnitude` and `normalized`; measured over 500 random
+        /// directions and speeds the relative discrepancy reached 5.7e-6. The server's
+        /// continuity check (BabtTransferModel.SameState) is 1e-9 and is meant to be:
+        /// it tests identity, so identity is restored here, where it was lost.
+        /// </summary>
+        internal const double FloatRoundTripTolerance = 1e-5;
+
         /// <summary>Appends one completed armour decision in traversal order.</summary>
         internal static void AppendResolved(object shot, ArmorContactResult contact)
         {
@@ -130,8 +140,59 @@ namespace PLATE.Client.Ballistics
                 Invalidate(record);
             }
 
+            if (record.Contacts.Count > 0)
+            {
+                SnapToPrecedingOutgoing(record.Contacts[record.Contacts.Count - 1], contact);
+            }
+
             contact.DecisionOrdinal = record.Contacts.Count;
             record.Contacts.Add(contact);
+        }
+
+        /// <summary>
+        /// The state entering this contact IS the state leaving the preceding one — the
+        /// same projectile, no collision in between — so within a float round trip the
+        /// incoming is defined as that outgoing rather than re-read from the shot. A
+        /// larger gap is a real break (something changed the projectile between the
+        /// layers) and is left for the continuity check to refuse.
+        /// </summary>
+        private static void SnapToPrecedingOutgoing(ArmorContactResult previous,
+            ArmorContactResult contact)
+        {
+            var from = previous?.Impact?.OutgoingPrimary;
+            var to = contact.Impact?.Incoming;
+            if (from == null || to == null ||
+                previous.Impact.Outcome != BabtTransferModel.Outcome.Pierce)
+            {
+                return;
+            }
+
+            var dm = Relative(from.MassKg, to.MassKg);
+            var dv = Relative(from.SpeedMps, to.SpeedMps);
+            var dd = Math.Max(Math.Abs(previous.OutgoingDirectionX - contact.IncomingDirectionX),
+                Math.Max(Math.Abs(previous.OutgoingDirectionY - contact.IncomingDirectionY),
+                    Math.Abs(previous.OutgoingDirectionZ - contact.IncomingDirectionZ)));
+            var worst = Math.Max(dm, Math.Max(dv, dd));
+            if (worst > FloatRoundTripTolerance)
+            {
+                contact.Provenance += "; incoming differs from the preceding outgoing by " +
+                                      worst.ToString("G3") + " (relative), left as a real break";
+                return;
+            }
+
+            to.MassKg = from.MassKg;
+            to.SpeedMps = from.SpeedMps;
+            to.NormalVelocityMps = from.NormalVelocityMps;
+            contact.IncomingDirectionX = previous.OutgoingDirectionX;
+            contact.IncomingDirectionY = previous.OutgoingDirectionY;
+            contact.IncomingDirectionZ = previous.OutgoingDirectionZ;
+            contact.Provenance += "; incoming snapped to the preceding outgoing (float round-trip delta " +
+                                  worst.ToString("G3") + ")";
+        }
+
+        private static double Relative(double a, double b)
+        {
+            return Math.Abs(a - b) / Math.Max(1e-12, Math.Max(Math.Abs(a), Math.Abs(b)));
         }
 
         /// <summary>
@@ -152,26 +213,65 @@ namespace PLATE.Client.Ballistics
             record.Consumed = false;
 
             ProjectOntoDeliveryNormal(record, fingerprint);
+            ResolveSecondaryFates(record);
+            return new Token(record, record.Generation, fingerprint);
+        }
 
-            // A co-moving plug from the final armor decision leaves the resolved
-            // armor stack. A plug from an earlier component enters another component,
-            // but the current ballistic path does not track its terminal fate; keep it
-            // Unknown so the aggregate cannot apply an overstated body response.
-            for (var n = 0; n < record.Contacts.Count; n++)
+        /// <summary>
+        /// Where the plugs go. The existing armour model declares a plug co-moving with
+        /// the primary — same speed, same direction — and its fate follows from that:
+        /// it rides through the hole the primary punches in the next layer and leaves
+        /// the assembly exactly when the primary leaves it, at the primary's final exit
+        /// speed; a stopped primary keeps its plug in the assembly with it. The plug of
+        /// the final decision leaves at its own stated speed, as before.
+        /// </summary>
+        private static void ResolveSecondaryFates(ShotRecord record)
+        {
+            var last = record.Contacts.Count - 1;
+            if (last < 0)
+            {
+                return;
+            }
+
+            var final = record.Contacts[last];
+            var pierced = final.Impact?.Outcome == BabtTransferModel.Outcome.Pierce;
+            var exitSpeed = final.Impact?.OutgoingPrimary?.SpeedMps ?? 0.0;
+            var exitNormal = final.Impact?.OutgoingPrimary?.NormalVelocityMps ?? 0.0;
+            var exitCosine = exitSpeed > 0 ? exitNormal / exitSpeed : 0.0;
+
+            for (var n = 0; n <= last; n++)
             {
                 var secondary = record.Contacts[n].Impact?.OutgoingSecondaries;
                 if (secondary == null)
                 {
                     continue;
                 }
+
                 for (var s = 0; s < secondary.Length; s++)
                 {
-                    secondary[s].Disposition = n == record.Contacts.Count - 1
-                        ? BabtTransferModel.AggregateDisposition.LeavesAggregateSystem
-                        : BabtTransferModel.AggregateDisposition.Unknown;
+                    if (n == last)
+                    {
+                        secondary[s].Disposition =
+                            BabtTransferModel.AggregateDisposition.LeavesAggregateSystem;
+                        continue;
+                    }
+
+                    if (pierced)
+                    {
+                        secondary[s].Disposition =
+                            BabtTransferModel.AggregateDisposition.LeavesAggregateSystem;
+                        secondary[s].SpeedMps = exitSpeed;
+                        secondary[s].NormalVelocityMps = exitSpeed * exitCosine;
+                        secondary[s].Provenance += "; co-moving with the primary to its final exit";
+                    }
+                    else
+                    {
+                        secondary[s].Disposition =
+                            BabtTransferModel.AggregateDisposition.RetainedInAggregateConstruction;
+                        secondary[s].Provenance += "; retained with the stopped primary";
+                    }
                 }
             }
-            return new Token(record, record.Generation, fingerprint);
         }
 
         private static void ProjectOntoDeliveryNormal(ShotRecord record,

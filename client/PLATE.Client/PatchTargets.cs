@@ -282,6 +282,33 @@ namespace PLATE.Client
         public static Type HealthParametersPanel => FindType("EFT.UI.Health.HealthParametersPanel");
         public static MethodBase HealthPanel_Show => Method(HealthParametersPanel, "Show");
 
+        // --- UI (corpse health tab, ledger on the Health tab) ---
+
+        /// <summary>The right third of the search screen when the loot is a body: the
+        /// "LOOT" header, the dead man's equipment and his containers.</summary>
+        public static Type ComplexStashPanel => FindType("EFT.UI.DragAndDrop.ComplexStashPanel");
+
+        /// <summary>The health widget of the Health tab and of the after-raid screen:
+        /// silhouette, HP, effects, and hit icons when it is given a damage history.</summary>
+        public static Type HealthScreenPanel => FindType("EFT.UI.Health.InventoryScreenHealthPanel");
+        public static Type DamagePanel => FindType("EFT.UI.Health.DamagePanel");
+        public static Type DamageIcon => FindType("EFT.UI.Health.DamageIcon");
+
+        /// <summary>A body is being searched (the corpse tab is built here).</summary>
+        public static MethodBase ComplexStashPanel_Show => Method(ComplexStashPanel, "Show");
+        /// <summary>The search screen closes (the corpse tab is torn down here).</summary>
+        public static MethodBase ComplexStashPanel_Close => Method(ComplexStashPanel, "Close");
+
+        /// <summary>
+        /// The health widget is shown. In raid the game hands it no damage history, so
+        /// the hit icons never appear; the ledger's history goes in here. The parameter
+        /// NAME `damageHistory` is part of the contract (PatchIntegrityTests pins it).
+        /// </summary>
+        public static MethodBase HealthScreenPanel_Show => Method(HealthScreenPanel, "Show");
+
+        /// <summary>One hit icon builds its tooltip; the ledger's numbers replace it.</summary>
+        public static MethodBase DamageIcon_Show => Method(DamageIcon, "Show");
+
         /// <summary>Final body-part damage (the guaranteed-LightBleeding and overlay hook).</summary>
         public static MethodBase Health_ApplyDamage => Method(ActiveHealthController, "ApplyDamage");
 
@@ -352,6 +379,14 @@ namespace PLATE.Client
             { nameof(Health_DoMedEffect), () => Health_DoMedEffect },
             { nameof(HealthParametersPanel), () => HealthParametersPanel },
             { nameof(HealthPanel_Show), () => HealthPanel_Show },
+            { nameof(ComplexStashPanel), () => ComplexStashPanel },
+            { nameof(HealthScreenPanel), () => HealthScreenPanel },
+            { nameof(DamagePanel), () => DamagePanel },
+            { nameof(DamageIcon), () => DamageIcon },
+            { nameof(ComplexStashPanel_Show), () => ComplexStashPanel_Show },
+            { nameof(ComplexStashPanel_Close), () => ComplexStashPanel_Close },
+            { nameof(HealthScreenPanel_Show), () => HealthScreenPanel_Show },
+            { nameof(DamageIcon_Show), () => DamageIcon_Show },
             { nameof(Health_ApplyDamage), () => Health_ApplyDamage },
             { nameof(Health_ChangeHealth), () => Health_ChangeHealth },
             { nameof(Bleeding_RegularUpdate), () => Bleeding_RegularUpdate },

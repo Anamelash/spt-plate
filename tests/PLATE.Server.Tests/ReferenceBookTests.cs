@@ -880,8 +880,9 @@ public class ReferenceBookTests
             BindingFlags.NonPublic | BindingFlags.Static);
         Assert.NotNull(method);
 
-        var rating = Math.Min(cls, ArmorNormalizer.ClassCeiling(item, material));
-        var resolved = method!.Invoke(null, [reference, item, material, rating]);
+        var kind = ArmorNormalizer.Classify(item);
+        var rating = Math.Min(cls, ArmorNormalizer.ClassCeiling(kind, material));
+        var resolved = method!.Invoke(null, [reference, kind, item, material, rating]);
         Assert.NotNull(resolved);
 
         var plate = (ReferenceBook.ArmorPlateRef)resolved!.GetType()

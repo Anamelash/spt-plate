@@ -212,8 +212,8 @@ public class BabtModelTests
         {
             WidthM = 0.30,
             HeightM = 0.25,
-            LocalEffectiveMassKg = 0.25,
-            RigidEffectiveMassKg = 2.5,
+            ParticipatingMassKg = 2.75,
+            LocalZoneMassKg = 0.25,
             FlexuralDampingNsPerM = 100,
             Boundary = BabtModel.BoundaryCondition.SimplySupported,
             Provenance = Synthetic,
@@ -277,11 +277,12 @@ public class BabtModelTests
     {
         return new BabtModel.BodyProfile
         {
-            EffectiveMassKg = 5,
-            ContactStiffnessNPerM = 100000,
-            ContactDampingNsPerM = 20,
-            FoundationStiffnessNPerM = 20000,
-            FoundationDampingNsPerM = 40,
+            WallMassKg = 5,
+            SkinStiffnessNPerM = 100000,
+            StageStiffnessNPerM = 20000,
+            StageCompressionDampingNsPerM = 40,
+            StageExtensionDampingNsPerM = 40,
+            TorsoMassKg = 30,
             InitialGapM = 0,
             EffectiveContactAreaM2 = 0.010,
             Provenance = Synthetic,

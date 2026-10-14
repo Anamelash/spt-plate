@@ -79,8 +79,8 @@ public class BabtReviewTests
     {
         WidthM = 0.30,
         HeightM = 0.25,
-        LocalEffectiveMassKg = 0.25,
-        RigidEffectiveMassKg = 2.5,
+        ParticipatingMassKg = 2.75,
+        LocalZoneMassKg = 0.25,
         FlexuralDampingNsPerM = 100,
         Boundary = BabtModel.BoundaryCondition.SimplySupported,
         Readiness = BabtModel.Readiness.Provisional,
@@ -123,11 +123,12 @@ public class BabtReviewTests
 
     private static BabtModel.BodyProfile Body() => new()
     {
-        EffectiveMassKg = 5,
-        ContactStiffnessNPerM = 1e5,
-        ContactDampingNsPerM = 20,
-        FoundationStiffnessNPerM = 2e4,
-        FoundationDampingNsPerM = 40,
+        WallMassKg = 5,
+        SkinStiffnessNPerM = 1e5,
+        StageStiffnessNPerM = 2e4,
+        StageCompressionDampingNsPerM = 40,
+        StageExtensionDampingNsPerM = 40,
+        TorsoMassKg = 30,
         InitialGapM = 0,
         EffectiveContactAreaM2 = 0.01,
         Readiness = BabtModel.Readiness.Provisional,

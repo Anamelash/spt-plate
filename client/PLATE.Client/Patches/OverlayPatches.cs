@@ -14,16 +14,30 @@ namespace PLATE.Client.Patches
     /// <summary>
     /// Hit data collection. Read-only — game formulas are not changed.
     /// Every handler starts with a check of the live OverlayEnabled toggle: the module
-    /// can be turned off via F12 right in raid (to A/B-test frame hitches).
+    /// can be turned off via F12 right in raid (to A/B-test frame hitches). The capture
+    /// hooks (<see cref="ApplyCapture"/>) are shared with the hit ledger and stand down
+    /// only when neither is on.
     /// </summary>
     internal static class OverlayPatches
     {
+        /// <summary>
+        /// What a hit looked like on arrival — the projectile's energy and speed, and the
+        /// armour durability it cost — collected for whoever reads it: the overlay, the
+        /// hit ledger, or both. Applied when either is enabled at startup and gated at
+        /// runtime on either being on, so turning the overlay off in F12 does not leave the
+        /// ledger recording hits without their numbers.
+        /// </summary>
+        public static void ApplyCapture(Harmony harmony)
+        {
+            PatchSafe(harmony, PatchTargets.Armor_ApplyDamage, nameof(ArmorApplyDamagePostfix),
+                prefixName: nameof(ArmorApplyDamagePrefix));
+            PatchSafe(harmony, PatchTargets.Bullet_DegradeOnHit, nameof(BulletDegradePostfix),
+                prefixName: nameof(BulletDegradePrefix));
+        }
+
         public static void Apply(Harmony harmony)
         {
             PatchSafe(harmony, PatchTargets.Health_ApplyDamage, nameof(HealthApplyDamagePostfix));
-            PatchSafe(harmony, PatchTargets.Armor_ApplyDamage, nameof(ArmorApplyDamagePostfix),
-                prefixName: nameof(ArmorApplyDamagePrefix));
-            PatchSafe(harmony, PatchTargets.Bullet_DegradeOnHit, nameof(BulletDegradePostfix));
 
             // Obstacles, on the same method and deliberately as its own hook: it runs
             // after CreateFragments, so it sees what the engine actually decided —
@@ -193,6 +207,9 @@ namespace PLATE.Client.Patches
 
         private static bool Off => !PlateClientConfig.OverlayEnabled.Value;
 
+        /// <summary>The hit ledger is a second reader of what the capture hooks collect.</summary>
+        private static bool LedgerOn => PlateClientConfig.CorpseHealthTab.Value;
+
         /// <summary>
         /// Which projectile this is, for the journal and for stitching an impact to the
         /// damage it caused.
@@ -207,6 +224,38 @@ namespace PLATE.Client.Patches
         private static string ChainOf(Shot shot)
         {
             return HitFeed.ShotId(shot);
+        }
+
+        /// <summary>
+        /// Far enough up a projectile's ancestry to cover any real chain — a bullet through
+        /// a body, a wall and a body again is a handful of links — and short enough that a
+        /// chain the pool had tangled could not hold the frame.
+        /// </summary>
+        private const int MaxAncestry = 64;
+
+        /// <summary>
+        /// Which projectile of the shot reached this body. A piece of anything that broke up
+        /// on the way is a fragment, however far down the chain; the same bullet coming out
+        /// of another part of this same body is "through"; anything else — including a
+        /// bullet that crossed a wall or bounced first — is the bullet arriving.
+        /// </summary>
+        internal static HitRole RoleOf(Shot shot, IPlayer victim)
+        {
+            var s = shot;
+            for (var i = 0; i < MaxAncestry && s?.Parent != null; i++, s = s.Parent)
+            {
+                if (s.Parent.BulletState == Shot.EBulletState.FragmentationHit)
+                {
+                    return HitRole.Fragment;
+                }
+            }
+
+            var parent = shot.Parent;
+            return parent != null && parent.BulletState == Shot.EBulletState.DeviationHit &&
+                   parent.HittedBallisticCollider is BodyPartCollider body &&
+                   ReferenceEquals(body.Player, victim)
+                ? HitRole.Through
+                : HitRole.Bullet;
         }
 
         private static string FlagsOf(Shot shot)
@@ -253,10 +302,7 @@ namespace PLATE.Client.Patches
                 // chronic ticks (bleedings, dehydration etc.) are spam:
                 // 7 lines per tick with a destroyed part. Log only in verbose.
                 var dtName = damageInfo.DamageType.ToString();
-                if (!PlateClientConfig.VerboseLog.Value &&
-                    (dtName.Contains("Bleeding") || dtName == "Dehydration" ||
-                     dtName == "Exhaustion" || dtName == "Intoxication" ||
-                     dtName == "Poison" || dtName == "Radiation" || dtName == "LethalToxin"))
+                if (!PlateClientConfig.VerboseLog.Value && VictimLedger.IsChronic(dtName))
                 {
                     return;
                 }
@@ -274,7 +320,7 @@ namespace PLATE.Client.Patches
                 }
 
                 var extra = "";
-                if (HitFeed.TryConsumeImpact(victim.ProfileId, out var imp))
+                if (HitFeed.TryConsumeImpact(victim.ProfileId, HitReader.Overlay, out var imp))
                 {
                     extra = $" {imp.ChainId} {imp.Flags}{imp.EnergyJ:0}J {imp.SpeedMs:0}m/s pen{imp.PenPower:0.#}";
                     if (!string.IsNullOrEmpty(imp.Tag))
@@ -358,16 +404,23 @@ namespace PLATE.Client.Patches
             ref DamageInfo damageInfo, ArmorOverlayState __state, float __result)
         {
             PatchStats.Hit($"overlay:{nameof(ArmorApplyDamagePostfix)}");
-            if (Off)
+            if (Off && !LedgerOn)
             {
                 return;
             }
 
             try
             {
-                // Runs after physical durability correction, not the vanilla loss.
+                // Runs after physical durability correction, not the vanilla loss. The slot
+                // the piece sits in says which plate or pack it was (the ledger's F/B/L/R).
                 HitMarkerDamage.RecordArmor(damageInfo.HittedBallisticCollider,
-                    __state.Durability, __instance.Repairable.Durability);
+                    __state.Durability, __instance.Repairable.Durability,
+                    __instance.Item?.CurrentAddress?.Container?.ID);
+                if (Off)
+                {
+                    return; // the panel line is the overlay's own
+                }
+
                 var aggressorId = damageInfo.Player?.iPlayer?.ProfileId;
                 if (!OverlayHud.PassesFightFilter(null, aggressorId))
                 {
@@ -388,10 +441,34 @@ namespace PLATE.Client.Patches
 
         // --- Bullet level: energy at impact, overpenetration, fragmentation ---
 
+        // The state on arrival, taken before HandleCollision: the armour decision inside it
+        // rewrites the round's mass and speed (what is left after the plate), and a postfix
+        // reading them afterwards booked a .408 that met a plate at 1095 m/s as 287 J.
+        private static Shot _arrivalShot;
+        private static int _arrivalFrame = -1;
+        private static float _arrivalSpeedMs;
+        private static float _arrivalMassGram;
+
+        private static void BulletDegradePrefix(Shot __instance)
+        {
+            PatchStats.Hit($"overlay:{nameof(BulletDegradePrefix)}");
+            try
+            {
+                _arrivalShot = __instance;
+                _arrivalFrame = Time.frameCount;
+                _arrivalSpeedMs = __instance._currentVelocity.magnitude;
+                _arrivalMassGram = __instance.BulletMassGram;
+            }
+            catch (Exception ex)
+            {
+                LogPatchError(nameof(BulletDegradePrefix), ex);
+            }
+        }
+
         private static void BulletDegradePostfix(Shot __instance)
         {
             PatchStats.Hit($"overlay:{nameof(BulletDegradePostfix)}");
-            if (Off)
+            if (Off && !LedgerOn)
             {
                 return;
             }
@@ -400,14 +477,24 @@ namespace PLATE.Client.Patches
             {
                 var bpc = __instance.HittedBallisticCollider as BodyPartCollider;
                 var victimId = bpc?.Player?.ProfileId;
-                if (victimId == null ||
+                if (victimId == null)
+                {
+                    return;
+                }
+
+                // the fight filter is the overlay's: the ledger records everyone, so with
+                // it on the impact is kept whoever fired, and the overlay applies its
+                // filter again where it reads
+                if (!LedgerOn &&
                     !OverlayHud.PassesFightFilter(victimId, __instance.PlayerProfileID))
                 {
                     return;
                 }
 
-                var v = __instance._currentVelocity.magnitude;
-                var e = 0.5f * (__instance.BulletMassGram / 1000f) * v * v;
+                var arrived = ReferenceEquals(_arrivalShot, __instance) && _arrivalFrame == Time.frameCount;
+                var v = arrived ? _arrivalSpeedMs : __instance._currentVelocity.magnitude;
+                var massGram = arrived ? _arrivalMassGram : __instance.BulletMassGram;
+                var e = 0.5f * (massGram / 1000f) * v * v;
                 HitFeed.RememberImpact(victimId, new HitFeed.BulletImpact
                 {
                     EnergyJ = e,
@@ -416,6 +503,7 @@ namespace PLATE.Client.Patches
                     ChainId = ChainOf(__instance),
                     Flags = FlagsOf(__instance),
                     Tag = "",
+                    Role = RoleOf(__instance, bpc.Player),
                 });
             }
             catch (Exception ex)

@@ -112,9 +112,79 @@ namespace PLATE.Tests
                 Assert.Equal(key, legacy.Definition.Key);
             }
 
-            // it changes how a destroyed limb behaves for bots too, so it is not a
-            // player-survivability switch and must not drift back into section 7
-            Assert.StartsWith("3.", PlateClientConfig.LimbHitsCanKill.Definition.Section);
+            // it changes how a destroyed part behaves for bots too, so it is not a
+            // player-survivability switch and must not drift into section 7
+            foreach (var entry in new ConfigEntryBase[]
+            {
+                PlateClientConfig.OverflowMode,
+                PlateClientConfig.OverflowArmsPct,
+                PlateClientConfig.OverflowLegsPct,
+                PlateClientConfig.OverflowStomachPct,
+            })
+            {
+                Assert.StartsWith("3.", entry.Definition.Section);
+            }
+        }
+
+        /// <summary>
+        /// "Limb hits can kill" became "Damage overflow" in v23, in the same section. The
+        /// migration reads the old pair, so it has to stay bound under exactly the name
+        /// older releases wrote, and stay out of the settings line like every retired key.
+        /// </summary>
+        [Fact]
+        public void Retired_limb_switch_can_still_be_read()
+        {
+            if (Skip) return;
+
+            var def = PlateClientConfig.LegacyLimbHitsCanKill.Definition;
+            Assert.Equal("3. Blood & trauma", def.Section);
+            Assert.Equal("Limb hits can kill", def.Key);
+
+            var legacy = PlateClientConfig.LegacyLimbHitsCanKill;
+            var saved = legacy.Value;
+            try
+            {
+                legacy.Value = !legacy.Value;
+                Assert.DoesNotContain("Limb hits can kill=",
+                    PlateClientConfig.ChangedSettings());
+            }
+            finally
+            {
+                legacy.Value = saved;
+            }
+        }
+
+        /// <summary>
+        /// The overflow is the game's until someone picks otherwise, and the custom shares
+        /// start on the game's own numbers — so switching to FullCustom changes nothing
+        /// until a slider moves. The vanilla figures are globals.json: HandsOverdamage 0.7,
+        /// LegsOverdamage 1.0, StomachOverdamage 1.5, and OverDamageReceivedMultiplier 0.7
+        /// on every receiving part.
+        /// </summary>
+        [Fact]
+        public void Overflow_defaults_are_vanilla()
+        {
+            if (Skip) return;
+
+            const float received = 0.7f;
+            Assert.Equal(DamageOverflowMode.FullVanilla,
+                (DamageOverflowMode)PlateClientConfig.OverflowMode.DefaultValue);
+            Assert.Equal(0.7f * received * DamageOverflow.PercentPerUnit,
+                (float)PlateClientConfig.OverflowArmsPct.DefaultValue, 3);
+            Assert.Equal(1.0f * received * DamageOverflow.PercentPerUnit,
+                (float)PlateClientConfig.OverflowLegsPct.DefaultValue, 3);
+            Assert.Equal(1.5f * received * DamageOverflow.PercentPerUnit,
+                (float)PlateClientConfig.OverflowStomachPct.DefaultValue, 3);
+
+            foreach (var entry in new[]
+            {
+                PlateClientConfig.OverflowArmsPct,
+                PlateClientConfig.OverflowLegsPct,
+                PlateClientConfig.OverflowStomachPct,
+            })
+            {
+                AssertRange(entry, 0f, 200f);
+            }
         }
 
         /// <summary>
@@ -248,7 +318,6 @@ namespace PLATE.Tests
             if (Skip) return;
 
             Assert.False(PlateClientConfig.PreventPlayerDeath.Value);
-            Assert.True(PlateClientConfig.LimbHitsCanKill.Value);
             Assert.Equal(1f, PlateClientConfig.PlayerBleedChance.Value);
             Assert.True(PlateClientConfig.PlayerOrganCrits.Value);
 

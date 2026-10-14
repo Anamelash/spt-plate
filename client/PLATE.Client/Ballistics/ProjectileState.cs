@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
 namespace PLATE.Client.Ballistics
@@ -42,6 +43,25 @@ namespace PLATE.Client.Ballistics
 
             /// <summary>Our own serial for this projectile — see <see cref="Serial"/>.</summary>
             public int? Serial;
+
+            /// <summary>
+            /// Set on the continuation of an overpenetration: whose body it is still
+            /// inside and which body part (as the engine's enum value). The tissue of
+            /// that part was charged in full at the first entry, so a hit on another
+            /// collider of the same part is the same wound, not a second one.
+            /// </summary>
+            public string ContinuationVictim;
+
+            public int ContinuationPart;
+
+            /// <summary>
+            /// Armour items (by item id) this projectile has already been decided
+            /// against. A soft panel named on flesh types is met by the engine one
+            /// collision after the plate in front of it; the model decides it in the
+            /// plate's collision, where the wound is measured, and the engine's own
+            /// call for it on the next collision must then decide nothing.
+            /// </summary>
+            public List<string> PanelsPaid;
         }
 
         private static int _nextSerial;
@@ -98,6 +118,84 @@ namespace PLATE.Client.Ballistics
 
             yaw = 0f;
             return false;
+        }
+
+        /// <summary>Marks a child as still inside the body part its parent was crossing.</summary>
+        public static void SetContinuation(object child, string victimId, int part)
+        {
+            if (child == null || string.IsNullOrEmpty(victimId))
+            {
+                return;
+            }
+
+            var r = Table.GetValue(child, NewRecord);
+            r.ContinuationVictim = victimId;
+            r.ContinuationPart = part;
+        }
+
+        /// <summary>Whether this projectile is the continuation of a crossing of that body's part.</summary>
+        public static bool IsContinuationOf(object projectile, string victimId, int part)
+        {
+            return projectile != null && !string.IsNullOrEmpty(victimId) &&
+                   Table.TryGetValue(projectile, out var d) &&
+                   d.ContinuationVictim == victimId && d.ContinuationPart == part;
+        }
+
+        /// <summary>Records that this projectile has already been decided against that armour item.</summary>
+        public static void MarkPanelPaid(object projectile, string armorItemId)
+        {
+            if (projectile == null || string.IsNullOrEmpty(armorItemId))
+            {
+                return;
+            }
+
+            var r = Table.GetValue(projectile, NewRecord);
+            if (r.PanelsPaid == null)
+            {
+                r.PanelsPaid = new List<string>(2);
+            }
+
+            if (!r.PanelsPaid.Contains(armorItemId))
+            {
+                r.PanelsPaid.Add(armorItemId);
+            }
+        }
+
+        /// <summary>Whether that armour item has already had its decision on this projectile.</summary>
+        public static bool IsPanelPaid(object projectile, string armorItemId)
+        {
+            return projectile != null && !string.IsNullOrEmpty(armorItemId) &&
+                   Table.TryGetValue(projectile, out var d) &&
+                   d.PanelsPaid != null && d.PanelsPaid.Contains(armorItemId);
+        }
+
+        /// <summary>
+        /// The child of a projectile that was decided against a panel is the same
+        /// projectile as far as that panel is concerned: it is what the engine will
+        /// bring to the panel's own collider next.
+        /// </summary>
+        public static void InheritPanelsPaid(object parent, object child)
+        {
+            if (parent == null || child == null ||
+                !Table.TryGetValue(parent, out var from) || from.PanelsPaid == null ||
+                from.PanelsPaid.Count == 0)
+            {
+                return;
+            }
+
+            var to = Table.GetValue(child, NewRecord);
+            if (to.PanelsPaid == null)
+            {
+                to.PanelsPaid = new List<string>(from.PanelsPaid.Count);
+            }
+
+            foreach (var id in from.PanelsPaid)
+            {
+                if (!to.PanelsPaid.Contains(id))
+                {
+                    to.PanelsPaid.Add(id);
+                }
+            }
         }
 
         /// <summary>

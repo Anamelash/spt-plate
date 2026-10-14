@@ -59,6 +59,41 @@ namespace PLATE.Client.Ballistics
             ResolvedImpactDamage damage, out BabtTransferModel.Coupling coupling,
             out string diagnostic)
         {
+            return TryResolveCoupling(blocker, supports, materials, damage, 0, 0,
+                out coupling, out diagnostic);
+        }
+
+        /// <summary>
+        /// Resolves the assembly as the panel reduction of <see cref="BabtModel"/>.
+        /// <paramref name="localZoneAreaM2"/> is the area of the rear-face bulge zone on the
+        /// panel: the mass of the stack under it is the local zone — the energy cap of a
+        /// plate's retained mode, the initial cone of a woven package; zero (or a zone wider
+        /// than the panel) makes the whole participating mass the zone, which caps nothing.
+        /// <paramref name="coneSpreadTangent"/> is how a package's cone widens with depth.
+        /// </summary>
+        internal static bool TryResolveCoupling(AmmoDataCache.PlateGeometry blocker,
+            IList<ResolvedSupportingComponent> supports,
+            IDictionary<string, AmmoDataCache.MaterialPhysics> materials,
+            ResolvedImpactDamage damage, double localZoneAreaM2, double coneSpreadTangent,
+            out BabtTransferModel.Coupling coupling, out string diagnostic)
+        {
+            return TryResolveCoupling(blocker, supports, materials, damage, localZoneAreaM2,
+                coneSpreadTangent, 0, out coupling, out diagnostic);
+        }
+
+        /// <summary>
+        /// The same with the round's own footprint, <paramref name="projectileAreaM2"/>: a
+        /// woven package's cone starts there — at the round, with the fabric under it and
+        /// the round itself riding the apex — not at a plate's rear-face bulge. Zero keeps
+        /// the bulge zone for the cone too.
+        /// </summary>
+        internal static bool TryResolveCoupling(AmmoDataCache.PlateGeometry blocker,
+            IList<ResolvedSupportingComponent> supports,
+            IDictionary<string, AmmoDataCache.MaterialPhysics> materials,
+            ResolvedImpactDamage damage, double localZoneAreaM2, double coneSpreadTangent,
+            double projectileAreaM2,
+            out BabtTransferModel.Coupling coupling, out string diagnostic)
+        {
             coupling = null;
             if (blocker == null || materials == null || damage == null)
             {
@@ -130,6 +165,12 @@ namespace PLATE.Client.Ballistics
                 return false;
             }
 
+            // the mass under the bulge zone: every component's mass is proportional to its
+            // area, so the share of it inside the zone is the area ratio; the same under the
+            // round's own footprint, where a woven package's cone starts
+            var footprintMass = physicalMass * ZoneShare(localZoneAreaM2, widthM * heightM);
+            var roundFootprintMass = physicalMass * ZoneShare(projectileAreaM2, widthM * heightM);
+
             if (supports != null)
             {
                 for (var i = 0; i < supports.Count; i++)
@@ -177,6 +218,7 @@ namespace PLATE.Client.Ballistics
                         diagnostic = $"Supporting armour component {i}: post-pierce backing coherence omits the resolved hole-area net-section loss.";
                         return false;
                     }
+                    var massBefore = physicalMass;
                     if (!TryAppendComponent(support.Geometry, materials, supportFace,
                             supportBacking, support.Damage.FaceRetainedThicknessFraction,
                             support.Damage.BackingRetainedThicknessFraction,
@@ -187,6 +229,10 @@ namespace PLATE.Client.Ballistics
                         diagnostic = $"Supporting armour component {i}: {diagnostic}";
                         return false;
                     }
+                    footprintMass += (physicalMass - massBefore) *
+                                     ZoneShare(localZoneAreaM2, supportArea);
+                    roundFootprintMass += (physicalMass - massBefore) *
+                                          ZoneShare(projectileAreaM2, supportArea);
                 }
             }
 
@@ -215,7 +261,17 @@ namespace PLATE.Client.Ballistics
                 return false;
             }
 
-            var modalHalf = participatingMass / 2.0;
+            // the local zone is the stack under the bulge zone, the ejecta left that zone
+            // and the retained projectile rides in it. Without a zone (or with one the
+            // panel does not fill) the whole participating mass is the zone: no cap on a
+            // plate's mode, a package's cone at its membrane-mode share
+            var localMass = footprintMass - knownEjectedMass + retainedProjectileMass;
+            var zoneSplit = localZoneAreaM2 > 0 && PositiveFinite(localMass) &&
+                            localMass < participatingMass;
+            if (!zoneSplit)
+            {
+                localMass = participatingMass;
+            }
             var stiffness = ReducedLinearStiffness(layers, widthM, heightM);
             if (!Finite(stiffness) || stiffness < 0)
             {
@@ -223,34 +279,68 @@ namespace PLATE.Client.Ballistics
                 return false;
             }
             var zeta = dampingMassSum > 0 ? dampingWeighted / dampingMassSum : 0;
+            var construction = new BabtModel.Construction
+            {
+                WidthM = widthM,
+                HeightM = heightM,
+                ParticipatingMassKg = participatingMass,
+                LocalZoneMassKg = localMass,
+                RetainedProjectileMassKg = retainedProjectileMass,
+                ArealMassKgM2 = (participatingMass - retainedProjectileMass) / (widthM * heightM),
+                LocalZoneRadiusM = localZoneAreaM2 > 0 ? Math.Sqrt(localZoneAreaM2 / Math.PI) : 0.0,
+                ConeSpreadTangent = Finite(coneSpreadTangent) && coneSpreadTangent > 0 ? coneSpreadTangent : 0.0,
+                Boundary = BabtModel.BoundaryCondition.SimplySupported,
+                Layers = layers.ToArray(),
+                Readiness = BabtModel.Readiness.Provisional,
+            };
+            // a woven package's cone starts at the round: the fabric under the round's own
+            // footprint plus the round it kept, spreading from the round's radius. Fabric
+            // leaves no plug, so nothing is subtracted; a footprint the panel does not fill
+            // keeps the bulge zone
+            var kinematics = BabtModel.KinematicsOf(construction);
+            var roundStart = kinematics == BabtModel.Kinematics.Cone && projectileAreaM2 > 0 &&
+                             PositiveFinite(roundFootprintMass + retainedProjectileMass) &&
+                             roundFootprintMass + retainedProjectileMass < participatingMass;
+            if (roundStart)
+            {
+                localMass = roundFootprintMass + retainedProjectileMass;
+                zoneSplit = true;
+                construction.LocalZoneMassKg = localMass;
+                construction.LocalZoneRadiusM = Math.Sqrt(projectileAreaM2 / Math.PI);
+            }
+
+            // critical damping of the flexural coordinate is set by its reduced mass: the
+            // mode's generalised mass for a plate, the cone against the rest for a package
+            var reducedMass = kinematics == BabtModel.Kinematics.PlateMode
+                ? BabtModel.ModalMassKg(construction)
+                : BabtModel.ConeMassKg(construction, 0.0) *
+                  (participatingMass - BabtModel.ConeMassKg(construction, 0.0)) / participatingMass;
             var damping = stiffness > 0 && zeta > 0
-                ? 2.0 * zeta * Math.Sqrt(stiffness * participatingMass / 4.0)
+                ? 2.0 * zeta * Math.Sqrt(stiffness * reducedMass)
                 : 0;
             if (!Finite(damping))
             {
                 diagnostic = "The reduced construction damping calculation is non-finite.";
                 return false;
             }
+            construction.FlexuralDampingNsPerM = damping;
 
             var constructionProvenance = string.Join("; ", provenance) +
                 $"; span: {blocker.BabtGeometryStatus}, {blocker.BabtGeometrySource}; " +
-                "m_local=m_rigid=M_participating/2 gives M/4 relative inertia as a two-mass engineering reduction; " +
-                "it is not an exact simultaneous translation/modal decomposition; simply-supported shared-mode and centre/antinode impact are engineering estimates" +
+                $"M={participatingMass:0.####}kg participating" +
+                (roundStart
+                    ? $", m_zone={localMass:0.####}kg the fabric under the round's {projectileAreaM2 * 1e4:0.##}cm2 footprint plus the retained round: the cone starts at the round"
+                    : zoneSplit
+                        ? $", m_zone={localMass:0.####}kg the stack under the {localZoneAreaM2 * 1e4:0.#}cm2 bulge zone (ejecta out, retained projectile in)"
+                        : ", no bulge zone resolved (or it covers the panel): the whole mass is the zone") +
+                (kinematics == BabtModel.Kinematics.PlateMode
+                    ? $"; plate: translation plus the momentum-free sin·sin mode (modal mass {BabtModel.ModalMassKg(construction):0.####}kg), the zone capping the mode's energy"
+                    : $"; package: a cone of the zone's mass growing at tan={construction.ConeSpreadTangent:0.##} per metre of depth against the membrane") +
+                "; simply-supported span and the shape value at the hit are engineering estimates" +
                 (!outgoingComplete
                     ? "; unknown ejecta makes retained mass participation an upper-bound estimate"
                     : "");
-            var construction = new BabtModel.Construction
-            {
-                WidthM = widthM,
-                HeightM = heightM,
-                LocalEffectiveMassKg = modalHalf,
-                RigidEffectiveMassKg = modalHalf,
-                FlexuralDampingNsPerM = damping,
-                Boundary = BabtModel.BoundaryCondition.SimplySupported,
-                Layers = layers.ToArray(),
-                Provenance = constructionProvenance,
-                Readiness = BabtModel.Readiness.Provisional,
-            };
+            construction.Provenance = constructionProvenance;
             coupling = new BabtTransferModel.Coupling
             {
                 PostImpactConstruction = construction,
@@ -547,6 +637,16 @@ namespace PLATE.Client.Ballistics
             weighted += arealMass * ratio;
         }
 
+        /// <summary>The share of a component's area (and so of its mass) inside the bulge zone, 0..1.</summary>
+        private static double ZoneShare(double zoneAreaM2, double componentAreaM2)
+        {
+            if (!PositiveFinite(zoneAreaM2) || !PositiveFinite(componentAreaM2))
+            {
+                return 0;
+            }
+            return Math.Min(1.0, zoneAreaM2 / componentAreaM2);
+        }
+
         private static bool TryComponentArea(AmmoDataCache.PlateGeometry plate,
             out double areaM2)
         {
@@ -703,6 +803,7 @@ namespace PLATE.Client.Ballistics
             if (string.IsNullOrWhiteSpace(p.Source)) gaps.Add("construction composition has no source");
             var width = Required(p.WidthMm, "construction width", gaps, ref readiness);
             var height = Required(p.HeightMm, "construction height", gaps, ref readiness);
+            // the profile's two masses are the local zone and the rest of the panel
             var localMass = Required(p.LocalEffectiveMassKg, "local effective mass", gaps, ref readiness);
             var rigidMass = Required(p.RigidEffectiveMassKg, "rigid effective mass", gaps, ref readiness);
             var flexuralDamping = RequiredNonnegative(p.FlexuralDampingNsPerM, "flexural damping", gaps,
@@ -757,8 +858,9 @@ namespace PLATE.Client.Ballistics
             {
                 WidthM = width / 1000.0,
                 HeightM = height / 1000.0,
-                LocalEffectiveMassKg = localMass,
-                RigidEffectiveMassKg = rigidMass,
+                ParticipatingMassKg = localMass + rigidMass,
+                LocalZoneMassKg = localMass,
+                ArealMassKgM2 = (localMass + rigidMass) / (width * height / 1e6),
                 FlexuralDampingNsPerM = flexuralDamping,
                 Boundary = BabtModel.BoundaryCondition.SimplySupported,
                 Layers = layers.ToArray(),
@@ -1153,9 +1255,71 @@ namespace PLATE.Client.Ballistics
             return true;
         }
 
+        /// <summary>
+        /// The regional body as the lumped chain of <see cref="BabtModel.BodyProfile"/>:
+        /// skin stiffness → wall mass → visco-elastic stage → free torso. Every parameter
+        /// is read from the profile with its evidence; nothing is derived from the footprint
+        /// or from a gameplay setting, so the force on the body is the force a pendulum's
+        /// load cell would read, not a solver constant.
+        /// </summary>
+        /// <summary>
+        /// The witness behind a woven panel's cone: the rigid-plastic medium the
+        /// backface-signature standard is written in, its yield pressure derived in the
+        /// core from the calibration drop the book publishes. Nothing is inferred: a drop
+        /// without its mass, sphere, height or dent is a gap.
+        /// </summary>
+        internal static bool TryResolveWitness(AmmoDataCache.BabtWitnessProfile p,
+            double effectiveAreaM2, out BabtModel.BodyProfile witness, out string diagnostic)
+        {
+            witness = null;
+            if (p == null)
+            {
+                diagnostic = "No BABT witness is authored.";
+                return false;
+            }
+            if (!PositiveFinite(effectiveAreaM2))
+            {
+                diagnostic = "Resolved construction contact area must be finite and positive.";
+                return false;
+            }
+
+            var gaps = new List<string>();
+            var readiness = BabtModel.Readiness.Provisional;
+            if (string.IsNullOrWhiteSpace(p.Source)) gaps.Add("witness has no source");
+            var mass = Required(p.DropMassKg, "witness drop mass", gaps, ref readiness);
+            var diameterMm = Required(p.SphereDiameterMm, "witness drop sphere diameter", gaps, ref readiness);
+            var height = Required(p.DropHeightM, "witness drop height", gaps, ref readiness);
+            var dentMm = Required(p.IndentationMm, "witness calibration indentation", gaps, ref readiness);
+            if (gaps.Count > 0)
+            {
+                diagnostic = string.Join("; ", gaps);
+                return false;
+            }
+
+            var pressure = BabtModel.WitnessYieldPressurePa(mass, diameterMm / 1000.0, height, dentMm / 1000.0);
+            if (!PositiveFinite(pressure))
+            {
+                diagnostic = "The witness calibration drop does not define a yield pressure.";
+                return false;
+            }
+
+            witness = new BabtModel.BodyProfile
+            {
+                WitnessYieldPressurePa = pressure,
+                EffectiveContactAreaM2 = effectiveAreaM2,
+                Provenance = "witness: " + p.Source +
+                             $"; yield pressure {pressure / 1e6:0.###} MPa from the calibration drop " +
+                             $"({mass:0.###} kg, {diameterMm:0.#} mm sphere, {height:0.##} m, {dentMm:0.#} mm dent)" +
+                             $"; contact area={effectiveAreaM2:0.######} m2 from resolved construction",
+                Readiness = BabtModel.Readiness.Provisional,
+            };
+            diagnostic = "BABT witness resolved from the backface-signature standard's calibration drop.";
+            return true;
+        }
+
         internal static bool TryResolveBody(
             IDictionary<string, AmmoDataCache.BabtBodyProfile> profiles,
-            string region, double effectiveAreaM2, double participatingDepthM,
+            string region, double effectiveAreaM2,
             out BabtModel.BodyProfile body, out string diagnostic)
         {
             body = null;
@@ -1174,68 +1338,19 @@ namespace PLATE.Client.Ballistics
             var gaps = new List<string>();
             var readiness = BabtModel.Readiness.Provisional;
             if (string.IsNullOrWhiteSpace(p.Source)) gaps.Add("body/contact profile has no source");
-            double mass;
-            if (string.Equals(p.MassModel, "TissueSlab", StringComparison.OrdinalIgnoreCase))
-            {
-                var density = Required(p.TissueDensityKgM3, "tissue density", gaps, ref readiness);
-                if (!PositiveFinite(participatingDepthM))
-                    gaps.Add("tissue-slab participating depth is missing or non-finite");
-                mass = density * effectiveAreaM2 * participatingDepthM;
-            }
-            else if (string.Equals(p.MassModel, "Fixed", StringComparison.OrdinalIgnoreCase) ||
-                     string.IsNullOrWhiteSpace(p.MassModel))
-            {
-                mass = Required(p.EffectiveMassKg, "body effective mass", gaps, ref readiness);
-            }
-            else
-            {
-                mass = 0;
-                gaps.Add($"body mass model '{p.MassModel}' is unsupported");
-            }
-            var contactK = Required(p.ContactStiffnessNPerM,
-                "body contact stiffness", gaps, ref readiness);
-            var contactC = RequiredNonnegative(p.ContactDampingNsPerM,
-                "body contact damping", gaps, ref readiness);
-            var foundationK = Required(p.FoundationStiffnessNPerM,
-                "body foundation stiffness", gaps, ref readiness);
-            var foundationC = RequiredNonnegative(p.FoundationDampingNsPerM,
-                "body foundation damping", gaps, ref readiness);
-            var gapMm = RequiredNonnegative(p.InitialGapMm,
-                "initial plate/body gap", gaps, ref readiness);
-            if (!PositiveFinite(mass)) gaps.Add("resolved body effective mass is not positive");
+            var chain = ResolveChain(p, gaps, ref readiness);
             if (gaps.Count > 0)
             {
                 diagnostic = string.Join("; ", gaps);
                 return false;
             }
 
-            body = new BabtModel.BodyProfile
-            {
-                EffectiveMassKg = mass,
-                ContactStiffnessNPerM = contactK,
-                ContactDampingNsPerM = contactC,
-                FoundationStiffnessNPerM = foundationK,
-                FoundationDampingNsPerM = foundationC,
-                InitialGapM = gapMm / 1000.0,
-                EffectiveContactAreaM2 = effectiveAreaM2,
-                Provenance = region + ": " + p.Source +
-                             "; mass: " +
-                             EvidenceSummary(string.Equals(p.MassModel, "TissueSlab",
-                                 StringComparison.OrdinalIgnoreCase)
-                                 ? p.TissueDensityKgM3
-                                 : p.EffectiveMassKg) +
-                             "; contact K/C: " + EvidenceSummary(p.ContactStiffnessNPerM) +
-                             " / " + EvidenceSummary(p.ContactDampingNsPerM) +
-                             "; foundation K/C: " + EvidenceSummary(p.FoundationStiffnessNPerM) +
-                             " / " + EvidenceSummary(p.FoundationDampingNsPerM) +
-                             "; initial gap: " + EvidenceSummary(p.InitialGapMm) +
-                             $"; contact area={effectiveAreaM2:0.######} m2 from resolved construction" +
-                             (string.Equals(p.MassModel, "TissueSlab", StringComparison.OrdinalIgnoreCase)
-                                 ? $"; participating depth={participatingDepthM:0.####} m from the caller-supplied gameplay/body-wall profile, not measured anatomy"
-                                 : ""),
-                Readiness = BabtModel.Readiness.Provisional,
-            };
-            diagnostic = "BABT body profile resolved as an explicitly sourced provisional engineering reduction.";
+            chain.EffectiveContactAreaM2 = effectiveAreaM2;
+            chain.Provenance = region + ": " + p.Source + ChainEvidence(p) +
+                               $"; contact area={effectiveAreaM2:0.######} m2 from resolved construction";
+            chain.Readiness = BabtModel.Readiness.Provisional;
+            body = chain;
+            diagnostic = "BABT body profile resolved as an explicitly sourced lumped chain.";
             return true;
         }
 
@@ -1265,14 +1380,7 @@ namespace PLATE.Client.Ballistics
             var gaps = new List<string>();
             var readiness = BabtModel.Readiness.Calibrated;
             if (string.IsNullOrWhiteSpace(p.Source)) gaps.Add("body/contact profile has no source");
-            var mass = Required(p.EffectiveMassKg, "body effective mass", gaps, ref readiness);
-            var contactK = Required(p.ContactStiffnessNPerM, "body contact stiffness", gaps, ref readiness);
-            var contactC = RequiredNonnegative(p.ContactDampingNsPerM,
-                "body contact damping", gaps, ref readiness);
-            var foundationK = Required(p.FoundationStiffnessNPerM, "body foundation stiffness", gaps, ref readiness);
-            var foundationC = RequiredNonnegative(p.FoundationDampingNsPerM,
-                "body foundation damping", gaps, ref readiness);
-            var gapMm = RequiredNonnegative(p.InitialGapMm, "initial plate/body gap", gaps, ref readiness);
+            var chain = ResolveChain(p, gaps, ref readiness);
             var area = Required(p.EffectiveContactAreaM2, "effective body contact area", gaps, ref readiness);
             if (gaps.Count > 0)
             {
@@ -1280,20 +1388,64 @@ namespace PLATE.Client.Ballistics
                 return false;
             }
 
-            body = new BabtModel.BodyProfile
-            {
-                EffectiveMassKg = mass,
-                ContactStiffnessNPerM = contactK,
-                ContactDampingNsPerM = contactC,
-                FoundationStiffnessNPerM = foundationK,
-                FoundationDampingNsPerM = foundationC,
-                InitialGapM = gapMm / 1000.0,
-                EffectiveContactAreaM2 = area,
-                Provenance = region + ": " + (p.Source ?? ""),
-                Readiness = readiness,
-            };
+            chain.EffectiveContactAreaM2 = area;
+            chain.Provenance = region + ": " + (p.Source ?? "");
+            chain.Readiness = readiness;
+            body = chain;
             diagnostic = "BABT body/contact profile resolved for the exact construction and pad stack.";
             return true;
+        }
+
+        private static BabtModel.BodyProfile ResolveChain(AmmoDataCache.BabtBodyProfile p,
+            ICollection<string> gaps, ref BabtModel.Readiness readiness)
+        {
+            var wall = Required(p.WallMassKg, "body wall mass", gaps, ref readiness);
+            var skin = Required(p.SkinStiffnessNPerM, "skin stiffness", gaps, ref readiness);
+            var stage = Required(p.StageStiffnessNPerM, "stage stiffness", gaps, ref readiness);
+            var stiffeningMm = RequiredNonnegative(p.StageStiffeningDeflectionMm,
+                "stage stiffening deflection", gaps, ref readiness);
+            var stiffeningFactor = stiffeningMm > 0
+                ? Required(p.StageStiffeningFactor, "stage stiffening factor", gaps, ref readiness)
+                : 1.0;
+            var compression = RequiredNonnegative(p.StageCompressionDampingNsPerM,
+                "stage compression damping", gaps, ref readiness);
+            var extension = RequiredNonnegative(p.StageExtensionDampingNsPerM,
+                "stage extension damping", gaps, ref readiness);
+            var viscoelasticK = RequiredNonnegative(p.ViscoelasticStiffnessNPerM,
+                "viscoelastic branch stiffness", gaps, ref readiness);
+            var viscoelasticC = RequiredNonnegative(p.ViscoelasticDampingNsPerM,
+                "viscoelastic branch damping", gaps, ref readiness);
+            var torso = Required(p.TorsoMassKg, "torso mass", gaps, ref readiness);
+            var gapMm = RequiredNonnegative(p.InitialGapMm, "initial plate/body gap", gaps, ref readiness);
+            if (stiffeningMm > 0 && stiffeningFactor < 1.0)
+                gaps.Add("stage stiffening factor must be at least one");
+            if ((viscoelasticK > 0) != (viscoelasticC > 0))
+                gaps.Add("a viscoelastic branch needs both its spring and its damper, or neither");
+            return new BabtModel.BodyProfile
+            {
+                WallMassKg = wall,
+                SkinStiffnessNPerM = skin,
+                StageStiffnessNPerM = stage,
+                StageStiffeningDeflectionM = stiffeningMm / 1000.0,
+                StageStiffeningFactor = stiffeningFactor,
+                StageCompressionDampingNsPerM = compression,
+                StageExtensionDampingNsPerM = extension,
+                ViscoelasticStiffnessNPerM = viscoelasticK,
+                ViscoelasticDampingNsPerM = viscoelasticC,
+                TorsoMassKg = torso,
+                InitialGapM = gapMm / 1000.0,
+            };
+        }
+
+        private static string ChainEvidence(AmmoDataCache.BabtBodyProfile p)
+        {
+            return "; wall: " + EvidenceSummary(p.WallMassKg) +
+                   "; skin: " + EvidenceSummary(p.SkinStiffnessNPerM) +
+                   "; stage K: " + EvidenceSummary(p.StageStiffnessNPerM) +
+                   "; stage C: " + EvidenceSummary(p.StageCompressionDampingNsPerM) +
+                   " / " + EvidenceSummary(p.StageExtensionDampingNsPerM) +
+                   "; torso: " + EvidenceSummary(p.TorsoMassKg) +
+                   "; initial gap: " + EvidenceSummary(p.InitialGapMm);
         }
 
         private static bool Contains(string[] values, string sought)

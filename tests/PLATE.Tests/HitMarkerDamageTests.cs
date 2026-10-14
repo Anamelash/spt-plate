@@ -43,5 +43,57 @@ namespace PLATE.Tests
             finally { parent.End(); }
             Assert.Equal(0, HitMarkerDamage.ConsumeArmor(victim, collider));
         }
+
+        /// <summary>
+        /// The marker and the hit ledger both want the figure, and Harmony does not promise
+        /// which of their postfixes runs first. Each reader gets the whole of it once; one
+        /// taking it does not leave the other with zero.
+        /// </summary>
+        [Fact]
+        public void Each_reader_gets_the_armour_figure_once()
+        {
+            var victim = new object();
+            var collider = new object();
+            var scope = HitMarkerDamage.Begin(victim, collider);
+            try
+            {
+                HitMarkerDamage.RecordArmor(collider, 40, 37);
+
+                Assert.Equal(3, HitMarkerDamage.ConsumeArmor(victim, collider, HitReader.Ledger));
+                Assert.Equal(3, HitMarkerDamage.ConsumeArmor(victim, collider));
+                Assert.Equal(0, HitMarkerDamage.ConsumeArmor(victim, collider, HitReader.Ledger));
+                Assert.Equal(0, HitMarkerDamage.ConsumeArmor(victim, collider, HitReader.Overlay));
+            }
+            finally { scope.End(); }
+        }
+
+        /// <summary>
+        /// The ledger names the piece of armour that lost durability: one layer per slot,
+        /// outermost first, a piece met twice is one layer, and a piece that lost nothing
+        /// is still on the list — a free stop is still the armour's.
+        /// </summary>
+        [Fact]
+        public void The_armour_stack_is_kept_per_slot()
+        {
+            var victim = new object();
+            var collider = new object();
+            var scope = HitMarkerDamage.Begin(victim, collider);
+            try
+            {
+                HitMarkerDamage.RecordArmor(collider, 40, 37.5f, "Front_plate");
+                HitMarkerDamage.RecordArmor(collider, 20, 20, "Soft_armor_front");
+                HitMarkerDamage.RecordArmor(collider, 37.5f, 37, "Front_plate");
+
+                var total = HitMarkerDamage.ConsumeArmor(victim, collider, HitReader.Ledger,
+                    out var layers);
+
+                Assert.Equal(3, total, 3);
+                Assert.Equal(new[] { "Front_plate", "Soft_armor_front" },
+                    layers.ConvertAll(l => l.Slot).ToArray());
+                Assert.Equal(3, layers[0].Loss, 3);
+                Assert.Equal(0, layers[1].Loss, 3);
+            }
+            finally { scope.End(); }
+        }
     }
 }

@@ -10,21 +10,31 @@ namespace PLATE.Server.Services;
 /// momentum seed already resolved by <see cref="BabtTransferModel"/>. It deliberately
 /// stops before injury: the result is motion, force, impulse and work, never HP.
 ///
-/// The model has four translating coordinates: projectile, the locally participating
-/// part of the panel, the part translating behind that local deformation, and an
-/// effective body mass. Projectile/panel and panel/body contact are unilateral springs
-/// with compression-only dashpots. Flexural force joins the two panel masses. This
-/// separation is what permits a stiff steel plate to translate and ring while its rear
-/// face has little local deflection.
+/// The panel has two coordinates. A rigid construction (metal, ceramic, bonded
+/// laminate) translates as a whole and bends in one retained mode, the simply-supported
+/// sin·sin shape made momentum-free against the translation (<see cref="ModeMean"/>,
+/// <see cref="ModalMassFraction"/>); the hit point's value of that shape is the
+/// construction's <c>ImpactModeFactor</c>. A woven package has no bending stiffness: its
+/// local zone is a cone that carries the impulse and grows as it deepens, accreting
+/// fabric from the panel's rest at the configured spread angle (the fabric's energy
+/// absorption by inelastic accretion), restrained by the membrane's cubic law.
+///
+/// The body is a lumped chain of the kind the impact corridors were fitted with: a
+/// surface stiffness (Lobdell's k12, the skin/flesh over the loaded wall) between the
+/// panel and the wall mass, and a visco-elastic stage (bilinear spring, compression/
+/// extension damper and a Maxwell branch) between the wall and a free torso mass. The
+/// stage force is what a pendulum's load cell reads; the surface force is the force on
+/// the body. There is no numerical penalty contact anywhere: every stiffness is a
+/// parameter with a source, so no output scales with a solver setting.
 ///
 /// This is not a finite-element impact calculation. The effective masses, contact laws,
-/// laminate ABD result and body impedance must come from measurements or a separately
+/// laminate ABD result and body parameters must come from measurements or a separately
 /// validated model. Brittle fracture, delamination, fibre rupture and perforation are
 /// not predicted here; the transferred path requires their surviving structure from the
-/// resolved terminal-ballistics/data bridge rather than silently treating it as pristine. Consequently a
-/// mechanically complete result from this class is at most <see cref="Readiness.Provisional"/>.
-/// The numerical reduction can be verified for passivity and convergence; that does not
-/// empirically validate a construction.
+/// resolved terminal-ballistics/data bridge rather than silently treating it as pristine.
+/// Consequently a mechanically complete result from this class is at most
+/// <see cref="Readiness.Provisional"/>. The numerical reduction can be verified for
+/// passivity and convergence; that does not empirically validate a construction.
 ///
 /// This source is also compiled by the net471 client. Keep it on System.Math and the
 /// common runtime surface; do not introduce records, Span or newer BCL helpers.
@@ -32,6 +42,52 @@ namespace PLATE.Server.Services;
 public static class BabtModel
 {
     private static readonly bool[] NoFailedLayers = new bool[0];
+
+    /// <summary>
+    /// Mean of the simply-supported sin(πx/a)·sin(πy/b) shape over its span, 4/π²: the
+    /// share of the shape that is rigid translation. Subtracting it makes the retained
+    /// mode carry no net momentum, so translation and bending are independent.
+    /// </summary>
+    public static readonly double ModeMean = 4.0 / (Math.PI * Math.PI);
+
+    /// <summary>
+    /// Generalised mass of the momentum-free mode over the panel mass:
+    /// ∫ψ² − (∫ψ)² = 1/4 − 16/π⁴ for the sin·sin shape.
+    /// </summary>
+    public static readonly double ModalMassFraction = 0.25 - ModeMean * ModeMean;
+
+    /// <summary>
+    /// The paraboloid membrane shape w = q(1 − r²/R²) has a generalised mass of a third of
+    /// the panel: a cone that has grown to this mass is the whole panel's membrane mode
+    /// and grows no further.
+    /// </summary>
+    public static readonly double ConeMassShareCap = 1.0 / 3.0;
+
+    /// <summary>Relative tolerance for identities that hold exactly up to floating-point round-off.</summary>
+    private const double RoundOffTolerance = 1e-9;
+
+    /// <summary>How many times the transferred integration may double its resolution to close the energy ledger.</summary>
+    private const int MaximumStepRefinements = 3;
+
+    private const string LedgerLimitExceeded =
+        "The transferred integration exceeded its caller-supplied energy-ledger error limit";
+
+    /// <summary>The same numerical policy at twice the resolution; the caller's workload ceiling stands.</summary>
+    private static Numerics Refined(Numerics n)
+    {
+        return new Numerics
+        {
+            TimeStepS = n.TimeStepS / 2.0,
+            SimulationDurationS = n.SimulationDurationS,
+            MaximumIntegrationSteps = n.MaximumIntegrationSteps,
+            MinimumStepsPerPeriod = n.MinimumStepsPerPeriod * 2.0,
+            MaximumRelativeEnergyError = n.MaximumRelativeEnergyError,
+            SettledVelocityToleranceMps = n.SettledVelocityToleranceMps,
+            SettledForceToleranceN = n.SettledForceToleranceN,
+            Provenance = n.Provenance,
+            Readiness = n.Readiness,
+        };
+    }
 
     public enum LayerForm
     {
@@ -59,6 +115,13 @@ public static class BabtModel
         SimplySupported,
     }
 
+    /// <summary>How the panel's local coordinate moves: a bending mode or a fabric cone.</summary>
+    public enum Kinematics
+    {
+        PlateMode,
+        Cone,
+    }
+
     public enum EvaluationStatus
     {
         Complete,
@@ -77,18 +140,36 @@ public static class BabtModel
         public double HeightM { get; set; }
 
         /// <summary>
-        /// Mass reached by the local impact/contact wave in this reduction, kg. It is a
-        /// measured or calibrated modal quantity, not automatically the whole panel.
+        /// Mass moving with the panel after the hit, kg: the retained stack less known
+        /// ejecta plus the retained projectile.
         /// </summary>
-        public double LocalEffectiveMassKg { get; set; }
+        public double ParticipatingMassKg { get; set; }
 
         /// <summary>
-        /// Mass translating behind the local flexural coordinate, kg. Together with
-        /// LocalEffectiveMassKg it defines the reduced panel momentum.
+        /// Mass of the stack under the rear-face bulge zone, kg. For a rigid construction
+        /// it caps the energy the retained mode may take (the rest of the local kinetic
+        /// energy radiates into modes the reduction does not keep); for a woven package it
+        /// is the cone's initial mass.
         /// </summary>
-        public double RigidEffectiveMassKg { get; set; }
+        public double LocalZoneMassKg { get; set; }
 
-        /// <summary>Measured/reduced viscous damping joining the two panel masses.</summary>
+        /// <summary>
+        /// The projectile the panel retained, kg, already counted in both masses above. It
+        /// rides a woven package's cone at its apex: it is not fabric, so it neither spreads
+        /// with the base nor stands in for fabric the cone has yet to take up.
+        /// </summary>
+        public double RetainedProjectileMassKg { get; set; }
+
+        /// <summary>Participating areal mass of the panel, kg/m², from which a cone accretes.</summary>
+        public double ArealMassKgM2 { get; set; }
+
+        /// <summary>Initial radius of the bulge zone, m, the cone's base before it deepens.</summary>
+        public double LocalZoneRadiusM { get; set; }
+
+        /// <summary>Tangent of the cone's half-angle: how much base radius each metre of depth adds.</summary>
+        public double ConeSpreadTangent { get; set; }
+
+        /// <summary>Viscous damping of the flexural coordinate, N·s/m.</summary>
         public double FlexuralDampingNsPerM { get; set; }
 
         public BoundaryCondition Boundary { get; set; }
@@ -192,6 +273,9 @@ public static class BabtModel
         public double ApplicabilityMinNormalVelocityMps { get; set; }
         public double ApplicabilityMaxNormalVelocityMps { get; set; }
         public bool Perforates { get; set; }
+
+        /// <summary>Value of the retained mode shape at the hit, 0..1; one at the centre.</summary>
+        public double ImpactModeFactor { get; set; } = 1.0;
         public string Provenance { get; set; } = "";
         public Readiness Readiness { get; set; }
     }
@@ -217,21 +301,109 @@ public static class BabtModel
         public Readiness Readiness { get; set; }
     }
 
+    /// <summary>
+    /// The loaded body as a lumped chain: surface stiffness → wall mass → visco-elastic
+    /// stage → free torso mass. Thorax parameters are Lobdell et al. (1973); the
+    /// abdomen's are reduced from the Melvin et al. (1988) impact corridors.
+    /// </summary>
     public sealed class BodyProfile
     {
-        public double EffectiveMassKg { get; set; }
-        public double ContactStiffnessNPerM { get; set; }
-        public double ContactDampingNsPerM { get; set; }
-        public double FoundationStiffnessNPerM { get; set; }
-        public double FoundationDampingNsPerM { get; set; }
+        /// <summary>Mass of the loaded wall (Lobdell m2, the sternum and what moves with it), kg.</summary>
+        public double WallMassKg { get; set; }
+
+        /// <summary>Stiffness of the skin and flesh between the loading face and the wall (Lobdell k12), N/m.</summary>
+        public double SkinStiffnessNPerM { get; set; }
+
+        /// <summary>Initial stiffness of the stage between wall and torso (Lobdell k23), N/m.</summary>
+        public double StageStiffnessNPerM { get; set; }
+
+        /// <summary>Wall compression at which the stage stiffens, m; zero keeps it linear.</summary>
+        public double StageStiffeningDeflectionM { get; set; }
+
+        /// <summary>Multiple of the stage stiffness beyond the stiffening deflection (Lobdell: 2).</summary>
+        public double StageStiffeningFactor { get; set; } = 1.0;
+
+        /// <summary>Stage damping while the wall compresses (Lobdell c23 compression), N·s/m.</summary>
+        public double StageCompressionDampingNsPerM { get; set; }
+
+        /// <summary>Stage damping while the wall rebounds (Lobdell c23 extension), N·s/m.</summary>
+        public double StageExtensionDampingNsPerM { get; set; }
+
+        /// <summary>Spring of the Maxwell branch in parallel with the stage (Lobdell kve23), N/m; zero omits the branch.</summary>
+        public double ViscoelasticStiffnessNPerM { get; set; }
+
+        /// <summary>Damper in series with that spring (Lobdell cve23), N·s/m.</summary>
+        public double ViscoelasticDampingNsPerM { get; set; }
+
+        /// <summary>Mass of the torso behind the stage, free to recoil (Lobdell m3), kg.</summary>
+        public double TorsoMassKg { get; set; }
+
         public double InitialGapM { get; set; }
+
         /// <summary>
         /// Prescribed effective body-contact area copied from BodyProfile. The reduced
         /// model does not dynamically solve a pressure footprint.
         /// </summary>
         public double EffectiveContactAreaM2 { get; set; }
+
+        /// <summary>
+        /// A compressible pad between the panel and the body — the soft panel or trauma
+        /// pad behind a plate — as an elastic / crush-plateau / densification law over the
+        /// contact footprint, in series with the skin stiffness. Zero thickness means no
+        /// pad: the skin alone. The transferred response only; the research solver uses it too.
+        /// </summary>
+        public double PadThicknessM { get; set; }
+
+        /// <summary>Initial (elastic) pad stiffness over the contact footprint, N/m.</summary>
+        public double PadStiffnessNPerM { get; set; }
+
+        /// <summary>Pad crush plateau force over the footprint, N: the body sees no more until densification.</summary>
+        public double PadPlateauForceN { get; set; }
+
+        /// <summary>Compression fraction of the pad thickness at which it is crushed solid.</summary>
+        public double PadDensificationStrain { get; set; }
+
+        /// <summary>
+        /// Body depth along the impact normal, m, which the compression fraction and the
+        /// Viscous Criterion are normalised by. Zero leaves both unevaluated.
+        /// </summary>
+        public double DepthM { get; set; }
+
+        /// <summary>
+        /// Yield pressure of a rigid-plastic witness standing in for the body, Pa. Positive
+        /// makes this profile the witness of the backface-signature standard: the chain
+        /// fields are unused, the panel's surface indents it at this pressure over its
+        /// footprint while it deepens, nothing comes back on the rebound, the rest of the
+        /// panel lies on its face and cannot enter, and the crater depth is the backface
+        /// signature. Zero is the lumped chain.
+        /// </summary>
+        public double WitnessYieldPressurePa { get; set; }
+
+        public bool IsWitness => WitnessYieldPressurePa > 0;
+
         public string Provenance { get; set; } = "";
         public Readiness Readiness { get; set; }
+    }
+
+    /// <summary>Standard gravity, m/s², the witness calibration drop falls under.</summary>
+    public const double StandardGravityMps2 = 9.80665;
+
+    /// <summary>
+    /// Yield pressure of a rigid-plastic witness from its calibration drop: a sphere of
+    /// the given mass and diameter dropped from the given height leaves a dent of the
+    /// given depth, and the energy it arrived with is the pressure times the spherical
+    /// cap it displaced. Zero when the drop is not a drop.
+    /// </summary>
+    public static double WitnessYieldPressurePa(double dropMassKg, double sphereDiameterM,
+        double dropHeightM, double indentationM)
+    {
+        if (!PositiveFinite(dropMassKg) || !PositiveFinite(sphereDiameterM) ||
+            !PositiveFinite(dropHeightM) || !PositiveFinite(indentationM) ||
+            indentationM > sphereDiameterM)
+            return 0.0;
+        var radius = sphereDiameterM / 2.0;
+        var cap = Math.PI * indentationM * indentationM * (3.0 * radius - indentationM) / 3.0;
+        return dropMassKg * StandardGravityMps2 * dropHeightM / cap;
     }
 
     public sealed class Response
@@ -246,15 +418,25 @@ public static class BabtModel
         public double SimulatedDurationS { get; set; }
         public bool UsesResolvedTransferSeed { get; set; }
 
+        /// <summary>Which panel kinematics the construction resolved to.</summary>
+        public Kinematics Kinematics { get; set; }
+
         public double RearDynamicDeflectionMm { get; set; }
         public double RearResidualDeflectionMm { get; set; }
         public double RigidTranslationMaxMm { get; set; }
+
+        /// <summary>
+        /// Maximum body deflection, mm: the wall against the torso plus the skin's own
+        /// compression, what a pendulum's face measures against the spine.
+        /// </summary>
         public double BodyCompressionMaxMm { get; set; }
         public double BodyCompressionVelocityMaxMps { get; set; }
 
-        /// <summary>Maximum compression of the prescribed panel/body contact law.</summary>
+        /// <summary>Maximum compression of the pad/skin contact between panel and wall.</summary>
         public double ContactCompressionMaxMm { get; set; }
         public double ContactCompressionVelocityMaxMps { get; set; }
+
+        /// <summary>Peak force through the skin onto the wall, N: the force on the body.</summary>
         public double PeakBodyForceN { get; set; }
         public double BodyImpulseNs { get; set; }
 
@@ -273,6 +455,37 @@ public static class BabtModel
         public double FreePlateRecoilVelocityMps { get; set; }
         public double EffectiveContactAreaM2 { get; set; }
 
+        /// <summary>
+        /// Viscous Criterion, m/s: the maximum over time of the body deflection velocity
+        /// times the compression fraction (body deflection over the profile's depth).
+        /// Zero when the profile has no depth.
+        /// </summary>
+        public double ViscousCriterionMps { get; set; }
+
+        /// <summary>Maximum body deflection over the profile's depth; zero without a depth.</summary>
+        public double BodyCompressionFraction { get; set; }
+
+        /// <summary>Peak body contact force over the prescribed contact area, Pa.</summary>
+        public double PeakBodyPressurePa { get; set; }
+
+        /// <summary>Work dissipated crushing the pad between panel and body, J.</summary>
+        public double PadDissipationJ { get; set; }
+
+        /// <summary>Permanent pad crush at the end of the run, mm.</summary>
+        public double PadCrushMaxMm { get; set; }
+
+        /// <summary>Energy lost accelerating fabric into a growing cone, J (woven packages).</summary>
+        public double AccretionDissipationJ { get; set; }
+
+        /// <summary>Final cone mass, kg (woven packages); the local zone mass otherwise.</summary>
+        public double LocalZoneFinalMassKg { get; set; }
+
+        /// <summary>Depth of the crater the panel left in a witness, mm: the backface signature. Zero for a chain.</summary>
+        public double BackfaceSignatureMm { get; set; }
+
+        /// <summary>Plastic work done on the witness, J, including what the panel's rest carried into it.</summary>
+        public double WitnessDissipationJ { get; set; }
+
         public double IncidentNormalMomentumNs { get; set; }
         public double IncidentNormalEnergyJ { get; set; }
         public double ProjectileFinalVelocityMps { get; set; }
@@ -280,13 +493,13 @@ public static class BabtModel
         public double FinalMechanicalEnergyJ { get; set; }
         public double ContactDissipationJ { get; set; }
 
-        /// <summary>Panel/body interface dashpot dissipation.</summary>
+        /// <summary>Panel/body interface dissipation; the pad/skin contact is elastic, so zero.</summary>
         public double InterfaceDissipationJ { get; set; }
 
-        /// <summary>Body-foundation dashpot dissipation.</summary>
+        /// <summary>Dissipation in the body's visco-elastic stage (dampers and Maxwell branch).</summary>
         public double BodyFoundationDissipationJ { get; set; }
 
-        /// <summary>Compatibility total: interface plus body-foundation dissipation.</summary>
+        /// <summary>Compatibility total: interface plus body-stage dissipation.</summary>
         public double BodyDissipationJ { get; set; }
         public double StructuralDissipationJ { get; set; }
         public double PlasticDissipationJ { get; set; }
@@ -299,6 +512,8 @@ public static class BabtModel
         public double BrittleFractureDissipationJ { get; set; }
 
         public int ResolvedBrittleDropoutCount { get; set; }
+
+        /// <summary>Kept at zero: the torso is free, nothing is grounded.</summary>
         public double FoundationImpulseNs { get; set; }
         public double MomentumBalanceErrorNs { get; set; }
         public double EnergyBalanceErrorJ { get; set; }
@@ -334,31 +549,125 @@ public static class BabtModel
         public double SoftFailureStrain = double.PositiveInfinity;
         public double EquivalentRadius;
         public double LinearStiffness;
+        public Kinematics Kinematics;
     }
 
+    /// <summary>
+    /// The panel's two coordinates. PlateMode: A is the centre-of-mass translation, B
+    /// the amplitude of the retained mode; the surface at the hit is A + φ·B. Cone: A is
+    /// the cone, B the rest of the panel; the surface is A and the deflection A − B.
+    /// </summary>
     private struct State
     {
         public double ProjectileX;
         public double ProjectileV;
-        public double LocalX;
-        public double LocalV;
-        public double RigidX;
-        public double RigidV;
-        public double BodyX;
-        public double BodyV;
+        public double A;
+        public double VA;
+        public double B;
+        public double VB;
+
+        /// <summary>Wall (Lobdell m2) position and velocity.</summary>
+        public double WallX;
+        public double WallV;
+
+        /// <summary>Torso (Lobdell m3) position and velocity.</summary>
+        public double TorsoX;
+        public double TorsoV;
+
+        /// <summary>Displacement of the Maxwell branch's damper.</summary>
+        public double MaxwellY;
+
+        /// <summary>Permanent crush of the pad between panel and body, m.</summary>
+        public double PadCrush;
+
+        /// <summary>
+        /// Mass of a woven package's cone, kg: what it has taken up so far. It only grows —
+        /// fabric brought to the cone's speed stays with it on the rebound — so it is state,
+        /// not a function of the current deflection.
+        /// </summary>
+        public double ConeMass;
+
+        /// <summary>Depth of the crater in a witness so far, m: plastic, it only grows.</summary>
+        public double WitnessDepth;
     }
 
     private struct Forces
     {
         public double ProjectileContact;
+
+        /// <summary>Force through the pad/skin contact onto the wall, ≥ 0.</summary>
         public double BodyContact;
-        public double Foundation;
+
+        /// <summary>Force of the stage on the torso (compressive positive).</summary>
+        public double Stage;
         public double Internal;
         public double ProjectileDampingPower;
-        public double BodyContactDampingPower;
-        public double FoundationDampingPower;
+        public double StageDampingPower;
+        public double MaxwellDampingPower;
         public double StructuralDampingPower;
         public double PlasticIncrement;
+
+        /// <summary>Work spent crushing the pad in this evaluation, J.</summary>
+        public double PadCrushIncrement;
+    }
+
+    /// <summary>Panel kinematics of a construction: a cone when nothing in it bends, a mode otherwise.</summary>
+    public static Kinematics KinematicsOf(Construction construction)
+    {
+        if (construction?.Layers == null) return Kinematics.PlateMode;
+        for (var n = 0; n < construction.Layers.Length; n++)
+        {
+            var layer = construction.Layers[n];
+            if (layer != null && layer.Form != LayerForm.SoftFabric &&
+                layer.State != LayerState.Failed)
+                return Kinematics.PlateMode;
+        }
+        return Kinematics.Cone;
+    }
+
+    /// <summary>Generalised mass of the retained bending mode, kg.</summary>
+    public static double ModalMassKg(Construction construction)
+    {
+        return construction.ParticipatingMassKg * ModalMassFraction;
+    }
+
+    /// <summary>Value of the momentum-free mode at the hit for a shape value of <paramref name="impactModeFactor"/>.</summary>
+    public static double ModeValue(double impactModeFactor)
+    {
+        return impactModeFactor - ModeMean;
+    }
+
+    /// <summary>The projectile riding the cone: what the zone holds that is not fabric.</summary>
+    private static double ConeRiderKg(Construction c)
+    {
+        return Math.Max(0.0, Math.Min(c.RetainedProjectileMassKg, c.LocalZoneMassKg));
+    }
+
+    /// <summary>
+    /// The heaviest the cone can get: the membrane mode's share of the fabric plus the
+    /// projectile it carries.
+    /// </summary>
+    public static double ConeMassCapKg(Construction c)
+    {
+        var rider = ConeRiderKg(c);
+        return (c.ParticipatingMassKg - rider) * ConeMassShareCap + rider;
+    }
+
+    /// <summary>
+    /// Mass of a cone of base radius r₀ + q·tanα: the fabric under that base, never less
+    /// than the fabric of the zone, capped at the membrane mode's share, plus the retained
+    /// projectile riding at the apex.
+    /// </summary>
+    public static double ConeMassKg(Construction c, double deflectionM)
+    {
+        var rider = ConeRiderKg(c);
+        var zoneFabric = c.LocalZoneMassKg - rider;
+        var fabricCap = (c.ParticipatingMassKg - rider) * ConeMassShareCap;
+        if (!(c.ArealMassKgM2 > 0) || !(c.ConeSpreadTangent > 0) || !(c.LocalZoneRadiusM > 0))
+            return Math.Min(fabricCap, zoneFabric) + rider;
+        var radius = c.LocalZoneRadiusM + Math.Max(0.0, deflectionM) * c.ConeSpreadTangent;
+        var grown = c.ArealMassKgM2 * Math.PI * radius * radius;
+        return Math.Min(fabricCap, Math.Max(zoneFabric, grown)) + rider;
     }
 
     /// <summary>Evaluate a non-perforating impact using SI inputs.</summary>
@@ -398,33 +707,9 @@ public static class BabtModel
                 provenance);
         }
 
-        if (construction.Layers != null)
-        {
-            for (var i = 0; i < construction.Layers.Length; i++)
-            {
-                var layer = construction.Layers[i];
-                if (layer == null) continue;
-                if (layer.Readiness == Readiness.Unsupported)
-                {
-                    return Failure(EvaluationStatus.Unsupported,
-                        "Layer '" + layer.Name + "' has no supported constitutive data.", provenance);
-                }
-
-                if (layer.State == LayerState.Failed)
-                {
-                    return Failure(EvaluationStatus.Unsupported,
-                        "Failed layers require fracture, rupture or interface mechanics that this reduced model does not contain.",
-                        provenance);
-                }
-
-                if (layer.Form == LayerForm.SoftFabric && layer.BondedToPrevious)
-                {
-                    return Failure(EvaluationStatus.Unsupported,
-                        "A soft package bonded to a preceding layer requires measured coupled ABD/interface behaviour.",
-                        provenance);
-                }
-            }
-        }
+        var layerError = ValidateLayerStates(construction,
+            "Failed layers require fracture, rupture or interface mechanics that this reduced model does not contain.");
+        if (layerError != null) return Failure(EvaluationStatus.Unsupported, layerError, provenance);
 
         var invalid = Validate(construction, impact, body);
         if (invalid != null)
@@ -445,31 +730,9 @@ public static class BabtModel
             return response;
         }
 
-        var maxQ = response.MaximumAbsoluteFlexuralDeflectionM;
-        for (var i = 0; i < mechanics.Components.Count; i++)
-        {
-            var component = mechanics.Components[i];
-            if (maxQ > component.FailureDeflection)
-            {
-                return Failure(EvaluationStatus.Unsupported,
-                    "Layer '" + component.Name + "' exceeded its supplied constitutive strain limit; failure is not modelled.",
-                    provenance);
-            }
-        }
-
-        if (mechanics.CubicStiffness > 0)
-        {
-            var softStrain = 2.0 * maxQ * maxQ /
-                             (mechanics.EquivalentRadius * mechanics.EquivalentRadius);
-            if (softStrain > mechanics.SoftFailureStrain)
-            {
-                return Failure(EvaluationStatus.Unsupported,
-                    "The soft package exceeded its supplied tensile strain limit; fibre rupture is not modelled.",
-                    provenance);
-            }
-        }
-
-        return response;
+        return ConstitutiveDomainCheck(response, mechanics, provenance,
+            "' exceeded its supplied constitutive strain limit; failure is not modelled.",
+            "The soft package exceeded its supplied tensile strain limit; fibre rupture is not modelled.");
     }
 
     /// <summary>
@@ -496,32 +759,17 @@ public static class BabtModel
             return Failure(EvaluationStatus.Unsupported,
                 "Required construction, body or numerical provenance is marked unsupported.", provenance);
 
-        if (construction.Layers != null)
-        {
-            for (var n = 0; n < construction.Layers.Length; n++)
-            {
-                var layer = construction.Layers[n];
-                if (layer == null) continue;
-                if (layer.Readiness == Readiness.Unsupported)
-                    return Failure(EvaluationStatus.Unsupported,
-                        "Layer '" + layer.Name + "' has no supported constitutive data.", provenance);
-                if (layer.State == LayerState.Failed)
-                    return Failure(EvaluationStatus.Unsupported,
-                        "A failed layer must be removed or replaced by a resolved surviving-structure estimate.",
-                        provenance);
-                if (layer.Form == LayerForm.SoftFabric && layer.BondedToPrevious)
-                    return Failure(EvaluationStatus.Unsupported,
-                        "A soft package bonded to a preceding layer requires measured coupled ABD/interface behaviour.",
-                        provenance);
-            }
-        }
+        var layerError = ValidateLayerStates(construction,
+            "A failed layer must be removed or replaced by a resolved surviving-structure estimate.");
+        if (layerError != null) return Failure(EvaluationStatus.Unsupported, layerError, provenance);
 
         var invalid = ValidateConstructionAndBody(construction, body);
         if (invalid == null) invalid = ValidateNumerics(numerics);
         if (invalid == null &&
             (!NonNegativeFinite(transfer.MechanicalSeedEnergyJ) ||
              !NonNegativeFinite(transfer.TransferredNormalImpulseNs) ||
-             !Finite(transfer.TranslationVelocityMps) || !Finite(transfer.FlexuralVelocityMps)))
+             !Finite(transfer.TranslationVelocityMps) || !Finite(transfer.FlexuralVelocityMps) ||
+             !Finite(transfer.LocalInitialVelocityMps) || !Finite(transfer.RigidInitialVelocityMps)))
             invalid = "The resolved transfer contains non-finite or negative mechanical seed data.";
         if (invalid != null)
             return Failure(EvaluationStatus.InvalidInput, invalid, provenance);
@@ -531,43 +779,94 @@ public static class BabtModel
         if (!TryBuildMechanics(construction, out mechanics, out mechanicsError))
             return Failure(EvaluationStatus.Unsupported, mechanicsError, provenance);
 
-        var totalMass = construction.LocalEffectiveMassKg + construction.RigidEffectiveMassKg;
-        var localV = transfer.TranslationVelocityMps +
-                     construction.RigidEffectiveMassKg / totalMass * transfer.FlexuralVelocityMps;
-        var rigidV = transfer.TranslationVelocityMps -
-                     construction.LocalEffectiveMassKg / totalMass * transfer.FlexuralVelocityMps;
-        var reconstructedSeed = 0.5 * construction.LocalEffectiveMassKg * localV * localV +
-                                0.5 * construction.RigidEffectiveMassKg * rigidV * rigidV;
-        var seedTolerance = 1e-9 * Math.Max(1.0, transfer.MechanicalSeedEnergyJ);
+        // the seed must be the one this construction reconstructs from the transfer's
+        // velocities: translation and mode for a plate, cone and rest for a package
+        double va, vb;
+        double reconstructedSeed;
+        if (mechanics.Kinematics == Kinematics.PlateMode)
+        {
+            va = transfer.TranslationVelocityMps;
+            vb = transfer.FlexuralVelocityMps;
+            reconstructedSeed = 0.5 * construction.ParticipatingMassKg * va * va +
+                                0.5 * ModalMassKg(construction) * vb * vb;
+        }
+        else
+        {
+            va = transfer.LocalInitialVelocityMps;
+            vb = transfer.RigidInitialVelocityMps;
+            var cone = ConeMassKg(construction, 0.0);
+            reconstructedSeed = 0.5 * cone * va * va +
+                                0.5 * (construction.ParticipatingMassKg - cone) * vb * vb;
+        }
+        var seedTolerance = RoundOffTolerance * Math.Max(1.0, transfer.MechanicalSeedEnergyJ);
         if (Math.Abs(reconstructedSeed - transfer.MechanicalSeedEnergyJ) > seedTolerance)
             return Failure(EvaluationStatus.InvalidInput,
                 "Transfer velocities do not reconstruct the declared coherent mechanical seed.", provenance);
 
+        // The step is the solver's own choice from the stiffness bounds; the energy
+        // ledger is the acceptance. A run whose ledger does not close at that step is
+        // not refused outright: the resolution is doubled and the run repeated, within
+        // the caller's workload ceiling, a bounded number of times — a light cone taking
+        // up fabric at a few hundred metres a second is first order in the step, and the
+        // ledger says when the step was too coarse
         Mechanics finalMechanics;
-        var response = IntegrateTransferred(construction, transfer, body, numerics, mechanics,
-            provenance, localV, rigidV, out finalMechanics);
+        var policy = numerics;
+        var response = IntegrateTransferred(construction, transfer, body, policy, mechanics,
+            provenance, va, vb, out finalMechanics);
+        for (var refinement = 0;
+             refinement < MaximumStepRefinements && !response.IsValid &&
+             response.Status == EvaluationStatus.NumericalFailure &&
+             response.Reason.StartsWith(LedgerLimitExceeded, StringComparison.Ordinal);
+             refinement++)
+        {
+            policy = Refined(policy);
+            response = IntegrateTransferred(construction, transfer, body, policy, mechanics,
+                provenance + "; step refined ×" + Math.Pow(2, refinement + 1).ToString("0") +
+                " to close the energy ledger", va, vb, out finalMechanics);
+        }
         if (!response.IsValid) return response;
 
+        return ConstitutiveDomainCheck(response, finalMechanics, provenance,
+            "' exceeded its supplied constitutive strain limit; further failure is not modelled.",
+            "The surviving soft package exceeded its tensile strain limit; further rupture is not modelled.");
+    }
+
+    private static Response ConstitutiveDomainCheck(Response response, Mechanics mechanics,
+        string provenance, string layerSuffix, string softReason)
+    {
         var maxQ = response.MaximumAbsoluteFlexuralDeflectionM;
-        for (var n = 0; n < finalMechanics.Components.Count; n++)
+        for (var n = 0; n < mechanics.Components.Count; n++)
         {
-            var component = finalMechanics.Components[n];
+            var component = mechanics.Components[n];
             if (maxQ > component.FailureDeflection)
                 return Failure(EvaluationStatus.Unsupported,
-                    "Layer '" + component.Name +
-                    "' exceeded its supplied constitutive strain limit; further failure is not modelled.",
-                    provenance);
+                    "Layer '" + component.Name + layerSuffix, provenance);
         }
-        if (finalMechanics.CubicStiffness > 0)
+        if (mechanics.CubicStiffness > 0)
         {
             var softStrain = 2.0 * maxQ * maxQ /
-                             (finalMechanics.EquivalentRadius * finalMechanics.EquivalentRadius);
-            if (softStrain > finalMechanics.SoftFailureStrain)
-                return Failure(EvaluationStatus.Unsupported,
-                    "The surviving soft package exceeded its tensile strain limit; further rupture is not modelled.",
-                    provenance);
+                             (mechanics.EquivalentRadius * mechanics.EquivalentRadius);
+            if (softStrain > mechanics.SoftFailureStrain)
+                return Failure(EvaluationStatus.Unsupported, softReason, provenance);
         }
         return response;
+    }
+
+    private static string ValidateLayerStates(Construction construction, string failedReason)
+    {
+        if (construction.Layers == null) return null!;
+        for (var n = 0; n < construction.Layers.Length; n++)
+        {
+            var layer = construction.Layers[n];
+            if (layer == null) continue;
+            if (layer.Readiness == Readiness.Unsupported)
+                return "Layer '" + layer.Name + "' has no supported constitutive data.";
+            if (layer.State == LayerState.Failed)
+                return failedReason;
+            if (layer.Form == LayerForm.SoftFabric && layer.BondedToPrevious)
+                return "A soft package bonded to a preceding layer requires measured coupled ABD/interface behaviour.";
+        }
+        return null!;
     }
 
     private static Construction WithoutFailedBrittle(Construction source, bool[] failed,
@@ -610,8 +909,12 @@ public static class BabtModel
         {
             WidthM = source.WidthM,
             HeightM = source.HeightM,
-            LocalEffectiveMassKg = source.LocalEffectiveMassKg,
-            RigidEffectiveMassKg = source.RigidEffectiveMassKg,
+            ParticipatingMassKg = source.ParticipatingMassKg,
+            LocalZoneMassKg = source.LocalZoneMassKg,
+            RetainedProjectileMassKg = source.RetainedProjectileMassKg,
+            ArealMassKgM2 = source.ArealMassKgM2,
+            LocalZoneRadiusM = source.LocalZoneRadiusM,
+            ConeSpreadTangent = source.ConeSpreadTangent,
             FlexuralDampingNsPerM = source.FlexuralDampingNsPerM,
             Boundary = source.Boundary,
             Layers = layers.ToArray(),
@@ -658,6 +961,9 @@ public static class BabtModel
                     "surviving backing response remains: " + mechanicsError;
             return false;
         }
+        // the kinematics do not change with the dropout: a plate whose face is gone
+        // still bends on its backing, and the mode's mass is the panel's
+        survivingMechanics.Kinematics = mechanics.Kinematics;
         CopyPlasticOffsets(mechanics, survivingMechanics);
         var after = FlexuralStoredPotential(q, survivingMechanics);
         var tolerance = 1e-10 * Math.Max(1.0, before);
@@ -670,15 +976,12 @@ public static class BabtModel
         return true;
     }
 
-    private static double LimitStepAtBrittleThreshold(State state, Forces forces,
-        Construction construction, BodyProfile body, Mechanics mechanics, double proposedStep)
+    private static double LimitStepAtBrittleThreshold(State state, double relativeAcceleration,
+        Mechanics mechanics, double proposedStep)
     {
         if (!mechanics.HasBrittle) return proposedStep;
-        var q0 = state.LocalX - state.RigidX;
-        var relativeVelocity = state.LocalV - state.RigidV;
-        var relativeAcceleration =
-            (-forces.BodyContact - forces.Internal) / construction.LocalEffectiveMassKg -
-            forces.Internal / construction.RigidEffectiveMassKg;
+        var q0 = Deflection(state, mechanics);
+        var relativeVelocity = DeflectionVelocity(state, mechanics);
         var q1 = q0 + (relativeVelocity + relativeAcceleration * proposedStep) * proposedStep;
         var limited = proposedStep;
         for (var n = 0; n < mechanics.Components.Count; n++)
@@ -749,6 +1052,8 @@ public static class BabtModel
         if (!PositiveFinite(i.ProjectileContactStiffnessNPerM) ||
             !NonNegativeFinite(i.ProjectileContactDampingNsPerM) || !PositiveFinite(i.ContactAreaM2))
             return "Projectile contact stiffness, damping and contact area must be supplied.";
+        if (!Finite(i.ImpactModeFactor) || i.ImpactModeFactor < 0 || i.ImpactModeFactor > 1)
+            return "The impact mode factor must lie in [0, 1].";
         if (!PositiveFinite(i.TimeStepS) || !PositiveFinite(i.SimulationDurationS))
             return "A finite positive integration step and duration are required.";
         if (i.MaximumIntegrationSteps <= 0 || !PositiveFinite(i.MinimumStepsPerPeriod) ||
@@ -765,8 +1070,14 @@ public static class BabtModel
     {
         if (!PositiveFinite(c.WidthM) || !PositiveFinite(c.HeightM))
             return "Construction width and height must be finite and positive.";
-        if (!PositiveFinite(c.LocalEffectiveMassKg) || !PositiveFinite(c.RigidEffectiveMassKg))
-            return "Local and rigid effective panel masses must be finite, positive and externally resolved.";
+        if (!PositiveFinite(c.ParticipatingMassKg) || !PositiveFinite(c.LocalZoneMassKg) ||
+            c.LocalZoneMassKg > c.ParticipatingMassKg)
+            return "Participating and local-zone panel masses must be finite, positive, externally resolved and ordered.";
+        if (!NonNegativeFinite(c.RetainedProjectileMassKg) || c.RetainedProjectileMassKg > c.LocalZoneMassKg)
+            return "The retained projectile mass must be finite, non-negative and within the local zone that holds it.";
+        if (!NonNegativeFinite(c.ArealMassKgM2) || !NonNegativeFinite(c.LocalZoneRadiusM) ||
+            !NonNegativeFinite(c.ConeSpreadTangent))
+            return "Areal mass, bulge radius and cone spread must be finite and non-negative.";
         if (!NonNegativeFinite(c.FlexuralDampingNsPerM))
             return "Panel flexural damping must be finite and non-negative.";
         if (!Enum.IsDefined(typeof(BoundaryCondition), c.Boundary) ||
@@ -779,6 +1090,16 @@ public static class BabtModel
             return "At least one construction layer is required.";
         if (String.IsNullOrWhiteSpace(c.Provenance) || String.IsNullOrWhiteSpace(b.Provenance))
             return "Construction and body provenance are required.";
+        if (!NonNegativeFinite(b.PadThicknessM) || !NonNegativeFinite(b.PadStiffnessNPerM) ||
+            !NonNegativeFinite(b.PadPlateauForceN) || !Finite(b.PadDensificationStrain) ||
+            !NonNegativeFinite(b.DepthM))
+            return "Pad thickness, stiffness, plateau force, densification strain and body depth must be finite and non-negative.";
+        if (b.IsWitness && b.PadThicknessM > 0)
+            return "A witness takes no pad: the panel indents it directly.";
+        if (b.PadThicknessM > 0 &&
+            (!(b.PadStiffnessNPerM > 0) || !(b.PadPlateauForceN > 0) ||
+             b.PadDensificationStrain <= 0 || b.PadDensificationStrain >= 1))
+            return "A pad requires positive stiffness and plateau force and a densification strain in (0,1).";
 
         for (var n = 0; n < c.Layers.Length; n++)
         {
@@ -823,11 +1144,26 @@ public static class BabtModel
             }
         }
 
-        if (!PositiveFinite(b.EffectiveMassKg) || !PositiveFinite(b.ContactStiffnessNPerM) ||
-            !NonNegativeFinite(b.ContactDampingNsPerM) || !PositiveFinite(b.FoundationStiffnessNPerM) ||
-            !NonNegativeFinite(b.FoundationDampingNsPerM) || !NonNegativeFinite(b.InitialGapM) ||
+        if (b.IsWitness)
+        {
+            if (!PositiveFinite(b.WitnessYieldPressurePa) || !NonNegativeFinite(b.InitialGapM))
+                return "A witness requires a finite positive yield pressure and a non-negative gap.";
+            if (!(c.LocalZoneRadiusM > 0) && !PositiveFinite(b.EffectiveContactAreaM2))
+                return "A witness needs the cone's footprint or an effective contact area to be pressed over.";
+            return null!;
+        }
+        if (!PositiveFinite(b.WallMassKg) || !PositiveFinite(b.SkinStiffnessNPerM) ||
+            !PositiveFinite(b.StageStiffnessNPerM) || !NonNegativeFinite(b.StageStiffeningDeflectionM) ||
+            !Finite(b.StageStiffeningFactor) || b.StageStiffeningFactor < 1.0 ||
+            !NonNegativeFinite(b.StageCompressionDampingNsPerM) ||
+            !NonNegativeFinite(b.StageExtensionDampingNsPerM) ||
+            !NonNegativeFinite(b.ViscoelasticStiffnessNPerM) ||
+            !NonNegativeFinite(b.ViscoelasticDampingNsPerM) ||
+            !PositiveFinite(b.TorsoMassKg) || !NonNegativeFinite(b.InitialGapM) ||
             !PositiveFinite(b.EffectiveContactAreaM2))
-            return "Body effective mass, contact/foundation laws, gap and contact area must be supplied.";
+            return "Body wall mass, skin and stage laws, torso mass, gap and contact area must be supplied.";
+        if ((b.ViscoelasticStiffnessNPerM > 0) != (b.ViscoelasticDampingNsPerM > 0))
+            return "A Maxwell branch needs both its spring and its damper, or neither.";
 
         return null!;
     }
@@ -972,6 +1308,7 @@ public static class BabtModel
             return false;
         }
 
+        mechanics.Kinematics = mechanics.LinearStiffness > 0 ? Kinematics.PlateMode : Kinematics.Cone;
         return true;
     }
 
@@ -997,6 +1334,118 @@ public static class BabtModel
                layer.CoherentFraction * retainedCubed;
     }
 
+    // --- Panel kinematics: the two coordinates read through one set of helpers ---
+
+    /// <summary>The flexural deflection q: the mode amplitude, or the cone's lead over the rest.</summary>
+    private static double Deflection(State s, Mechanics m)
+    {
+        return m.Kinematics == Kinematics.PlateMode ? s.B : s.A - s.B;
+    }
+
+    private static double DeflectionVelocity(State s, Mechanics m)
+    {
+        return m.Kinematics == Kinematics.PlateMode ? s.VB : s.VA - s.VB;
+    }
+
+    /// <summary>The panel surface at the hit, where the contact acts.</summary>
+    private static double Surface(State s, Mechanics m, double modeValue)
+    {
+        return m.Kinematics == Kinematics.PlateMode ? s.A + modeValue * s.B : s.A;
+    }
+
+    private static double SurfaceVelocity(State s, Mechanics m, double modeValue)
+    {
+        return m.Kinematics == Kinematics.PlateMode ? s.VA + modeValue * s.VB : s.VA;
+    }
+
+    private static double CentreOfMass(State s, Construction c, Mechanics m)
+    {
+        if (m.Kinematics == Kinematics.PlateMode) return s.A;
+        var cone = s.ConeMass;
+        return (cone * s.A + (c.ParticipatingMassKg - cone) * s.B) / c.ParticipatingMassKg;
+    }
+
+    private static double CentreOfMassVelocity(State s, Construction c, Mechanics m)
+    {
+        if (m.Kinematics == Kinematics.PlateMode) return s.VA;
+        var cone = s.ConeMass;
+        return (cone * s.VA + (c.ParticipatingMassKg - cone) * s.VB) / c.ParticipatingMassKg;
+    }
+
+    private static double PanelMomentum(State s, Construction c, Mechanics m)
+    {
+        if (m.Kinematics == Kinematics.PlateMode) return c.ParticipatingMassKg * s.VA;
+        var cone = s.ConeMass;
+        return cone * s.VA + (c.ParticipatingMassKg - cone) * s.VB;
+    }
+
+    private static double PanelKineticEnergy(State s, Construction c, Mechanics m)
+    {
+        if (m.Kinematics == Kinematics.PlateMode)
+            return 0.5 * c.ParticipatingMassKg * s.VA * s.VA +
+                   0.5 * ModalMassKg(c) * s.VB * s.VB;
+        var cone = s.ConeMass;
+        return 0.5 * cone * s.VA * s.VA + 0.5 * (c.ParticipatingMassKg - cone) * s.VB * s.VB;
+    }
+
+    /// <summary>Effective mass of the panel surface at the hit, for the contact's frequency bound.</summary>
+    private static double SurfaceEffectiveMass(Construction c, Mechanics m, double modeValue, double coneMassKg)
+    {
+        if (m.Kinematics == Kinematics.PlateMode)
+            return 1.0 / (1.0 / c.ParticipatingMassKg + modeValue * modeValue / ModalMassKg(c));
+        return coneMassKg;
+    }
+
+    /// <summary>Reduced mass of the flexural coordinate, for the flexural frequency bound.</summary>
+    private static double FlexuralReducedMass(Construction c, Mechanics m, double coneMassKg)
+    {
+        if (m.Kinematics == Kinematics.PlateMode) return ModalMassKg(c);
+        var rest = c.ParticipatingMassKg - coneMassKg;
+        return coneMassKg * rest / c.ParticipatingMassKg;
+    }
+
+    /// <summary>
+    /// Advance the panel one step from the forces at the surface (positive pushes the
+    /// surface inward: the projectile) and against it (the body contact), returning the
+    /// relative acceleration of the flexural coordinate for brittle step limiting. A cone's
+    /// mass is the one it has now; what it takes up this step is merged after the step.
+    /// </summary>
+    private static double PanelAccelerations(State s, Construction c, Mechanics m,
+        double modeValue, double surfaceForce, Forces forces, out double accA, out double accB)
+    {
+        if (m.Kinematics == Kinematics.PlateMode)
+        {
+            accA = surfaceForce / c.ParticipatingMassKg;
+            accB = (modeValue * surfaceForce - forces.Internal) / ModalMassKg(c);
+            return accB;
+        }
+
+        var cone = s.ConeMass;
+        var rest = c.ParticipatingMassKg - cone;
+        accA = (surfaceForce - forces.Internal) / cone;
+        accB = forces.Internal / rest;
+        return accA - accB;
+    }
+
+    /// <summary>
+    /// The fabric a deepening cone takes up this step joins it inelastically: it was
+    /// moving with the rest, it leaves at the cone's speed, momentum is kept exactly and
+    /// the kinetic energy the merge costs goes to the ledger. The cone never shrinks: on
+    /// the rebound it keeps what it took up. Exact for any increment, so no step bound is
+    /// needed for the accretion itself.
+    /// </summary>
+    private static void AccreteCone(ref State state, Construction c, Mechanics m, Ledger ledger)
+    {
+        if (m.Kinematics != Kinematics.Cone) return;
+        var grown = Math.Max(state.ConeMass, ConeMassKg(c, Deflection(state, m)));
+        var increment = grown - state.ConeMass;
+        if (increment <= 0) return;
+        var relative = state.VA - state.VB;
+        ledger.Accretion += 0.5 * state.ConeMass * increment / grown * relative * relative;
+        state.VA = (state.ConeMass * state.VA + increment * state.VB) / grown;
+        state.ConeMass = grown;
+    }
+
     private static Response Integrate(Construction c, Impact i, BodyProfile b,
         Mechanics mechanics, string provenance)
     {
@@ -1008,107 +1457,51 @@ public static class BabtModel
             Reason = "Mechanically complete reduced-order result; empirical calibration is still required.",
             ProvenanceSummary = provenance,
             EffectiveContactAreaM2 = b.EffectiveContactAreaM2,
+            Kinematics = mechanics.Kinematics,
             IncidentNormalMomentumNs = i.ProjectileMassKg * i.NormalVelocityMps,
             IncidentNormalEnergyJ = 0.5 * i.ProjectileMassKg * i.NormalVelocityMps * i.NormalVelocityMps,
             LinearFlexuralStiffnessNPerM = mechanics.LinearStiffness,
             MembraneCubicStiffnessNPerM3 = mechanics.CubicStiffness,
         };
 
-        var state = new State { ProjectileV = i.NormalVelocityMps };
+        var modeValue = mechanics.Kinematics == Kinematics.PlateMode ? ModeValue(i.ImpactModeFactor) : 1.0;
+        var state = new State { ProjectileV = i.NormalVelocityMps, ConeMass = ConeMassKg(c, 0.0) };
 
-        var linearOmega = MaximumLinearisedAngularFrequency(c, i, b, mechanics, 0.0);
+        var linearOmega = MaximumAngularFrequency(c, b, mechanics, modeValue, 0.0, state.ConeMass, i);
         if (i.TimeStepS * linearOmega * i.MinimumStepsPerPeriod > 2.0 * Math.PI)
         {
             return Failure(EvaluationStatus.NumericalFailure,
                 "The supplied time step does not resolve the shortest linearised period.", provenance);
         }
-        if (i.TimeStepS * MaximumDampingRate(c, i, b) >= 2.0)
+        if (i.TimeStepS * MaximumDampingRate(c, b, mechanics, state.ConeMass, i) >= 2.0)
         {
             return Failure(EvaluationStatus.NumericalFailure,
                 "The supplied time step is outside the explicit damping stability bound.", provenance);
         }
-        var contactDissipation = 0.0;
-        var interfaceDissipation = 0.0;
-        var foundationDissipation = 0.0;
-        var structuralDissipation = 0.0;
-        var plasticDissipation = 0.0;
-        var foundationImpulse = 0.0;
-        var bodyImpulse = 0.0;
-        var bodyWork = 0.0;
-        var maxQ = 0.0;
-        var maxRigid = 0.0;
-        var maxBodyCompression = 0.0;
-        var maxBodyCompressionVelocity = 0.0;
-        var maxContactCompression = 0.0;
-        var maxContactCompressionVelocity = 0.0;
-        var maxAbsQ = 0.0;
-        var maxBodyForce = 0.0;
-
+        var ledger = new Ledger();
         var requestedSteps = (int)Math.Ceiling(i.SimulationDurationS / i.TimeStepS);
         var elapsed = 0.0;
         for (var step = 0; step < requestedSteps; step++)
         {
             var dt = Math.Min(i.TimeStepS, i.SimulationDurationS - elapsed);
-            var forces = CalculateForces(state, c, i, b, mechanics, true);
-
+            var forces = CalculateForces(ref state, c, i, b, mechanics, modeValue, true);
+            var surfaceForce = forces.ProjectileContact - forces.BodyContact;
+            double accA, accB;
+            PanelAccelerations(state, c, mechanics, modeValue, surfaceForce, forces,
+                out accA, out accB);
             var projectileA = -forces.ProjectileContact / i.ProjectileMassKg;
-            var localA = (forces.ProjectileContact - forces.BodyContact - forces.Internal) /
-                         c.LocalEffectiveMassKg;
-            var rigidA = forces.Internal / c.RigidEffectiveMassKg;
-            var bodyA = (forces.BodyContact + forces.Foundation) / b.EffectiveMassKg;
 
-            var oldBodyV = state.BodyV;
-            state.ProjectileV += projectileA * dt;
-            state.LocalV += localA * dt;
-            state.RigidV += rigidA * dt;
-            state.BodyV += bodyA * dt;
+            Advance(ref state, c, b, mechanics, forces, accA, accB, projectileA, dt, ledger, modeValue);
 
-            state.ProjectileX += state.ProjectileV * dt;
-            state.LocalX += state.LocalV * dt;
-            state.RigidX += state.RigidV * dt;
-            state.BodyX += state.BodyV * dt;
-
-            // Explicit integration advances q before its next force evaluation. Apply
-            // the return map now so the last step cannot leave uncounted plastic work.
-            var postStepPlastic = CalculateForces(state, c, i, b, mechanics, true);
-
-            contactDissipation += forces.ProjectileDampingPower * dt;
-            interfaceDissipation += forces.BodyContactDampingPower * dt;
-            foundationDissipation += forces.FoundationDampingPower * dt;
-            structuralDissipation += forces.StructuralDampingPower * dt;
-            plasticDissipation += forces.PlasticIncrement + postStepPlastic.PlasticIncrement;
-            foundationImpulse += forces.Foundation * dt;
-            bodyImpulse += forces.BodyContact * dt;
-            bodyWork += forces.BodyContact * (oldBodyV + state.BodyV) * 0.5 * dt;
-
-            var q = state.LocalX - state.RigidX;
-            var rigidTranslation = (c.LocalEffectiveMassKg * state.LocalX +
-                                    c.RigidEffectiveMassKg * state.RigidX) /
-                                   (c.LocalEffectiveMassKg + c.RigidEffectiveMassKg);
-            var contactCompression = Math.Max(0.0, state.LocalX - state.BodyX - b.InitialGapM);
-            var contactCompressionVelocity = Math.Max(0.0, state.LocalV - state.BodyV);
-            var bodyCompression = Math.Max(0.0, state.BodyX);
-            var bodyCompressionVelocity = Math.Max(0.0, state.BodyV);
-            maxQ = Math.Max(maxQ, q);
-            maxAbsQ = Math.Max(maxAbsQ, Math.Abs(q));
-            maxRigid = Math.Max(maxRigid, rigidTranslation);
-            maxBodyCompression = Math.Max(maxBodyCompression, bodyCompression);
-            maxBodyCompressionVelocity = Math.Max(maxBodyCompressionVelocity, bodyCompressionVelocity);
-            maxContactCompression = Math.Max(maxContactCompression, contactCompression);
-            maxContactCompressionVelocity = Math.Max(maxContactCompressionVelocity,
-                contactCompressionVelocity);
-            maxBodyForce = Math.Max(maxBodyForce, forces.BodyContact);
-
-            var currentOmega = MaximumLinearisedAngularFrequency(c, i, b, mechanics, q);
+            var q = Deflection(state, mechanics);
+            var currentOmega = MaximumAngularFrequency(c, b, mechanics, modeValue, q, state.ConeMass, i);
             if (dt * currentOmega * i.MinimumStepsPerPeriod > 2.0 * Math.PI)
             {
                 return Failure(EvaluationStatus.NumericalFailure,
                     "Membrane tangent stiffness moved beyond the supplied time-step resolution.", provenance);
             }
 
-            if (!FiniteState(state) || !Finite(contactDissipation) ||
-                !Finite(interfaceDissipation) || !Finite(foundationDissipation) ||
-                !Finite(structuralDissipation) || !Finite(plasticDissipation))
+            if (!FiniteState(state) || !ledger.Finite())
             {
                 return Failure(EvaluationStatus.NumericalFailure,
                     "The reduced integration became non-finite; reduce the supplied time step or revise the profile.",
@@ -1119,54 +1512,28 @@ public static class BabtModel
             response.IntegrationSteps = step + 1;
         }
 
-        var finalForces = CalculateForces(state, c, i, b, mechanics, false);
-        var finalEnergy = MechanicalEnergy(state, c, i, b, mechanics);
-        var finalMomentum = i.ProjectileMassKg * state.ProjectileV +
-                            c.LocalEffectiveMassKg * state.LocalV +
-                            c.RigidEffectiveMassKg * state.RigidV +
-                            b.EffectiveMassKg * state.BodyV;
-        var initialMomentum = response.IncidentNormalMomentumNs;
-        var initialEnergy = response.IncidentNormalEnergyJ;
+        var finalForces = CalculateForces(ref state, c, i, b, mechanics, modeValue, false);
+        var finalEnergy = MechanicalEnergy(state, c, i, b, mechanics, modeValue);
+        var finalMomentum = i.ProjectileMassKg * state.ProjectileV + PanelMomentum(state, c, mechanics) +
+                            b.WallMassKg * state.WallV + b.TorsoMassKg * state.TorsoV +
+                            (b.IsWitness ? ledger.BodyImpulse : 0.0);
 
-        response.RearDynamicDeflectionMm = maxQ * 1000.0;
-        response.RearResidualDeflectionMm = Math.Max(0.0, ResidualDeflection(mechanics)) * 1000.0;
-        response.RigidTranslationMaxMm = maxRigid * 1000.0;
-        response.BodyCompressionMaxMm = maxBodyCompression * 1000.0;
-        response.BodyCompressionVelocityMaxMps = maxBodyCompressionVelocity;
-        response.ContactCompressionMaxMm = maxContactCompression * 1000.0;
-        response.ContactCompressionVelocityMaxMps = maxContactCompressionVelocity;
-        response.PeakBodyForceN = Math.Max(maxBodyForce, finalForces.BodyContact);
-        response.BodyImpulseNs = bodyImpulse;
-        response.BodyNetWorkJ = bodyWork;
-        response.BodyWorkJ = bodyWork;
-        response.BodyRetainedMechanicalEnergyJ =
-            0.5 * b.EffectiveMassKg * state.BodyV * state.BodyV +
-            0.5 * b.FoundationStiffnessNPerM * state.BodyX * state.BodyX;
+        Report(response, state, c, b, mechanics, ledger, finalForces, elapsed);
         response.ProjectileFinalVelocityMps = state.ProjectileV;
         response.FinalSystemMomentumNs = finalMomentum;
         response.FinalMechanicalEnergyJ = finalEnergy;
-        response.ContactDissipationJ = contactDissipation;
-        response.InterfaceDissipationJ = interfaceDissipation;
-        response.BodyFoundationDissipationJ = foundationDissipation;
-        response.BodyDissipationJ = interfaceDissipation + foundationDissipation;
-        response.StructuralDissipationJ = structuralDissipation;
-        response.PlasticDissipationJ = plasticDissipation;
-        response.FoundationImpulseNs = foundationImpulse;
-        response.MomentumBalanceErrorNs = finalMomentum - initialMomentum - foundationImpulse;
-        response.EnergyBalanceErrorJ = finalEnergy + contactDissipation +
-                                       interfaceDissipation + foundationDissipation +
-                                       structuralDissipation + plasticDissipation - initialEnergy;
+        response.ContactDissipationJ = ledger.Contact;
+        response.MomentumBalanceErrorNs = finalMomentum - response.IncidentNormalMomentumNs;
+        response.EnergyBalanceErrorJ = finalEnergy + ledger.Total() - response.IncidentNormalEnergyJ;
 
-        response.MaximumAbsoluteFlexuralDeflectionM = maxAbsQ;
-        response.MaximumAbsoluteFlexuralDeflectionMm = maxAbsQ * 1000.0;
-        if (initialEnergy > 0 &&
-            Math.Abs(response.EnergyBalanceErrorJ) / initialEnergy > i.MaximumRelativeEnergyError)
+        if (response.IncidentNormalEnergyJ > 0 &&
+            Math.Abs(response.EnergyBalanceErrorJ) / response.IncidentNormalEnergyJ > i.MaximumRelativeEnergyError)
         {
             return Failure(EvaluationStatus.NumericalFailure,
                 "The completed integration exceeded its caller-supplied energy-ledger error limit.", provenance);
         }
-        var maximumSpeed = Math.Max(Math.Abs(state.LocalV),
-            Math.Max(Math.Abs(state.RigidV), Math.Abs(state.BodyV)));
+        var maximumSpeed = Math.Max(Math.Abs(state.VA),
+            Math.Max(Math.Abs(state.VB), Math.Max(Math.Abs(state.WallV), Math.Abs(state.TorsoV))));
         if (maximumSpeed > i.SettledVelocityToleranceMps ||
             finalForces.ProjectileContact > i.SettledForceToleranceN ||
             finalForces.BodyContact > i.SettledForceToleranceN ||
@@ -1178,102 +1545,116 @@ public static class BabtModel
         return response;
     }
 
+    /// <summary>
+    /// The acceptance criterion of the transferred response, asked during the run once
+    /// the minimum horizon has passed and again for the final verdict: no contact force
+    /// above the tolerance, the free panel receding from the body, and no body contact
+    /// for four retained flexural periods at the current tangent stiffness.
+    /// </summary>
+    private static bool WorkIsStable(ref State state, Construction c, BodyProfile b, Numerics n,
+        Mechanics mechanics, double modeValue, double elapsed, double lastBodyContactTime, double maxAbsQ)
+    {
+        var forces = CalculatePlateBodyForces(ref state, c, b, mechanics, modeValue, false);
+        if (forces.BodyContact > n.SettledForceToleranceN) return false;
+        var flexuralTangent = mechanics.LinearStiffness +
+                              3.0 * mechanics.CubicStiffness * maxAbsQ * maxAbsQ;
+        var flexuralOmega = Math.Sqrt(flexuralTangent /
+                                      FlexuralReducedMass(c, mechanics, state.ConeMass));
+        var recoil = CentreOfMassVelocity(state, c, mechanics);
+        if (recoil - state.WallV > n.SettledVelocityToleranceMps) return false;
+        var noContactGuard = flexuralOmega > 0 ? 8.0 * Math.PI / flexuralOmega : elapsed;
+        return elapsed - lastBodyContactTime >= noContactGuard;
+    }
+
     private static Response IntegrateTransferred(Construction c,
         BabtTransferModel.Transfer transfer, BodyProfile b, Numerics n, Mechanics mechanics,
-        string provenance, double localInitialVelocity, double rigidInitialVelocity,
-        out Mechanics finalMechanics)
+        string provenance, double initialVa, double initialVb, out Mechanics finalMechanics)
     {
         finalMechanics = mechanics;
-        var brittleFractureDissipation = 0.0;
-        var brittleDropoutCount = 0;
         var response = new Response
         {
             IsValid = true,
             Status = EvaluationStatus.Complete,
             Readiness = MinimumReadiness(c, transfer, b, n),
-            Reason = "Mechanically complete response to a resolved ballistic transfer; empirical calibration is still required.",
+            Reason = "Transferred mechanical response integrated from the resolved impulse/energy seed.",
             ProvenanceSummary = provenance,
             UsesResolvedTransferSeed = true,
+            Kinematics = mechanics.Kinematics,
             EffectiveContactAreaM2 = b.EffectiveContactAreaM2,
             IncidentNormalMomentumNs = transfer.TransferredNormalImpulseNs,
             IncidentNormalEnergyJ = transfer.MechanicalSeedEnergyJ,
             LinearFlexuralStiffnessNPerM = mechanics.LinearStiffness,
             MembraneCubicStiffnessNPerM3 = mechanics.CubicStiffness,
         };
-        if (transfer.MechanicalSeedEnergyJ == 0)
+        var modeValue = mechanics.Kinematics == Kinematics.PlateMode
+            ? ModeValue(transfer.ImpactModeFactor)
+            : 1.0;
+        if (transfer.MechanicalSeedEnergyJ <= 0 || transfer.TransferredNormalImpulseNs <= 0)
         {
+            response.Reason = "Zero coherent mechanical seed; no plate/body motion to integrate.";
             response.IntegrationTimeStepS = n.TimeStepS;
             response.BodyWorkConverged = true;
+            response.LocalZoneFinalMassKg = c.LocalZoneMassKg;
             return response;
         }
 
-        var state = new State
-        {
-            LocalV = localInitialVelocity,
-            RigidV = rigidInitialVelocity,
-        };
-        var boundedOmega = MaximumTransferredAngularFrequencyBound(c, b, mechanics,
+        var state = new State { VA = initialVa, VB = initialVb, ConeMass = ConeMassKg(c, 0.0) };
+        var boundedOmega = MaximumTransferredAngularFrequencyBound(c, b, mechanics, modeValue,
             transfer.MechanicalSeedEnergyJ);
         var integrationStep = Math.Min(n.TimeStepS,
             2.0 * Math.PI / (boundedOmega * n.MinimumStepsPerPeriod));
-        var dampingRate = MaximumTransferredDampingRate(c, b);
+        var dampingRate = MaximumDampingRate(c, b, mechanics, state.ConeMass, null!);
         if (dampingRate > 0) integrationStep = Math.Min(integrationStep, 1.0 / dampingRate);
+        if (b.IsWitness)
+        {
+            // the surface's stop in the witness is the shortest event of the run: the cone's
+            // momentum against the yield force over its first footprint, resolved like a period
+            var yieldForce = WitnessForce(c, b, 0.0);
+            var stop = yieldForce > 0 ? state.ConeMass * Math.Abs(initialVa) / yieldForce : 0.0;
+            if (stop > 0) integrationStep = Math.Min(integrationStep, stop / n.MinimumStepsPerPeriod);
+        }
         if (!PositiveFinite(integrationStep) ||
             Math.Ceiling(n.SimulationDurationS / integrationStep) > n.MaximumIntegrationSteps)
             return Failure(EvaluationStatus.NumericalFailure,
                 "The conservative transferred-response step exceeds the workload ceiling.", provenance);
         response.IntegrationTimeStepS = integrationStep;
 
-        var interfaceDissipation = 0.0;
-        var foundationDissipation = 0.0;
-        var structuralDissipation = 0.0;
-        var plasticDissipation = 0.0;
-        var foundationImpulse = 0.0;
-        var bodyImpulse = 0.0;
-        var bodyWork = 0.0;
-        var maxQ = 0.0;
-        var maxRigid = 0.0;
-        var maxBodyCompression = 0.0;
-        var maxBodyCompressionVelocity = 0.0;
-        var maxContactCompression = 0.0;
-        var maxContactCompressionVelocity = 0.0;
-        var maxAbsQ = 0.0;
-        var maxBodyForce = 0.0;
+        var ledger = new Ledger();
         var lastBodyContactTime = 0.0;
+        var maxAbsQ = 0.0;
 
+        // The configured duration is the MINIMUM horizon. Past it the integration runs on
+        // until panel/body work is stable by the acceptance criterion (the same one the
+        // final verdict applies), and stops as soon as it is; the caller's step ceiling is
+        // the hard bound and ends in IncompleteTimeHorizon. The step itself is fixed at
+        // the start.
         var elapsed = 0.0;
-        for (var step = 0;
-             step < n.MaximumIntegrationSteps && elapsed < n.SimulationDurationS;
-             step++)
+        for (var step = 0; step < n.MaximumIntegrationSteps; step++)
         {
-            var dt = Math.Min(integrationStep, n.SimulationDurationS - elapsed);
-            var trialForces = CalculatePlateBodyForces(state, c, b, mechanics, false);
-            dt = LimitStepAtBrittleThreshold(state, trialForces, c, b, mechanics, dt);
-            var forces = CalculatePlateBodyForces(state, c, b, mechanics, true);
-            var localA = (-forces.BodyContact - forces.Internal) / c.LocalEffectiveMassKg;
-            var rigidA = forces.Internal / c.RigidEffectiveMassKg;
-            var bodyA = (forces.BodyContact + forces.Foundation) / b.EffectiveMassKg;
+            if (elapsed >= n.SimulationDurationS &&
+                WorkIsStable(ref state, c, b, n, mechanics, modeValue, elapsed, lastBodyContactTime, maxAbsQ))
+            {
+                break;
+            }
 
-            var oldBodyV = state.BodyV;
-            state.LocalV += localA * dt;
-            state.RigidV += rigidA * dt;
-            state.BodyV += bodyA * dt;
-            state.LocalX += state.LocalV * dt;
-            state.RigidX += state.RigidV * dt;
-            state.BodyX += state.BodyV * dt;
+            var dt = elapsed < n.SimulationDurationS
+                ? Math.Min(integrationStep, n.SimulationDurationS - elapsed)
+                : integrationStep;
+            var trialForces = CalculatePlateBodyForces(ref state, c, b, mechanics, modeValue, false);
+            double trialA, trialB;
+            var relativeAcceleration = PanelAccelerations(state, c, mechanics, modeValue,
+                -trialForces.BodyContact, trialForces, out trialA, out trialB);
+            dt = LimitStepAtBrittleThreshold(state, relativeAcceleration, mechanics, dt);
 
-            var postStepPlastic = CalculatePlateBodyForces(state, c, b, mechanics, true);
-            interfaceDissipation += forces.BodyContactDampingPower * dt;
-            foundationDissipation += forces.FoundationDampingPower * dt;
-            structuralDissipation += forces.StructuralDampingPower * dt;
-            plasticDissipation += forces.PlasticIncrement + postStepPlastic.PlasticIncrement;
-            foundationImpulse += forces.Foundation * dt;
-            bodyImpulse += forces.BodyContact * dt;
-            bodyWork += forces.BodyContact * (oldBodyV + state.BodyV) * 0.5 * dt;
+            var forces = CalculatePlateBodyForces(ref state, c, b, mechanics, modeValue, true);
+            double accA, accB;
+            PanelAccelerations(state, c, mechanics, modeValue, -forces.BodyContact, forces,
+                out accA, out accB);
+            Advance(ref state, c, b, mechanics, forces, accA, accB, 0.0, dt, ledger, modeValue);
             if (forces.BodyContact > n.SettledForceToleranceN)
                 lastBodyContactTime = elapsed + dt;
 
-            var q = state.LocalX - state.RigidX;
+            var q = Deflection(state, mechanics);
             Construction survivingConstruction;
             Mechanics survivingMechanics;
             double fractureIncrement;
@@ -1288,38 +1669,22 @@ public static class BabtModel
                 c = survivingConstruction;
                 mechanics = survivingMechanics;
                 finalMechanics = mechanics;
-                brittleFractureDissipation += fractureIncrement;
-                brittleDropoutCount += dropoutIncrement;
+                ledger.Brittle += fractureIncrement;
+                ledger.BrittleDropouts += dropoutIncrement;
                 response.LinearFlexuralStiffnessNPerM = mechanics.LinearStiffness;
                 response.MembraneCubicStiffnessNPerM3 = mechanics.CubicStiffness;
                 response.ProvenanceSummary +=
                     "; ideal-brittle stiffness dropout at the supplied strain limit; fragment mass retained";
             }
-            var rigidTranslation = (c.LocalEffectiveMassKg * state.LocalX +
-                                    c.RigidEffectiveMassKg * state.RigidX) /
-                                   (c.LocalEffectiveMassKg + c.RigidEffectiveMassKg);
-            var contactCompression = Math.Max(0.0, state.LocalX - state.BodyX - b.InitialGapM);
-            var contactCompressionVelocity = Math.Max(0.0, state.LocalV - state.BodyV);
-            maxQ = Math.Max(maxQ, q);
             maxAbsQ = Math.Max(maxAbsQ, Math.Abs(q));
-            maxRigid = Math.Max(maxRigid, rigidTranslation);
-            maxBodyCompression = Math.Max(maxBodyCompression, Math.Max(0.0, state.BodyX));
-            maxBodyCompressionVelocity = Math.Max(maxBodyCompressionVelocity,
-                Math.Max(0.0, state.BodyV));
-            maxContactCompression = Math.Max(maxContactCompression, contactCompression);
-            maxContactCompressionVelocity = Math.Max(maxContactCompressionVelocity,
-                contactCompressionVelocity);
-            maxBodyForce = Math.Max(maxBodyForce, forces.BodyContact);
 
-            var currentOmega = MaximumTransferredAngularFrequency(c, b, mechanics, q);
+            var currentOmega = MaximumTransferredAngularFrequency(c, b, mechanics, modeValue, q, state.ConeMass);
             if (dt * currentOmega * n.MinimumStepsPerPeriod >
                 2.0 * Math.PI * (1.0 + 1e-12))
                 return Failure(EvaluationStatus.NumericalFailure,
                     "Membrane tangent stiffness moved beyond the transferred-response time-step resolution.",
                     provenance);
-            if (!FiniteState(state) || !Finite(interfaceDissipation) ||
-                !Finite(foundationDissipation) || !Finite(structuralDissipation) ||
-                !Finite(plasticDissipation) || !Finite(bodyWork))
+            if (!FiniteState(state) || !ledger.Finite())
                 return Failure(EvaluationStatus.NumericalFailure,
                     "The transferred response became non-finite; reduce the time step or revise the profile.",
                     provenance);
@@ -1333,157 +1698,344 @@ public static class BabtModel
                 "Brittle event subdivision exhausted the caller-supplied workload ceiling.",
                 provenance);
 
-        var finalForces = CalculatePlateBodyForces(state, c, b, mechanics, false);
-        var finalEnergy = MechanicalEnergyTransferred(state, c, b, mechanics);
-        var finalMomentum = c.LocalEffectiveMassKg * state.LocalV +
-                            c.RigidEffectiveMassKg * state.RigidV +
-                            b.EffectiveMassKg * state.BodyV;
-        response.RearDynamicDeflectionMm = maxQ * 1000.0;
-        response.RearResidualDeflectionMm = Math.Max(0.0, ResidualDeflection(mechanics)) * 1000.0;
-        response.RigidTranslationMaxMm = maxRigid * 1000.0;
-        response.BodyCompressionMaxMm = maxBodyCompression * 1000.0;
-        response.BodyCompressionVelocityMaxMps = maxBodyCompressionVelocity;
-        response.ContactCompressionMaxMm = maxContactCompression * 1000.0;
-        response.ContactCompressionVelocityMaxMps = maxContactCompressionVelocity;
-        response.PeakBodyForceN = Math.Max(maxBodyForce, finalForces.BodyContact);
-        response.BodyImpulseNs = bodyImpulse;
-        response.BodyNetWorkJ = bodyWork;
-        response.BodyWorkJ = bodyWork;
-        response.BodyRetainedMechanicalEnergyJ =
-            0.5 * b.EffectiveMassKg * state.BodyV * state.BodyV +
-            0.5 * b.FoundationStiffnessNPerM * state.BodyX * state.BodyX;
+        var finalForces = CalculatePlateBodyForces(ref state, c, b, mechanics, modeValue, false);
+        var finalEnergy = MechanicalEnergyTransferred(state, c, b, mechanics, modeValue);
+        var finalMomentum = PanelMomentum(state, c, mechanics) +
+                            b.WallMassKg * state.WallV + b.TorsoMassKg * state.TorsoV +
+                            (b.IsWitness ? ledger.BodyImpulse : 0.0);
+        Report(response, state, c, b, mechanics, ledger, finalForces, elapsed);
         response.BodyWorkStableDurationS = Math.Max(0.0, elapsed - lastBodyContactTime);
-        response.FreePlateRecoilVelocityMps =
-            (c.LocalEffectiveMassKg * state.LocalV +
-             c.RigidEffectiveMassKg * state.RigidV) /
-            (c.LocalEffectiveMassKg + c.RigidEffectiveMassKg);
         response.FinalSystemMomentumNs = finalMomentum;
         response.FinalMechanicalEnergyJ = finalEnergy;
-        response.InterfaceDissipationJ = interfaceDissipation;
-        response.BodyFoundationDissipationJ = foundationDissipation;
-        response.BodyDissipationJ = interfaceDissipation + foundationDissipation;
-        response.StructuralDissipationJ = structuralDissipation;
-        response.PlasticDissipationJ = plasticDissipation;
-        response.BrittleFractureDissipationJ = brittleFractureDissipation;
-        response.ResolvedBrittleDropoutCount = brittleDropoutCount;
-        response.FoundationImpulseNs = foundationImpulse;
-        response.MomentumBalanceErrorNs = finalMomentum - transfer.TransferredNormalImpulseNs -
-                                          foundationImpulse;
-        response.EnergyBalanceErrorJ = finalEnergy + interfaceDissipation +
-                                       foundationDissipation + structuralDissipation +
-                                       plasticDissipation + brittleFractureDissipation -
-                                       transfer.MechanicalSeedEnergyJ;
-        response.MaximumAbsoluteFlexuralDeflectionM = maxAbsQ;
-        response.MaximumAbsoluteFlexuralDeflectionMm = maxAbsQ * 1000.0;
+        response.MomentumBalanceErrorNs = finalMomentum - transfer.TransferredNormalImpulseNs;
+        response.EnergyBalanceErrorJ = finalEnergy + ledger.Total() - transfer.MechanicalSeedEnergyJ;
         response.SimulatedDurationS = elapsed;
 
         if (Math.Abs(response.EnergyBalanceErrorJ) /
             Math.Max(1e-12, transfer.MechanicalSeedEnergyJ) > n.MaximumRelativeEnergyError)
             return Failure(EvaluationStatus.NumericalFailure,
-                "The transferred integration exceeded its caller-supplied energy-ledger error limit " +
-                "(error=" + response.EnergyBalanceErrorJ.ToString("G6") + " J, seed=" +
+                LedgerLimitExceeded +
+                " (error=" + response.EnergyBalanceErrorJ.ToString("G6") + " J, seed=" +
                 transfer.MechanicalSeedEnergyJ.ToString("G6") + " J).",
+                provenance);
+        // every force is internal to panel, wall and torso, and the cone's accretion is an
+        // exact merge: the momentum ledger closes to round-off or the integration is wrong
+        if (Math.Abs(response.MomentumBalanceErrorNs) >
+            RoundOffTolerance * Math.Max(1.0, transfer.TransferredNormalImpulseNs))
+            return Failure(EvaluationStatus.NumericalFailure,
+                "The transferred integration did not conserve momentum (error=" +
+                response.MomentumBalanceErrorNs.ToString("G6") + " N·s, impulse=" +
+                transfer.TransferredNormalImpulseNs.ToString("G6") + " N·s).",
                 provenance);
         var flexuralTangent = mechanics.LinearStiffness +
                               3.0 * mechanics.CubicStiffness * maxAbsQ * maxAbsQ;
-        var flexuralOmega = Math.Sqrt(flexuralTangent *
-            (1.0 / c.LocalEffectiveMassKg + 1.0 / c.RigidEffectiveMassKg));
+        var flexuralOmega = Math.Sqrt(flexuralTangent /
+                                      FlexuralReducedMass(c, mechanics, state.ConeMass));
         // A free panel need not settle in the laboratory-frame sense: its centre of
         // mass may recoil indefinitely. Require separation over four complete retained
         // flexural cycles while the panel is receding from the body. The doubled-horizon
         // convergence tests bound the remaining change in net body work.
         var noContactGuard = flexuralOmega > 0 ? 8.0 * Math.PI / flexuralOmega : elapsed;
-        var plateReceding = response.FreePlateRecoilVelocityMps - state.BodyV <=
+        var plateReceding = response.FreePlateRecoilVelocityMps - state.WallV <=
                             n.SettledVelocityToleranceMps;
         if (finalForces.BodyContact > n.SettledForceToleranceN || !plateReceding ||
             response.BodyWorkStableDurationS < noContactGuard)
         {
             response.Status = EvaluationStatus.IncompleteTimeHorizon;
-            response.Reason = "The horizon ended before panel/body work was stable for four flexural periods with the free panel receding.";
+            response.Reason = "The caller's step ceiling ended the run before panel/body work was stable for four flexural periods with the free panel receding.";
         }
         else
         {
             response.BodyWorkConverged = true;
-            response.Reason = brittleDropoutCount > 0
+            response.Reason = ledger.BrittleDropouts > 0
                 ? "Panel/body work is stable after ideal-brittle face dropout; fracture energy and free plate recoil remain in the closed ledger."
                 : "Panel/body work is stable after separation; free plate recoil remains in the closed mechanical-energy ledger.";
         }
         return response;
     }
 
-    private static double MaximumLinearisedAngularFrequency(Construction c, Impact i,
-        BodyProfile b, Mechanics mechanics, double q)
+    /// <summary>Running sums of one integration: dissipations, impulses, extrema.</summary>
+    private sealed class Ledger
     {
-        var tangent = mechanics.LinearStiffness + 3.0 * mechanics.CubicStiffness * q * q;
-        // For a spring between two masses, the relative mode contributes
-        // k(1/m1 + 1/m2). The sum is a conservative bound for this spring network.
-        var projectile = i.ProjectileContactStiffnessNPerM *
-                         (1.0 / i.ProjectileMassKg + 1.0 / c.LocalEffectiveMassKg);
-        var flexure = tangent *
-                      (1.0 / c.LocalEffectiveMassKg + 1.0 / c.RigidEffectiveMassKg);
-        var bodyContact = b.ContactStiffnessNPerM *
-                          (1.0 / c.LocalEffectiveMassKg + 1.0 / b.EffectiveMassKg);
-        var foundation = b.FoundationStiffnessNPerM / b.EffectiveMassKg;
-        return Math.Sqrt(projectile + flexure + bodyContact + foundation);
+        public double Contact;
+        public double Stage;
+        public double Maxwell;
+        public double Structural;
+        public double Plastic;
+        public double Pad;
+        public double Accretion;
+        public double Witness;
+        public double Brittle;
+        public int BrittleDropouts;
+        public double BodyImpulse;
+        public double BodyWork;
+        public double MaxQ;
+        public double MaxAbsQ;
+        public double MaxCentreOfMass;
+        public double MaxWallCompression;
+        public double MaxWallCompressionVelocity;
+        public double LastBodyDeflection;
+        public double MaxContactCompression;
+        public double MaxContactCompressionVelocity;
+        public double MaxBodyForce;
+        public double MaxViscous;
+
+        public double Total()
+        {
+            return Contact + Stage + Maxwell + Structural + Plastic + Pad + Accretion + Witness + Brittle;
+        }
+
+        public bool Finite()
+        {
+            return BabtModel.Finite(Contact) && BabtModel.Finite(Stage) && BabtModel.Finite(Maxwell) &&
+                   BabtModel.Finite(Structural) && BabtModel.Finite(Plastic) && BabtModel.Finite(Pad) &&
+                   BabtModel.Finite(Accretion) && BabtModel.Finite(Witness) && BabtModel.Finite(BodyWork);
+        }
     }
 
-    private static double MaximumDampingRate(Construction c, Impact i, BodyProfile b)
+    /// <summary>One explicit symplectic-Euler step of the panel, wall, torso and Maxwell branch.</summary>
+    private static void Advance(ref State state, Construction c, BodyProfile b, Mechanics m,
+        Forces forces, double accA, double accB, double projectileA,
+        double dt, Ledger ledger, double modeValue)
     {
-        var projectile = i.ProjectileContactDampingNsPerM *
-                         (1.0 / i.ProjectileMassKg + 1.0 / c.LocalEffectiveMassKg);
-        var flexure = c.FlexuralDampingNsPerM *
-                      (1.0 / c.LocalEffectiveMassKg + 1.0 / c.RigidEffectiveMassKg);
-        var bodyContact = b.ContactDampingNsPerM *
-                          (1.0 / c.LocalEffectiveMassKg + 1.0 / b.EffectiveMassKg);
-        var foundation = b.FoundationDampingNsPerM / b.EffectiveMassKg;
-        return projectile + flexure + bodyContact + foundation;
+        var oldWallV = state.WallV;
+
+        state.ProjectileV += projectileA * dt;
+        state.VA += accA * dt;
+        state.VB += accB * dt;
+        if (!b.IsWitness)
+        {
+            state.WallV += (forces.BodyContact - forces.Stage) / b.WallMassKg * dt;
+            state.TorsoV += forces.Stage / b.TorsoMassKg * dt;
+        }
+        state.ProjectileX += state.ProjectileV * dt;
+        state.A += state.VA * dt;
+        state.B += state.VB * dt;
+        state.WallX += state.WallV * dt;
+        state.TorsoX += state.TorsoV * dt;
+        if (!b.IsWitness && b.ViscoelasticStiffnessNPerM > 0)
+        {
+            // the Maxwell damper moves at F_ve / c_ve, F_ve = k_ve (d − y)
+            var d = state.WallX - state.TorsoX;
+            var branchForce = b.ViscoelasticStiffnessNPerM * (d - state.MaxwellY);
+            state.MaxwellY += branchForce / b.ViscoelasticDampingNsPerM * dt;
+        }
+        AccreteCone(ref state, c, m, ledger);
+        if (b.IsWitness) IndentWitness(ref state, c, b, m, modeValue, forces, ledger);
+
+        // Explicit integration advances q before its next force evaluation. Apply
+        // the return map now so the last step cannot leave uncounted plastic work.
+        var postStep = CalculatePlateBodyForces(ref state, c, b, m, modeValue, true);
+
+        ledger.Contact += forces.ProjectileDampingPower * dt;
+        ledger.Stage += forces.StageDampingPower * dt;
+        ledger.Maxwell += forces.MaxwellDampingPower * dt;
+        ledger.Structural += forces.StructuralDampingPower * dt;
+        ledger.Plastic += forces.PlasticIncrement + postStep.PlasticIncrement;
+        ledger.Pad += forces.PadCrushIncrement + postStep.PadCrushIncrement;
+        ledger.BodyImpulse += forces.BodyContact * dt;
+        ledger.BodyWork += forces.BodyContact * (oldWallV + state.WallV) * 0.5 * dt;
+
+        var q = Deflection(state, m);
+        // the body's deflection is what a pendulum measures: the wall against the torso
+        // plus the skin's own compression under the contact force (the pad's is armour);
+        // a witness's is the crater
+        var bodyDeflection = b.IsWitness
+            ? state.WitnessDepth
+            : Math.Max(0.0, state.WallX - state.TorsoX) + postStep.BodyContact / b.SkinStiffnessNPerM;
+        var bodyDeflectionVelocity = Math.Max(0.0, (bodyDeflection - ledger.LastBodyDeflection) / dt);
+        ledger.LastBodyDeflection = bodyDeflection;
+        var contactCompression = Math.Max(0.0,
+            Surface(state, m, modeValue) - state.WallX - b.InitialGapM);
+        var contactCompressionVelocity = Math.Max(0.0,
+            SurfaceVelocity(state, m, modeValue) - state.WallV);
+        ledger.MaxQ = Math.Max(ledger.MaxQ, q);
+        ledger.MaxAbsQ = Math.Max(ledger.MaxAbsQ, Math.Abs(q));
+        ledger.MaxCentreOfMass = Math.Max(ledger.MaxCentreOfMass, CentreOfMass(state, c, m));
+        ledger.MaxWallCompression = Math.Max(ledger.MaxWallCompression, bodyDeflection);
+        ledger.MaxWallCompressionVelocity = Math.Max(ledger.MaxWallCompressionVelocity,
+            bodyDeflectionVelocity);
+        ledger.MaxContactCompression = Math.Max(ledger.MaxContactCompression, contactCompression);
+        ledger.MaxContactCompressionVelocity = Math.Max(ledger.MaxContactCompressionVelocity,
+            contactCompressionVelocity);
+        ledger.MaxBodyForce = Math.Max(ledger.MaxBodyForce, forces.BodyContact);
+        if (b.DepthM > 0)
+            ledger.MaxViscous = Math.Max(ledger.MaxViscous,
+                bodyDeflectionVelocity * bodyDeflection / b.DepthM);
+    }
+
+    /// <summary>
+    /// The witness after a step: the rest of the panel lies on its face and cannot enter
+    /// — whatever the rest carried into it is the witness's, impulse and energy alike —
+    /// and the surface, where it went deeper than before, did plastic work on it over
+    /// that advance. The crater never shallows.
+    /// </summary>
+    private static void IndentWitness(ref State state, Construction c, BodyProfile b, Mechanics m,
+        double modeValue, Forces forces, Ledger ledger)
+    {
+        var face = b.InitialGapM;
+        if (m.Kinematics == Kinematics.Cone && state.B > face)
+        {
+            var rest = c.ParticipatingMassKg - state.ConeMass;
+            if (state.VB > 0)
+            {
+                ledger.Witness += 0.5 * rest * state.VB * state.VB;
+                ledger.BodyImpulse += rest * state.VB;
+                state.VB = 0.0;
+            }
+            state.B = face;
+        }
+
+        var depth = Surface(state, m, modeValue) - face;
+        if (depth > state.WitnessDepth)
+        {
+            var work = forces.BodyContact * (depth - state.WitnessDepth);
+            ledger.Witness += work;
+            ledger.BodyWork += work;
+            state.WitnessDepth = depth;
+        }
+    }
+
+    private static void Report(Response response, State state, Construction c, BodyProfile b,
+        Mechanics m, Ledger ledger, Forces finalForces, double elapsed)
+    {
+        response.RearDynamicDeflectionMm = ledger.MaxQ * 1000.0;
+        response.RearResidualDeflectionMm = Math.Max(0.0, ResidualDeflection(m)) * 1000.0;
+        response.RigidTranslationMaxMm = ledger.MaxCentreOfMass * 1000.0;
+        response.BodyCompressionMaxMm = ledger.MaxWallCompression * 1000.0;
+        response.BodyCompressionVelocityMaxMps = ledger.MaxWallCompressionVelocity;
+        response.ContactCompressionMaxMm = ledger.MaxContactCompression * 1000.0;
+        response.ContactCompressionVelocityMaxMps = ledger.MaxContactCompressionVelocity;
+        response.PeakBodyForceN = Math.Max(ledger.MaxBodyForce, finalForces.BodyContact);
+        response.PeakBodyPressurePa = b.EffectiveContactAreaM2 > 0
+            ? response.PeakBodyForceN / b.EffectiveContactAreaM2
+            : 0.0;
+        response.ViscousCriterionMps = ledger.MaxViscous;
+        response.BodyCompressionFraction = b.DepthM > 0 ? ledger.MaxWallCompression / b.DepthM : 0.0;
+        response.PadDissipationJ = ledger.Pad;
+        response.PadCrushMaxMm = state.PadCrush * 1000.0;
+        response.AccretionDissipationJ = ledger.Accretion;
+        response.LocalZoneFinalMassKg = m.Kinematics == Kinematics.Cone
+            ? state.ConeMass
+            : c.LocalZoneMassKg;
+        response.BodyImpulseNs = ledger.BodyImpulse;
+        response.BodyNetWorkJ = ledger.BodyWork;
+        response.BodyWorkJ = ledger.BodyWork;
+        response.BodyRetainedMechanicalEnergyJ = b.IsWitness
+            ? 0.0
+            : 0.5 * b.WallMassKg * state.WallV * state.WallV +
+              0.5 * b.TorsoMassKg * state.TorsoV * state.TorsoV +
+              StagePotential(state, b);
+        response.BackfaceSignatureMm = state.WitnessDepth * 1000.0;
+        response.WitnessDissipationJ = ledger.Witness;
+        response.FreePlateRecoilVelocityMps = CentreOfMassVelocity(state, c, m);
+        response.InterfaceDissipationJ = 0.0;
+        response.BodyFoundationDissipationJ = ledger.Stage + ledger.Maxwell;
+        response.BodyDissipationJ = response.InterfaceDissipationJ + response.BodyFoundationDissipationJ +
+                                    ledger.Witness;
+        response.StructuralDissipationJ = ledger.Structural;
+        response.PlasticDissipationJ = ledger.Plastic;
+        response.BrittleFractureDissipationJ = ledger.Brittle;
+        response.ResolvedBrittleDropoutCount = ledger.BrittleDropouts;
+        // a chain's torso is free and grounds nothing; a witness is the ground, and the
+        // impulse it took is where the panel's momentum went
+        response.FoundationImpulseNs = b.IsWitness ? ledger.BodyImpulse : 0.0;
+        response.MaximumAbsoluteFlexuralDeflectionM = ledger.MaxAbsQ;
+        response.MaximumAbsoluteFlexuralDeflectionMm = ledger.MaxAbsQ * 1000.0;
+        response.SimulatedDurationS = elapsed;
+    }
+
+    // --- Frequency and damping bounds for the explicit step ---
+
+    /// <summary>The stiffest the panel/body contact can get: the skin, which every pad branch ends in.</summary>
+    private static double ContactStiffnessBound(BodyProfile b)
+    {
+        return b.SkinStiffnessNPerM;
+    }
+
+    private static double StageStiffnessBound(BodyProfile b)
+    {
+        return b.StageStiffnessNPerM * b.StageStiffeningFactor + b.ViscoelasticStiffnessNPerM;
+    }
+
+    private static double BodyFrequencySquared(Construction c, BodyProfile b, Mechanics m,
+        double modeValue, double coneMassKg)
+    {
+        // a witness has no stiffness: its force is bounded and independent of depth
+        if (b.IsWitness) return 0.0;
+        // For a spring between two masses, the relative mode contributes
+        // k(1/m1 + 1/m2). The sum is a conservative bound for this spring network.
+        var surfaceMass = SurfaceEffectiveMass(c, m, modeValue, coneMassKg);
+        var contact = ContactStiffnessBound(b) * (1.0 / surfaceMass + 1.0 / b.WallMassKg);
+        var stage = StageStiffnessBound(b) * (1.0 / b.WallMassKg + 1.0 / b.TorsoMassKg);
+        return contact + stage;
+    }
+
+    private static double MaximumAngularFrequency(Construction c, BodyProfile b,
+        Mechanics m, double modeValue, double q, double coneMassKg, Impact i)
+    {
+        var tangent = m.LinearStiffness + 3.0 * m.CubicStiffness * q * q;
+        var flexure = tangent / FlexuralReducedMass(c, m, coneMassKg);
+        var projectile = i == null
+            ? 0.0
+            : i.ProjectileContactStiffnessNPerM *
+              (1.0 / i.ProjectileMassKg + 1.0 / SurfaceEffectiveMass(c, m, modeValue, coneMassKg));
+        return Math.Sqrt(projectile + flexure + BodyFrequencySquared(c, b, m, modeValue, coneMassKg));
     }
 
     private static double MaximumTransferredAngularFrequency(Construction c, BodyProfile b,
-        Mechanics mechanics, double q)
+        Mechanics m, double modeValue, double q, double coneMassKg)
     {
-        var tangent = mechanics.LinearStiffness + 3.0 * mechanics.CubicStiffness * q * q;
-        var flexure = tangent *
-                      (1.0 / c.LocalEffectiveMassKg + 1.0 / c.RigidEffectiveMassKg);
-        var bodyContact = b.ContactStiffnessNPerM *
-                          (1.0 / c.LocalEffectiveMassKg + 1.0 / b.EffectiveMassKg);
-        var foundation = b.FoundationStiffnessNPerM / b.EffectiveMassKg;
-        return Math.Sqrt(flexure + bodyContact + foundation);
+        return MaximumAngularFrequency(c, b, m, modeValue, q, coneMassKg, null!);
     }
 
     private static double MaximumTransferredAngularFrequencyBound(Construction c,
-        BodyProfile b, Mechanics mechanics, double seedEnergyJ)
+        BodyProfile b, Mechanics m, double modeValue, double seedEnergyJ)
     {
         // U_membrane=K3*q^4/4 <= E gives q^2 <= 2*sqrt(E/K3).
         // Therefore dF/dq=Klinear+3*K3*q^2 is bounded by
         // Klinear+6*sqrt(K3*E). Other springs are already linear.
-        var tangentBound = mechanics.LinearStiffness;
-        if (mechanics.CubicStiffness > 0 && seedEnergyJ > 0)
-            tangentBound += 6.0 * Math.Sqrt(mechanics.CubicStiffness * seedEnergyJ);
-        var flexure = tangentBound *
-                      (1.0 / c.LocalEffectiveMassKg + 1.0 / c.RigidEffectiveMassKg);
-        var bodyContact = b.ContactStiffnessNPerM *
-                          (1.0 / c.LocalEffectiveMassKg + 1.0 / b.EffectiveMassKg);
-        var foundation = b.FoundationStiffnessNPerM / b.EffectiveMassKg;
-        return Math.Sqrt(flexure + bodyContact + foundation);
+        var tangentBound = m.LinearStiffness;
+        if (m.CubicStiffness > 0 && seedEnergyJ > 0)
+            tangentBound += 6.0 * Math.Sqrt(m.CubicStiffness * seedEnergyJ);
+        // the cone is lightest at the start: its reduced mass only grows
+        var initialCone = ConeMassKg(c, 0.0);
+        var flexure = tangentBound / FlexuralReducedMass(c, m, initialCone);
+        return Math.Sqrt(flexure + BodyFrequencySquared(c, b, m, modeValue, initialCone));
     }
 
-    private static double MaximumTransferredDampingRate(Construction c, BodyProfile b)
+    /// <summary>
+    /// Explicit damping stability bound of the linear dampers. The cone's accretion is an
+    /// exact merge per step and needs no bound of its own.
+    /// </summary>
+    private static double MaximumDampingRate(Construction c, BodyProfile b, Mechanics m,
+        double coneMassKg, Impact i)
     {
-        var flexure = c.FlexuralDampingNsPerM *
-                      (1.0 / c.LocalEffectiveMassKg + 1.0 / c.RigidEffectiveMassKg);
-        var bodyContact = b.ContactDampingNsPerM *
-                          (1.0 / c.LocalEffectiveMassKg + 1.0 / b.EffectiveMassKg);
-        var foundation = b.FoundationDampingNsPerM / b.EffectiveMassKg;
-        return flexure + bodyContact + foundation;
+        var flexure = c.FlexuralDampingNsPerM / FlexuralReducedMass(c, m, coneMassKg);
+        var stageDamping = b.IsWitness
+            ? 0.0
+            : Math.Max(b.StageCompressionDampingNsPerM, b.StageExtensionDampingNsPerM) *
+              (1.0 / b.WallMassKg + 1.0 / b.TorsoMassKg);
+        var maxwell = !b.IsWitness && b.ViscoelasticDampingNsPerM > 0
+            ? b.ViscoelasticStiffnessNPerM / b.ViscoelasticDampingNsPerM
+            : 0.0;
+        var projectile = i == null
+            ? 0.0
+            : i.ProjectileContactDampingNsPerM *
+              (1.0 / i.ProjectileMassKg + 1.0 / SurfaceEffectiveMass(c, m, 1.0, coneMassKg));
+        return flexure + stageDamping + maxwell + projectile;
     }
 
-    private static Forces CalculateForces(State s, Construction c, Impact i, BodyProfile b,
-        Mechanics mechanics, bool updatePlastic)
+    // --- Forces ---
+
+    private static Forces CalculateForces(ref State s, Construction c, Impact i, BodyProfile b,
+        Mechanics mechanics, double modeValue, bool updatePlastic)
     {
-        var forces = CalculatePlateBodyForces(s, c, b, mechanics, updatePlastic);
-        var projectileCompression = s.ProjectileX - s.LocalX;
-        var projectileClosing = s.ProjectileV - s.LocalV;
+        var forces = CalculatePlateBodyForces(ref s, c, b, mechanics, modeValue, updatePlastic);
+        var surface = Surface(s, mechanics, modeValue);
+        var surfaceVelocity = SurfaceVelocity(s, mechanics, modeValue);
+        var projectileCompression = s.ProjectileX - surface;
+        var projectileClosing = s.ProjectileV - surfaceVelocity;
         if (projectileCompression > 0)
         {
             var closing = Math.Max(0.0, projectileClosing);
@@ -1495,25 +2047,153 @@ public static class BabtModel
         return forces;
     }
 
-    private static Forces CalculatePlateBodyForces(State s, Construction c, BodyProfile b,
-        Mechanics mechanics, bool updatePlastic)
+    /// <summary>
+    /// The pad (if any) in series with the skin: both carry the same force. The pad loads
+    /// along its initial stiffness, crushes at the plateau force (dissipation, by the same
+    /// return mapping a yielding metal component uses), unloads elastically from the
+    /// crushed offset and never pulls; once its crush fraction is used up it is solid and
+    /// the skin alone carries the rest. The skin is Lobdell's k12: a measured compliance,
+    /// not a penalty.
+    /// </summary>
+    private static double ContactForce(ref State s, BodyProfile b, double compression, bool updatePlastic,
+        out double padCrushIncrement)
+    {
+        padCrushIncrement = 0.0;
+        if (compression <= 0) return 0.0;
+        var skin = b.SkinStiffnessNPerM;
+        if (!(b.PadThicknessM > 0)) return skin * compression;
+
+        var series = 1.0 / (1.0 / b.PadStiffnessNPerM + 1.0 / skin);
+        var trial = series * (compression - s.PadCrush);
+        if (trial < 0) trial = 0;
+        // total compression at which a pad sitting on its plateau is crushed solid: its
+        // densification depth plus the skin's compression under the plateau force
+        var densified = b.PadDensificationStrain * b.PadThicknessM + b.PadPlateauForceN / skin;
+        if (compression >= densified)
+        {
+            var solidCrush = b.PadDensificationStrain * b.PadThicknessM -
+                             b.PadPlateauForceN / b.PadStiffnessNPerM;
+            if (updatePlastic && solidCrush > s.PadCrush)
+            {
+                padCrushIncrement = b.PadPlateauForceN * (solidCrush - s.PadCrush);
+                s.PadCrush = solidCrush;
+            }
+            return b.PadPlateauForceN + skin * (compression - densified);
+        }
+        if (trial > b.PadPlateauForceN)
+        {
+            // on the plateau: the pad's elastic part holds the plateau force, the skin its
+            // share, and the remainder of the compression is crush
+            var nextCrush = compression - b.PadPlateauForceN / series;
+            if (updatePlastic && nextCrush > s.PadCrush)
+            {
+                padCrushIncrement = b.PadPlateauForceN * (nextCrush - s.PadCrush);
+                s.PadCrush = nextCrush;
+            }
+            return b.PadPlateauForceN;
+        }
+        return trial;
+    }
+
+    /// <summary>Elastic energy stored in the pad/skin contact at a given force.</summary>
+    private static double ContactPotential(BodyProfile b, double force)
+    {
+        if (force <= 0) return 0.0;
+        var energy = 0.5 * force * force / b.SkinStiffnessNPerM;
+        if (b.PadThicknessM > 0)
+        {
+            var padElastic = Math.Min(force, b.PadPlateauForceN);
+            energy += 0.5 * padElastic * padElastic / b.PadStiffnessNPerM;
+        }
+        return energy;
+    }
+
+    private static double StageSpringForce(BodyProfile b, double d)
+    {
+        if (d <= 0 || !(b.StageStiffeningDeflectionM > 0) || d <= b.StageStiffeningDeflectionM)
+            return b.StageStiffnessNPerM * d;
+        return b.StageStiffnessNPerM * b.StageStiffeningDeflectionM +
+               b.StageStiffnessNPerM * b.StageStiffeningFactor * (d - b.StageStiffeningDeflectionM);
+    }
+
+    private static double StagePotential(State s, BodyProfile b)
+    {
+        var d = s.WallX - s.TorsoX;
+        double energy;
+        if (d <= 0 || !(b.StageStiffeningDeflectionM > 0) || d <= b.StageStiffeningDeflectionM)
+        {
+            energy = 0.5 * b.StageStiffnessNPerM * d * d;
+        }
+        else
+        {
+            var over = d - b.StageStiffeningDeflectionM;
+            energy = 0.5 * b.StageStiffnessNPerM * b.StageStiffeningDeflectionM * b.StageStiffeningDeflectionM +
+                     b.StageStiffnessNPerM * b.StageStiffeningDeflectionM * over +
+                     0.5 * b.StageStiffnessNPerM * b.StageStiffeningFactor * over * over;
+        }
+        if (b.ViscoelasticStiffnessNPerM > 0)
+        {
+            var branch = d - s.MaxwellY;
+            energy += 0.5 * b.ViscoelasticStiffnessNPerM * branch * branch;
+        }
+        return energy;
+    }
+
+    /// <summary>
+    /// The witness resists with its yield pressure over the volume the surface displaces
+    /// in it — the work a rigid-plastic medium charges per volume. The generalised force
+    /// on the crater depth is `p_y · dV/dq`: for a cone whose base stays at the face and
+    /// whose apex deepens, `V = π·q·r(q)²/3` with `r(q) = r₀ + q·tan α`, so
+    /// `dV/dq = π·(r² + 2·q·r·tan α)/3` — a third of the base area at a fixed radius, not
+    /// the whole of it, because the flanks sweep less clay than the apex; a flat footprint
+    /// without a cone displaces its own area per depth.
+    /// </summary>
+    private static double WitnessForce(Construction c, BodyProfile b, double depth)
+    {
+        var q = Math.Max(0.0, depth);
+        if (c.LocalZoneRadiusM > 0)
+        {
+            var radius = c.LocalZoneRadiusM + q * c.ConeSpreadTangent;
+            return b.WitnessYieldPressurePa * Math.PI / 3.0 *
+                   (radius * radius + 2.0 * q * radius * c.ConeSpreadTangent);
+        }
+        return b.WitnessYieldPressurePa * b.EffectiveContactAreaM2;
+    }
+
+    private static Forces CalculatePlateBodyForces(ref State s, Construction c, BodyProfile b,
+        Mechanics mechanics, double modeValue, bool updatePlastic)
     {
         var forces = new Forces();
-        var bodyCompression = s.LocalX - s.BodyX - b.InitialGapM;
-        var bodyClosing = s.LocalV - s.BodyV;
-        if (bodyCompression > 0)
+        if (b.IsWitness)
         {
-            var closing = Math.Max(0.0, bodyClosing);
-            forces.BodyContact = b.ContactStiffnessNPerM * bodyCompression +
-                                 b.ContactDampingNsPerM * closing;
-            forces.BodyContactDampingPower = b.ContactDampingNsPerM * closing * closing;
+            // the witness pushes back only while the surface deepens its crater: at the
+            // crater's bottom and moving in. Retreating from it, or returning to it, meets
+            // nothing until the bottom is reached again
+            var depth = Surface(s, mechanics, modeValue) - b.InitialGapM;
+            if (depth >= s.WitnessDepth && SurfaceVelocity(s, mechanics, modeValue) > 0)
+                forces.BodyContact = WitnessForce(c, b, depth);
+        }
+        else
+        {
+            var compression = Surface(s, mechanics, modeValue) - s.WallX - b.InitialGapM;
+            double padIncrement;
+            forces.BodyContact = ContactForce(ref s, b, compression, updatePlastic, out padIncrement);
+            forces.PadCrushIncrement = padIncrement;
+
+            var d = s.WallX - s.TorsoX;
+            var dDot = s.WallV - s.TorsoV;
+            var damping = dDot > 0 ? b.StageCompressionDampingNsPerM : b.StageExtensionDampingNsPerM;
+            forces.Stage = StageSpringForce(b, d) + damping * dDot;
+            forces.StageDampingPower = damping * dDot * dDot;
+            if (b.ViscoelasticStiffnessNPerM > 0)
+            {
+                var branch = b.ViscoelasticStiffnessNPerM * (d - s.MaxwellY);
+                forces.Stage += branch;
+                forces.MaxwellDampingPower = branch * branch / b.ViscoelasticDampingNsPerM;
+            }
         }
 
-        forces.Foundation = -b.FoundationStiffnessNPerM * s.BodyX -
-                            b.FoundationDampingNsPerM * s.BodyV;
-        forces.FoundationDampingPower = b.FoundationDampingNsPerM * s.BodyV * s.BodyV;
-
-        var q = s.LocalX - s.RigidX;
+        var q = Deflection(s, mechanics);
         for (var n = 0; n < mechanics.Components.Count; n++)
         {
             var component = mechanics.Components[n];
@@ -1533,7 +2213,7 @@ public static class BabtModel
             forces.Internal += trial;
         }
         forces.Internal += mechanics.CubicStiffness * q * q * q;
-        var flexuralVelocity = s.LocalV - s.RigidV;
+        var flexuralVelocity = DeflectionVelocity(s, mechanics);
         forces.Internal += c.FlexuralDampingNsPerM * flexuralVelocity;
         forces.StructuralDampingPower = c.FlexuralDampingNsPerM *
                                         flexuralVelocity * flexuralVelocity;
@@ -1541,49 +2221,29 @@ public static class BabtModel
     }
 
     private static double MechanicalEnergy(State s, Construction c, Impact i, BodyProfile b,
-        Mechanics mechanics)
+        Mechanics mechanics, double modeValue)
     {
-        var energy = 0.5 * i.ProjectileMassKg * s.ProjectileV * s.ProjectileV +
-                     0.5 * c.LocalEffectiveMassKg * s.LocalV * s.LocalV +
-                     0.5 * c.RigidEffectiveMassKg * s.RigidV * s.RigidV +
-                     0.5 * b.EffectiveMassKg * s.BodyV * s.BodyV;
-        return energy + StoredPotential(s, i, b, mechanics);
+        var energy = 0.5 * i.ProjectileMassKg * s.ProjectileV * s.ProjectileV;
+        var projectileCompression = Math.Max(0.0, s.ProjectileX - Surface(s, mechanics, modeValue));
+        energy += 0.5 * i.ProjectileContactStiffnessNPerM * projectileCompression * projectileCompression;
+        return energy + MechanicalEnergyTransferred(s, c, b, mechanics, modeValue);
     }
 
     private static double MechanicalEnergyTransferred(State s, Construction c, BodyProfile b,
-        Mechanics mechanics)
+        Mechanics mechanics, double modeValue)
     {
-        var energy = 0.5 * c.LocalEffectiveMassKg * s.LocalV * s.LocalV +
-                     0.5 * c.RigidEffectiveMassKg * s.RigidV * s.RigidV +
-                     0.5 * b.EffectiveMassKg * s.BodyV * s.BodyV;
-        var bodyCompression = Math.Max(0.0, s.LocalX - s.BodyX - b.InitialGapM);
-        var q = s.LocalX - s.RigidX;
-        energy += 0.5 * b.ContactStiffnessNPerM * bodyCompression * bodyCompression;
-        energy += 0.5 * b.FoundationStiffnessNPerM * s.BodyX * s.BodyX;
-        for (var component = 0; component < mechanics.Components.Count; component++)
-        {
-            var elastic = q - mechanics.Components[component].PlasticOffset;
-            energy += 0.5 * mechanics.Components[component].Stiffness * elastic * elastic;
-        }
-        energy += 0.25 * mechanics.CubicStiffness * q * q * q * q;
-        return energy;
-    }
-
-    private static double StoredPotential(State s, Impact i, BodyProfile b, Mechanics mechanics)
-    {
-        var energy = 0.0;
-        var projectileCompression = Math.Max(0.0, s.ProjectileX - s.LocalX);
-        var bodyCompression = Math.Max(0.0, s.LocalX - s.BodyX - b.InitialGapM);
-        var q = s.LocalX - s.RigidX;
-        energy += 0.5 * i.ProjectileContactStiffnessNPerM * projectileCompression * projectileCompression;
-        energy += 0.5 * b.ContactStiffnessNPerM * bodyCompression * bodyCompression;
-        energy += 0.5 * b.FoundationStiffnessNPerM * s.BodyX * s.BodyX;
-        for (var n = 0; n < mechanics.Components.Count; n++)
-        {
-            var elastic = q - mechanics.Components[n].PlasticOffset;
-            energy += 0.5 * mechanics.Components[n].Stiffness * elastic * elastic;
-        }
-        energy += 0.25 * mechanics.CubicStiffness * q * q * q * q;
+        var energy = PanelKineticEnergy(s, c, mechanics) +
+                     FlexuralStoredPotential(Deflection(s, mechanics), mechanics);
+        // a witness stores nothing: what it took is plastic work, in the ledger
+        if (b.IsWitness) return energy;
+        energy += 0.5 * b.WallMassKg * s.WallV * s.WallV +
+                  0.5 * b.TorsoMassKg * s.TorsoV * s.TorsoV;
+        var compression = Surface(s, mechanics, modeValue) - s.WallX - b.InitialGapM;
+        var probe = s;
+        double unused;
+        var force = ContactForce(ref probe, b, compression, false, out unused);
+        energy += ContactPotential(b, force);
+        energy += StagePotential(s, b);
         return energy;
     }
 
@@ -1685,8 +2345,8 @@ public static class BabtModel
     private static bool FiniteState(State state)
     {
         return Finite(state.ProjectileX) && Finite(state.ProjectileV) &&
-               Finite(state.LocalX) && Finite(state.LocalV) &&
-               Finite(state.RigidX) && Finite(state.RigidV) &&
-               Finite(state.BodyX) && Finite(state.BodyV);
+               Finite(state.A) && Finite(state.VA) && Finite(state.B) && Finite(state.VB) &&
+               Finite(state.WallX) && Finite(state.WallV) &&
+               Finite(state.TorsoX) && Finite(state.TorsoV) && Finite(state.MaxwellY);
     }
 }

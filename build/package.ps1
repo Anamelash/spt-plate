@@ -36,6 +36,9 @@ $clientDst = New-Item -ItemType Directory -Force "$stage\BepInEx\plugins\PLATE"
 $serverDst = New-Item -ItemType Directory -Force "$stage\SPT_Runtime\user\mods\PLATE"
 
 Copy-Item "$repoRoot\client\PLATE.Client\bin\$Configuration\PLATE.Client.dll" $clientDst -Force
+# the hit ledger's own tooltip icons, read by the plugin from icons\ beside it
+$iconDst = New-Item -ItemType Directory -Force "$clientDst\icons"
+Copy-Item "$repoRoot\assets\tooltip-icons\plate_*.png" $iconDst -Force
 Copy-Item "$repoRoot\server\PLATE.Server\bin\$Configuration\PLATE.Server.dll" $serverDst -Force
 
 # bundles ship only when built (build-bundle.ps1); bundles.json without the

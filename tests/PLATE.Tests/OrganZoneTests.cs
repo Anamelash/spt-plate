@@ -6,26 +6,18 @@ using Xunit;
 namespace PLATE.Tests
 {
     /// <summary>
-    /// Organs as thirds of the hitboxes, the channel measured against them, and the
-    /// temporary cavity measured against what the channel missed.
+    /// Organs as shares of the hitboxes, on the flesh geometry the rig actually has
+    /// (hitbox-layout.log, 2026-10-12 — docs/MODEL.md, "Hitbox anatomy"). The boxes
+    /// here are the flesh boxes: the chest 310 wide, 233 tall, 194 deep; the right
+    /// abdomen 154 × 223 × 184; the back skins 17 and 50 mm thick. The plate boxes the
+    /// first version of these tests was written against (386 × 310 × 93 "chest",
+    /// 223 × 240 × 65 "belly") were armour, and are not here.
     ///
-    /// The numbers in here are the ones dumped off a live body: RibcageUp comes in two
-    /// boxes of very different depth, and the same side-on shot is fatal through one and
-    /// not through the other. That is not a rounding artefact — it is the model saying a
-    /// broad shallow chest box is mostly mediastinum and a deep narrow one is mostly
-    /// lung, which is what the criterion is for.
-    ///
-    /// Pure geometry: frames built by hand, no colliders, no game running. The rolls are
-    /// tested as probabilities rather than outcomes — the dice belong to the patch.
+    /// Pure arithmetic: no game assemblies beyond the enums, no Unity runtime beyond
+    /// Vector3 and Mathf.
     /// </summary>
-    public class OrganZoneTests : IClassFixture<GameFixture>
+    public class OrganZoneTests
     {
-        public OrganZoneTests(GameFixture fixture)
-        {
-            _ = fixture; // installs the assembly resolver for the EFT enums
-        }
-
-        /// <summary>The shipped defaults, so the tests speak about the model that runs.</summary>
         private static OrganZones.Tuning Tuning()
         {
             return new OrganZones.Tuning
@@ -34,6 +26,8 @@ namespace PLATE.Tests
                 KHeart = 2.8f,
                 KLiver = 1.8f,
                 KSpine = 2.3f,
+                KBrain = 3.0f,
+                BrainLethalMm = 20f,
                 ArrestChance = 0.15f,
                 AvulsionChance = 0.35f,
                 LiverRadiusMm = 70f,
@@ -41,6 +35,11 @@ namespace PLATE.Tests
                 VelocityWidth = 80f,
             };
         }
+
+        private const float SpineStrip = 0.15f;
+        private const float LiverShare = 2f / 3f;
+        private const float SkullShell = 0.10f;
+        private const float NeckShell = 0.30f;
 
         /// <summary>A box centred on the origin, facing the world axes, sizes in mm.</summary>
         private static Anatomy.Frame Frame(float widthMm, float heightMm, float depthMm,
@@ -63,29 +62,48 @@ namespace PLATE.Tests
             return Mathf.PI * radiusMm * radiusMm / 1000f;
         }
 
-        private static bool Hit(EBodyPartColliderType collider, Anatomy.Frame frame,
-            Vector3 entry, Vector3 dir, float channelMm, out OrganZones.Result result,
-            float dEdx = 0f)
+        private static OrganZones.Result Hit(in OrganZones.Zone zone, Vector3 entry, Vector3 dir,
+            float channelMm, float dEdx = 0f)
         {
-            return OrganZones.TryHit(collider, frame, entry, dir, channelMm, dEdx,
-                Tuning(), out result);
+            return OrganZones.Hit(zone, entry, dir, channelMm, dEdx, Tuning());
         }
 
-        // the two RibcageUp boxes and the RibcageLow volume, as dumped
-        private static Anatomy.Frame WideChest(float widthSign = 1f) =>
-            Frame(386f, 310f, 93f, widthSign);
+        // --- the zones, as BodyZoneSet cuts them ---
 
-        private static Anatomy.Frame DeepChest() => Frame(233f, 310f, 194f);
+        private static OrganZones.Zone Heart(float widthSign = 1f) =>
+            OrganZones.Zone.Box(OrganZone.Heart, EBodyPart.Chest, Frame(310f, 233f, 194f, widthSign),
+                0f, 1f / 3f, 0f, 1f, "RibcageUp mid third");
 
-        private static Anatomy.Frame Belly(float widthSign = 1f) =>
-            Frame(223f, 240f, 65f, widthSign);
+        private static OrganZones.Zone Liver(float widthSign = 1f) =>
+            OrganZones.Zone.Box(OrganZone.Liver, EBodyPart.Stomach, Frame(154f, 223f, 184f, widthSign),
+                0f, 1f, (1f - LiverShare) * 0.5f, LiverShare, "RightSideChestDown upper 0.67");
+
+        private static OrganZones.Zone SpineTop() =>
+            OrganZones.Zone.Box(OrganZone.Spine, EBodyPart.Chest, Frame(325f, 226f, 17f),
+                0f, SpineStrip, 0f, 1f, "SpineTop strip 0.15");
+
+        private static OrganZones.Zone Lumbar() =>
+            OrganZones.Zone.Box(OrganZone.Lumbar, EBodyPart.Stomach, Frame(280f, 200f, 50f),
+                0f, SpineStrip, 0f, 1f, "PelvisBack strip 0.15");
+
+        /// <summary>ParietalHead: capsule r 80, cylinder 22 mm, along z; the core is the inner 90%.</summary>
+        private static OrganZones.Zone Brain() =>
+            OrganZones.Zone.Core(OrganZone.Brain, EBodyPart.Head, new Vector3(0f, 0f, -0.011f),
+                new Vector3(0f, 0f, 0.011f), 80f * (1f - SkullShell), "ParietalHead core");
+
+        /// <summary>NeckBack: sphere r 60; the core is the inner 70%.</summary>
+        private static OrganZones.Zone Cord() =>
+            OrganZones.Zone.Core(OrganZone.Cord, EBodyPart.Chest, Vector3.zero, Vector3.zero,
+                60f * (1f - NeckShell), "NeckBack core");
 
         private static readonly Vector3 Ahead = new Vector3(0f, 0f, -1f); // front to back
+        private static readonly Vector3 Across = new Vector3(1f, 0f, 0f);
 
-        /// <summary>Entry on the front face of a frame, x millimetres to the body's own right.</summary>
-        private static Vector3 FrontFace(in Anatomy.Frame f, float xMm)
+        /// <summary>Entry on the front face of a frame, x millimetres to the body's own right, y up.</summary>
+        private static Vector3 FrontFace(in OrganZones.Zone z, float xMm, float yMm = 0f)
         {
-            return new Vector3(xMm / 1000f * f.Width.x, 0f, f.HalfMm.z / 1000f);
+            var f = z.Frame;
+            return new Vector3(xMm / 1000f * f.Width.x, yMm / 1000f, f.HalfMm.z / 1000f);
         }
 
         // --- Geometry ---
@@ -93,13 +111,13 @@ namespace PLATE.Tests
         [Fact]
         public void Straight_through_the_middle_of_the_chest_is_the_heart()
         {
-            var f = WideChest();
-            Assert.True(Hit(EBodyPartColliderType.RibcageUp, f, FrontFace(f, 0f), Ahead,
-                400f, out var hit));
+            var z = Heart();
+            var hit = Hit(z, FrontFace(z, 0f), Ahead, 400f);
 
             Assert.Equal(OrganZone.Heart, hit.Kind);
-            Assert.Equal(93f, hit.PathMm, 0);
-            Assert.Equal(46.5f, hit.NeedMm, 1);
+            Assert.Equal(EBodyPart.Chest, hit.Part);
+            Assert.Equal(194f, hit.PathMm, 0);
+            Assert.Equal(97f, hit.NeedMm, 1);
             Assert.True(hit.Through);
             Assert.True(hit.Lethal);
         }
@@ -112,14 +130,15 @@ namespace PLATE.Tests
         [Fact]
         public void A_channel_past_the_zone_still_reports_the_zone()
         {
-            var f = WideChest();
-            Assert.True(Hit(EBodyPartColliderType.RibcageUp, f, FrontFace(f, -150f), Ahead,
-                400f, out var hit));
+            var z = Heart();
+            var hit = Hit(z, FrontFace(z, -130f), Ahead, 400f);
 
             Assert.Equal(OrganZone.Heart, hit.Kind);
             Assert.False(hit.Through);
             Assert.False(hit.Lethal);
+            Assert.False(hit.Touched);
             Assert.Equal(0f, hit.PathMm);
+            Assert.True(hit.DistanceMm > 70f, $"passed {hit.DistanceMm} mm from the zone");
             Assert.True(hit.NeedMm > 0f, "the criterion belongs in the log even on a miss");
         }
 
@@ -131,67 +150,42 @@ namespace PLATE.Tests
         [Fact]
         public void Clipping_the_edge_of_the_heart_is_not_fatal()
         {
-            var f = WideChest();
+            var z = Heart();
             var slanted = new Vector3(1f, 0f, -1f).normalized; // out through the side of the zone
 
-            Assert.True(Hit(EBodyPartColliderType.RibcageUp, f, FrontFace(f, 60f), slanted,
-                400f, out var hit));
+            var hit = Hit(z, FrontFace(z, 45f), slanted, 400f);
 
             Assert.True(hit.PathMm > 0f, "it did go through some of the zone");
             Assert.True(hit.PathMm < hit.NeedMm);
             Assert.False(hit.Lethal);
         }
 
-        /// <summary>
-        /// Side on, the same third of the same organ, and the answer differs by which box
-        /// the bullet went into: 129 mm of mediastinum through the broad shallow box
-        /// against 78 mm through the deep narrow one, which has to beat 97. The zone is a
-        /// share of the box it was found in — that is a decision, and this is it in
-        /// numbers.
-        /// </summary>
-        [Fact]
-        public void Side_on_the_shallow_chest_box_is_fatal_and_the_deep_one_is_not()
-        {
-            var across = new Vector3(1f, 0f, 0f);
-
-            Assert.True(Hit(EBodyPartColliderType.RibcageUp, WideChest(),
-                new Vector3(-0.193f, 0f, 0f), across, 400f, out var throughWide));
-            Assert.True(Hit(EBodyPartColliderType.RibcageUp, DeepChest(),
-                new Vector3(-0.1165f, 0f, 0f), across, 400f, out var throughDeep));
-
-            Assert.True(throughWide.Lethal);
-            Assert.False(throughDeep.Lethal);
-        }
-
         /// <summary>A projectile that runs out before it reaches the zone has not reached it.</summary>
         [Fact]
         public void A_channel_that_stops_short_of_the_zone_never_gets_there()
         {
-            var f = WideChest();
-            var across = new Vector3(1f, 0f, 0f);
+            var z = Heart();
 
-            // the zone starts 129 mm in from that side of the box
-            Assert.True(Hit(EBodyPartColliderType.RibcageUp, f, new Vector3(-0.193f, 0f, 0f),
-                across, 100f, out var hit));
+            // side on: the zone starts 103 mm in from the side of the chest
+            var hit = Hit(z, new Vector3(-0.155f, 0f, 0f), Across, 90f);
 
-            Assert.True(hit.ToZoneMm > 100f);
+            Assert.True(hit.ToZoneMm > 90f);
             Assert.Equal(0f, hit.PathMm);
             Assert.False(hit.Lethal);
         }
 
         [Fact]
-        public void The_liver_is_the_right_third_of_the_lower_ribcage()
+        public void The_liver_is_the_upper_two_thirds_of_the_right_abdomen()
         {
-            var f = Belly();
+            var z = Liver();
 
-            Assert.True(Hit(EBodyPartColliderType.RibcageLow, f, FrontFace(f, 75f), Ahead,
-                400f, out var onTheRight));
-            Assert.True(Hit(EBodyPartColliderType.RibcageLow, f, FrontFace(f, -75f), Ahead,
-                400f, out var onTheLeft));
+            var upper = Hit(z, FrontFace(z, 0f, 50f), Ahead, 400f);
+            var lower = Hit(z, FrontFace(z, 0f, -90f), Ahead, 400f);
 
-            Assert.Equal(OrganZone.Liver, onTheRight.Kind);
-            Assert.True(onTheRight.Through);
-            Assert.False(onTheLeft.Through);
+            Assert.Equal(OrganZone.Liver, upper.Kind);
+            Assert.Equal(EBodyPart.Stomach, upper.Part);
+            Assert.True(upper.Through);
+            Assert.False(lower.Touched, "the bottom of the right abdomen is bowel");
         }
 
         /// <summary>
@@ -202,12 +196,120 @@ namespace PLATE.Tests
         [Fact]
         public void A_liver_run_through_is_not_lethal_by_geometry_alone()
         {
-            var f = Belly();
-            Assert.True(Hit(EBodyPartColliderType.RibcageLow, f, FrontFace(f, 75f), Ahead,
-                400f, out var hit));
+            var z = Liver();
+            var hit = Hit(z, FrontFace(z, 0f, 40f), Ahead, 400f);
 
             Assert.True(hit.Through);
             Assert.False(hit.Lethal);
+            Assert.Equal(1.8f, hit.Multiplier, 3);
+        }
+
+        /// <summary>
+        /// The cord is a strip of the back skin, 15% of its width. Anything that comes
+        /// out the far side of the strip has been through it; off the strip, the same
+        /// thin box is just the back.
+        /// </summary>
+        [Fact]
+        public void The_spine_is_a_central_strip_of_the_back_skin()
+        {
+            var z = SpineTop();
+
+            var centre = Hit(z, FrontFace(z, 0f), Ahead, 200f);
+            var edge = Hit(z, FrontFace(z, 20f), Ahead, 200f); // 24 mm half-strip: still in
+            var off = Hit(z, FrontFace(z, 40f), Ahead, 200f); // the back, not the column
+            var spent = Hit(z, FrontFace(z, 0f), Ahead, 8f);
+
+            Assert.True(centre.Through);
+            Assert.True(centre.Lethal);
+            Assert.True(edge.Lethal);
+            Assert.False(off.Touched);
+            Assert.False(spent.Through);
+            Assert.False(spent.Lethal);
+        }
+
+        /// <summary>
+        /// The lumbar spine ends below the cord. Crossing it is a crippling wound and a
+        /// grave one, never an instant death.
+        /// </summary>
+        [Fact]
+        public void The_lumbar_strip_cripples_and_never_kills()
+        {
+            var z = Lumbar();
+            var hit = Hit(z, FrontFace(z, 0f), Ahead, 200f);
+
+            Assert.Equal(OrganZone.Lumbar, hit.Kind);
+            Assert.True(hit.Through);
+            Assert.False(hit.Lethal);
+            Assert.True(hit.Cripples);
+            Assert.Equal(2.3f, hit.Multiplier, 3);
+
+            var off = Hit(z, FrontFace(z, 60f), Ahead, 200f);
+            Assert.False(off.Cripples);
+        }
+
+        /// <summary>
+        /// The brain is the core of the skull colliders: the outer 10% of the radius is
+        /// bone and scalp. A channel 20 mm into the core is death; one that stops short
+        /// earns by how far in it got.
+        /// </summary>
+        [Fact]
+        public void The_brain_is_the_core_of_the_skull_and_twenty_millimetres_in_is_death()
+        {
+            var z = Brain();
+            var fromTheSide = new Vector3(-0.080f, 0f, 0f); // on the skull's surface
+
+            var through = Hit(z, fromTheSide, Across, 300f);
+            Assert.Equal(OrganZone.Brain, through.Kind);
+            Assert.Equal(8f, through.ToZoneMm, 0); // the shell
+            Assert.Equal(144f, through.PathMm, 0); // the core's diameter
+            Assert.Equal(20f, through.NeedMm, 1);
+            Assert.True(through.Lethal);
+
+            var shallow = Hit(z, fromTheSide, Across, 25f); // 17 mm of brain
+            Assert.False(shallow.Through);
+            Assert.False(shallow.Lethal);
+            Assert.Equal(1f + 2f * (17f / 20f), shallow.Multiplier, 2);
+
+            var bone = Hit(z, fromTheSide, Across, 6f); // stopped in the skull
+            Assert.False(bone.Touched);
+            Assert.Equal(1f, bone.Multiplier, 3);
+        }
+
+        /// <summary>
+        /// The cervical cord is the core of the neck sphere, the outer 30% being muscle
+        /// and skin; the cord itself runs down the middle, so the channel has to reach
+        /// past half the core's span.
+        /// </summary>
+        [Fact]
+        public void The_cervical_cord_is_the_core_of_the_neck()
+        {
+            var z = Cord();
+            var fromBehind = new Vector3(0f, 0f, -0.060f);
+            var forward = new Vector3(0f, 0f, 1f);
+
+            var through = Hit(z, fromBehind, forward, 200f);
+            Assert.Equal(OrganZone.Cord, through.Kind);
+            Assert.Equal(18f, through.ToZoneMm, 0);
+            Assert.Equal(84f, through.PathMm, 0);
+            Assert.Equal(42f, through.NeedMm, 0);
+            Assert.True(through.Lethal);
+
+            var shy = Hit(z, fromBehind, forward, 50f); // 32 mm in, the cord is at 42
+            Assert.False(shy.Through);
+            Assert.False(shy.Lethal);
+        }
+
+        [Fact]
+        public void A_cavity_beside_a_core_reaches_into_it_by_the_radius()
+        {
+            var z = Cord(); // core r 42
+            var beside = new Vector3(-0.100f, 0f, 0.050f); // runs 50 mm off the centre, 8 off the core
+
+            var hit = Hit(z, beside, Across, 200f, DepositFor(30f));
+
+            Assert.Equal(0f, hit.PathMm);
+            Assert.Equal(8f, hit.DistanceMm, 0);
+            Assert.Equal((30f - 8f) / 42f, hit.Overlap, 2);
         }
 
         /// <summary>
@@ -216,74 +318,55 @@ namespace PLATE.Tests
         /// treats the spleen as the liver and nothing looks wrong.
         /// </summary>
         [Fact]
-        public void The_liver_stays_on_the_bodys_own_right_when_the_target_turns_around()
+        public void The_heart_stays_in_the_middle_and_the_width_sign_only_mirrors_the_offset()
         {
-            var world = new Vector3(0.075f, 0f, 0.0325f);
+            var world = new Vector3(0.040f, 0f, 0.097f);
 
-            Assert.True(Hit(EBodyPartColliderType.RibcageLow, Belly(), world, Ahead, 400f,
-                out var a));
-            Assert.True(Hit(EBodyPartColliderType.RibcageLow, Belly(widthSign: -1f), world,
-                Ahead, 400f, out var b));
+            var a = Hit(Heart(), world, Ahead, 400f);
+            var b = Hit(Heart(widthSign: -1f), world, Ahead, 400f);
 
-            Assert.True(a.Through);
-            Assert.False(b.Through);
-        }
-
-        /// <summary>
-        /// The cord has no half-depth to be short of: 17 mm of collider, and whatever
-        /// comes out the far side has been through it. Whatever stops inside has not.
-        /// </summary>
-        [Fact]
-        public void The_spine_plate_is_severed_by_anything_that_comes_out_the_other_side()
-        {
-            var f = Frame(226f, 325f, 17f);
-
-            Assert.True(Hit(EBodyPartColliderType.SpineTop, f, FrontFace(f, 0f), Ahead,
-                200f, out var through));
-            Assert.True(Hit(EBodyPartColliderType.SpineTop, f, FrontFace(f, 0f), Ahead,
-                8f, out var spent));
-
-            Assert.Equal(OrganZone.Spine, through.Kind);
-            Assert.True(through.Through);
-            Assert.True(through.Lethal);
-
-            Assert.False(spent.Through);
-            Assert.False(spent.Lethal);
-        }
-
-        /// <summary>
-        /// The other collider called SpineTop is half a metre of upper back. Without the
-        /// thickness rule, every shoulder hit would be a severed spinal cord.
-        /// </summary>
-        [Fact]
-        public void The_upper_back_box_carries_no_zone_at_all()
-        {
-            var f = Frame(502f, 350f, 100f);
-
-            Assert.False(Hit(EBodyPartColliderType.SpineTop, f, FrontFace(f, 0f), Ahead,
-                400f, out _));
-        }
-
-        [Fact]
-        public void Colliders_without_an_organ_say_so()
-        {
-            var f = Frame(120f, 400f, 120f);
-
-            Assert.False(Hit(EBodyPartColliderType.LeftThigh, f, FrontFace(f, 0f), Ahead,
-                400f, out _));
-            Assert.False(Hit(EBodyPartColliderType.Pelvis, f, FrontFace(f, 0f), Ahead,
-                400f, out _));
+            // a centred zone is its own mirror image; the sign matters for offset zones
+            Assert.Equal(a.Through, b.Through);
         }
 
         [Fact]
         public void Zone_names_are_the_ones_the_journal_prints()
         {
-            var f = WideChest();
-            Assert.True(Hit(EBodyPartColliderType.RibcageUp, f, FrontFace(f, 0f), Ahead,
-                400f, out var hit));
+            Assert.Equal("heart", Hit(Heart(), FrontFace(Heart(), 0f), Ahead, 400f).Name);
+            Assert.Equal("lumbar", Hit(Lumbar(), FrontFace(Lumbar(), 0f), Ahead, 400f).Name);
+            Assert.Equal("brain", Hit(Brain(), new Vector3(-0.08f, 0f, 0f), Across, 300f).Name);
+            Assert.Equal("cord", Hit(Cord(), new Vector3(0f, 0f, -0.06f), new Vector3(0f, 0f, 1f), 300f).Name);
+            Assert.Contains("mid third", Heart().Where);
+        }
 
-            Assert.Equal("heart", hit.Name);
-            Assert.Contains("mid third", hit.Where);
+        /// <summary>
+        /// Nearest first: a bullet meets the zones in order along its channel, and the
+        /// first lethal one is the one that killed. Misses go last.
+        /// </summary>
+        [Fact]
+        public void All_zones_are_answered_nearest_first_with_misses_last()
+        {
+            // the test frames are all centred on the origin; the liver is moved down to
+            // where it would be, below the chest
+            var liver = Liver();
+            var liverFrame = liver.Frame;
+            liverFrame.Center = new Vector3(0f, -0.4f, 0f);
+            liver.Frame = liverFrame;
+            var zones = new[] { liver, SpineTop(), Heart() };
+
+            // through the chest from the front, 97 mm of zone before the back skin
+            var hits = OrganZones.HitAll(zones, FrontFace(Heart(), 0f), Ahead, 400f, 0f, Tuning());
+
+            Assert.Equal(3, hits.Count);
+            Assert.Equal(OrganZone.Heart, hits[0].Kind);
+            Assert.False(hits[2].Touched);
+        }
+
+        [Fact]
+        public void The_zone_count_sizes_every_per_zone_memory()
+        {
+            Assert.Equal(7, OrganZones.Count);
+            Assert.Equal((int)OrganZone.Cord + 1, OrganZones.Count);
         }
 
         // --- The temporary cavity ---
@@ -316,10 +399,8 @@ namespace PLATE.Tests
         [Fact]
         public void A_cavity_that_falls_short_of_the_zone_earns_nothing()
         {
-            var f = WideChest();
-
-            Assert.True(Hit(EBodyPartColliderType.RibcageUp, f, FrontFace(f, 150f), Ahead,
-                200f, out var hit, DepositFor(20f)));
+            var z = Heart();
+            var hit = Hit(z, FrontFace(z, 130f), Ahead, 200f, DepositFor(20f));
 
             Assert.True(hit.DistanceMm > 20f);
             Assert.Equal(0f, hit.Overlap);
@@ -334,41 +415,21 @@ namespace PLATE.Tests
         [Fact]
         public void A_cavity_beside_the_heart_earns_the_share_of_the_zone_it_reached()
         {
-            var f = WideChest();
-
-            Assert.True(Hit(EBodyPartColliderType.RibcageUp, f, FrontFace(f, 120f), Ahead,
-                200f, out var hit, DepositFor(80f)));
+            var z = Heart();
+            var hit = Hit(z, FrontFace(z, 100f), Ahead, 200f, DepositFor(80f));
 
             Assert.False(hit.Through, "the channel itself missed the zone");
-            Assert.InRange(hit.DistanceMm, 50f, 60f);
-            Assert.InRange(hit.Overlap, 0.4f, 0.65f);
+            Assert.InRange(hit.DistanceMm, 45f, 50f);
+            Assert.InRange(hit.Overlap, 0.5f, 0.75f);
             Assert.Equal(1f + (2.8f - 1f) * hit.Overlap, hit.Multiplier, 3);
-        }
-
-        /// <summary>
-        /// A channel through the organ has already done the worst the severity describes,
-        /// so it takes the whole of it rather than a share.
-        /// </summary>
-        [Fact]
-        public void A_channel_through_the_liver_takes_the_full_severity()
-        {
-            var f = Belly();
-
-            Assert.True(Hit(EBodyPartColliderType.RibcageLow, f, FrontFace(f, 75f), Ahead,
-                400f, out var hit, DepositFor(60f)));
-
-            Assert.True(hit.Through);
-            Assert.Equal(1.8f, hit.Multiplier, 3);
         }
 
         /// <summary>A death needs no multiplier — the damage is floored to what is left.</summary>
         [Fact]
         public void A_lethal_zone_asks_for_no_multiplier()
         {
-            var f = WideChest();
-
-            Assert.True(Hit(EBodyPartColliderType.RibcageUp, f, FrontFace(f, 0f), Ahead,
-                400f, out var hit, DepositFor(60f)));
+            var z = Heart();
+            var hit = Hit(z, FrontFace(z, 0f), Ahead, 400f, DepositFor(60f));
 
             Assert.True(hit.Lethal);
             Assert.Equal(1f, hit.Multiplier, 3);
@@ -376,19 +437,17 @@ namespace PLATE.Tests
 
         /// <summary>
         /// Why the reach is normalised on the narrowest way across the zone rather than
-        /// its width. The cord is 226 mm wide and 17 mm thick; a cavity that gets within
+        /// its width. The strip is 49 mm wide and 17 mm thick; a cavity that gets within
         /// 20 mm of it has the whole cord inside it, and normalising on the width would
-        /// have called that a tenth of an organ.
+        /// have called that a third of an organ.
         /// </summary>
         [Fact]
         public void A_cavity_that_reaches_the_cord_engulfs_it()
         {
-            var f = Frame(226f, 325f, 17f);
-            var across = new Vector3(1f, 0f, 0f);
-            var beside = new Vector3(-0.2f, 0f, 0.0285f); // 20 mm off the face of the plate
+            var z = SpineTop();
+            var beside = new Vector3(-0.2f, 0f, 0.0285f); // 20 mm off the face of the skin
 
-            Assert.True(Hit(EBodyPartColliderType.SpineTop, f, beside, across, 300f,
-                out var hit, DepositFor(30f)));
+            var hit = Hit(z, beside, Across, 300f, DepositFor(30f));
 
             Assert.False(hit.Through);
             Assert.Equal(20f, hit.DistanceMm, 0);
@@ -406,14 +465,13 @@ namespace PLATE.Tests
         [Fact]
         public void A_pistol_practically_never_stops_a_heart()
         {
-            var f = WideChest();
-            Assert.True(Hit(EBodyPartColliderType.RibcageUp, f, FrontFace(f, 120f), Ahead,
-                200f, out var hit, DepositFor(80f)));
+            var z = Heart();
+            var hit = Hit(z, FrontFace(z, 100f), Ahead, 200f, DepositFor(80f));
 
             var rifle = OrganZones.ArrestChance(hit, 838f, Tuning());
             var pistol = OrganZones.ArrestChance(hit, 390f, Tuning());
 
-            Assert.InRange(rifle, 0.05f, 0.10f);
+            Assert.InRange(rifle, 0.05f, 0.12f);
             Assert.True(pistol * 10f < rifle,
                 $"a pistol got {pistol:0.000} against a rifle's {rifle:0.000}");
         }
@@ -425,9 +483,8 @@ namespace PLATE.Tests
         [Fact]
         public void Arrest_is_not_rolled_for_a_channel_through_the_heart()
         {
-            var f = WideChest();
-            Assert.True(Hit(EBodyPartColliderType.RibcageUp, f, FrontFace(f, 0f), Ahead,
-                400f, out var hit, DepositFor(80f)));
+            var z = Heart();
+            var hit = Hit(z, FrontFace(z, 0f), Ahead, 400f, DepositFor(80f));
 
             Assert.Equal(0f, OrganZones.ArrestChance(hit, 838f, Tuning()));
         }
@@ -441,11 +498,10 @@ namespace PLATE.Tests
         [Fact]
         public void Avulsion_belongs_to_rifles_and_needs_the_channel_through_the_organ()
         {
-            var f = Belly();
-            Assert.True(Hit(EBodyPartColliderType.RibcageLow, f, FrontFace(f, 75f), Ahead,
-                400f, out var through), "the setup has to be a run-through");
-            Assert.True(Hit(EBodyPartColliderType.RibcageLow, f, FrontFace(f, -75f), Ahead,
-                400f, out var beside));
+            var z = Liver();
+            var through = Hit(z, FrontFace(z, 0f, 40f), Ahead, 400f);
+            Assert.True(through.Through, "the setup has to be a run-through");
+            var beside = Hit(z, FrontFace(z, 0f, -90f), Ahead, 400f);
 
             // both fed a rifle's cavity, so only the geometry differs
             var rifle = OrganZones.AvulsionChance(WithCavity(through, 80f), 838f, Tuning());
@@ -460,9 +516,8 @@ namespace PLATE.Tests
         [Fact]
         public void Avulsion_scales_with_the_cavity_against_the_organs_own_size()
         {
-            var f = Belly();
-            Assert.True(Hit(EBodyPartColliderType.RibcageLow, f, FrontFace(f, 75f), Ahead,
-                400f, out var hit));
+            var z = Liver();
+            var hit = Hit(z, FrontFace(z, 0f, 40f), Ahead, 400f);
 
             var big = OrganZones.AvulsionChance(WithCavity(hit, 70f), 838f, Tuning());
             var small = OrganZones.AvulsionChance(WithCavity(hit, 35f), 838f, Tuning());
@@ -497,55 +552,96 @@ namespace PLATE.Tests
         [Fact]
         public void Involvement_is_how_much_of_the_organ_the_channel_crossed()
         {
-            var f = Belly();
+            var z = Liver();
 
-            Assert.True(Hit(EBodyPartColliderType.RibcageLow, f, FrontFace(f, 75f), Ahead,
-                400f, out var through, DepositFor(50f)));
+            var through = Hit(z, FrontFace(z, 0f, 40f), Ahead, 400f, DepositFor(50f));
             Assert.True(through.Through);
             Assert.Equal(1f, through.Involvement, 3);
 
             // stopped a third of the way into the organ, with no cavity to speak of
-            Assert.True(Hit(EBodyPartColliderType.RibcageLow, f, FrontFace(f, 75f), Ahead,
-                22f, out var partial));
+            var partial = Hit(z, FrontFace(z, 0f, 40f), Ahead, 60f);
             Assert.False(partial.Through);
             Assert.InRange(partial.Involvement, 0.3f, 0.4f);
         }
 
         /// <summary>
-        /// The cord has no depth to be part-way through, so only the cavity says how much
+        /// A strip has no depth to be part-way through, so only the cavity says how much
         /// of it was involved.
         /// </summary>
         [Fact]
         public void The_cord_is_involved_only_as_far_as_the_cavity_reached()
         {
-            var f = Frame(226f, 325f, 17f);
-            var across = new Vector3(1f, 0f, 0f);
+            var z = SpineTop();
+            var hit = Hit(z, new Vector3(-0.2f, 0f, 0.0285f), Across, 300f, DepositFor(30f));
 
-            Assert.True(Hit(EBodyPartColliderType.SpineTop, f, new Vector3(-0.2f, 0f, 0.0285f),
-                across, 300f, out var beside, DepositFor(30f)));
-
-            Assert.Equal(beside.Overlap, beside.Involvement, 4);
+            Assert.Equal(hit.Overlap, hit.Involvement, 4);
         }
 
-        // --- The distance itself ---
+        // --- The distance and the capsule itself ---
 
         [Fact]
         public void Distance_to_a_box_is_measured_from_the_nearest_point_of_the_channel()
         {
             var half = new Vector3(10f, 10f, 10f);
-            var across = new Vector3(1f, 0f, 0f);
 
             // runs past the box 50 mm off its centre in z, so 40 mm off its face
-            Assert.Equal(40f, Anatomy.SegmentToBox(new Vector3(-50f, 0f, 50f), across, 100f,
+            Assert.Equal(40f, Anatomy.SegmentToBox(new Vector3(-50f, 0f, 50f), Across, 100f,
                 half), 2);
 
             // straight through it
-            Assert.Equal(0f, Anatomy.SegmentToBox(new Vector3(-50f, 0f, 0f), across, 100f,
+            Assert.Equal(0f, Anatomy.SegmentToBox(new Vector3(-50f, 0f, 0f), Across, 100f,
                 half), 3);
 
             // aimed at it but stopping short: 30 mm of gap left
-            Assert.Equal(30f, Anatomy.SegmentToBox(new Vector3(-50f, 0f, 0f), across, 10f,
+            Assert.Equal(30f, Anatomy.SegmentToBox(new Vector3(-50f, 0f, 0f), Across, 10f,
                 half), 2);
+        }
+
+        [Fact]
+        public void A_ray_through_a_capsule_finds_the_cylinder_the_caps_and_the_misses()
+        {
+            var a = new Vector3(0f, -50f, 0f);
+            var b = new Vector3(0f, 50f, 0f);
+            const float r = 20f;
+
+            // across the cylinder part
+            Assert.True(Anatomy.RayCapsule(new Vector3(-100f, 0f, 0f), Across, a, b, r, out var t0, out var t1));
+            Assert.Equal(80f, t0, 2);
+            Assert.Equal(120f, t1, 2);
+
+            // across a cap, 10 mm above the cylinder's end: a chord of the end sphere
+            Assert.True(Anatomy.RayCapsule(new Vector3(-100f, 60f, 0f), Across, a, b, r, out t0, out t1));
+            var halfChord = Mathf.Sqrt(r * r - 10f * 10f);
+            Assert.Equal(100f - halfChord, t0, 2);
+            Assert.Equal(100f + halfChord, t1, 2);
+
+            // along the axis, from outside one cap to outside the other
+            Assert.True(Anatomy.RayCapsule(new Vector3(0f, -200f, 0f), new Vector3(0f, 1f, 0f), a, b, r, out t0, out t1));
+            Assert.Equal(130f, t0, 2);
+            Assert.Equal(270f, t1, 2);
+
+            // past it
+            Assert.False(Anatomy.RayCapsule(new Vector3(-100f, 0f, 30f), Across, a, b, r, out _, out _));
+
+            // entirely behind the origin
+            Assert.False(Anatomy.RayCapsule(new Vector3(100f, 0f, 0f), Across, a, b, r, out _, out _));
+
+            // a sphere is a capsule of no length
+            Assert.True(Anatomy.RayCapsule(new Vector3(-100f, 0f, 0f), Across, Vector3.zero, Vector3.zero, r, out t0, out t1));
+            Assert.Equal(80f, t0, 2);
+            Assert.Equal(120f, t1, 2);
+        }
+
+        [Fact]
+        public void Distance_to_a_capsule_is_from_the_surface_and_zero_inside()
+        {
+            var a = new Vector3(0f, -50f, 0f);
+            var b = new Vector3(0f, 50f, 0f);
+
+            Assert.Equal(30f, Anatomy.PointToCapsule(new Vector3(50f, 0f, 0f), a, b, 20f), 2);
+            Assert.Equal(0f, Anatomy.PointToCapsule(new Vector3(5f, 30f, 0f), a, b, 20f), 3);
+            Assert.Equal(10f, Anatomy.PointToCapsule(new Vector3(0f, 80f, 0f), a, b, 20f), 2);
+            Assert.Equal(10f, Anatomy.SegmentToCapsule(new Vector3(-100f, 0f, 30f), Across, 200f, a, b, 20f), 2);
         }
     }
 }

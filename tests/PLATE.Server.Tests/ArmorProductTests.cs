@@ -1,4 +1,6 @@
 using PLATE.Server.Services;
+using SPTarkov.Server.Core.Models.Common;
+using SPTarkov.Server.Core.Models.Eft.Common.Tables;
 using Xunit;
 
 namespace PLATE.Server.Tests;
@@ -64,6 +66,47 @@ public class ArmorProductTests
     [InlineData("balaclava", ArmorNormalizer.Kind.Other)]
     public void An_item_lands_in_the_right_section(string item, ArmorNormalizer.Kind expected)
     {
+        Assert.Equal(expected, ArmorNormalizer.Classify(item));
+    }
+
+    /// <summary>
+    /// A modded clone is named "[Pack]_(…)" and the name says nothing; the template does.
+    /// The Hesco plates of Epic's AIO are direct children of ArmorPlate, a panel is a child
+    /// of BuiltInInserts (a helmet's one protects the head's zones), and a template with
+    /// plate zones only is a plate under any parent.
+    /// </summary>
+    [Theory]
+    [InlineData("[EpicsAIO]_(Hesco 3800C-SA-MC ballistic plate)", ArmorNormalizer.ArmorPlateClassId,
+        new[] { "Plate_Granit_SAPI_chest" }, new string[0], ArmorNormalizer.Kind.Plate)]
+    [InlineData("[Pack]_(front panel)", ArmorNormalizer.BuiltInInsertsClassId,
+        new string[0], new[] { "RibcageUp", "RibcageLow" }, ArmorNormalizer.Kind.VestComponent)]
+    [InlineData("[Pack]_(top)", ArmorNormalizer.BuiltInInsertsClassId,
+        new string[0], new[] { "ParietalHead", "BackHead" }, ArmorNormalizer.Kind.Helmet)]
+    [InlineData("[Pack]_(insert)", "5448e54d4bdc2dcc718b4568",
+        new[] { "Plate_Granit_SAPI_back" }, new string[0], ArmorNormalizer.Kind.Plate)]
+    // a plate carrier's own panel is named on the plate slot and on no body zone, yet it
+    // is a sewn-in soft panel: the insert node decides before the zones do
+    [InlineData("slick_black_level3_soft_armor_front", ArmorNormalizer.BuiltInInsertsClassId,
+        new[] { "Plate_Granit_SAPI_chest" }, new string[0], ArmorNormalizer.Kind.VestComponent)]
+    [InlineData("balaclava", "5448e54d4bdc2dcc718b4568", new string[0], new string[0],
+        ArmorNormalizer.Kind.Other)]
+    [InlineData("6b43_6a_level3_soft_armor_front", "5448e54d4bdc2dcc718b4568", new string[0],
+        new[] { "RibcageUp" }, ArmorNormalizer.Kind.VestComponent)]
+    public void A_modded_clone_is_classified_by_its_template(string name, string parent,
+        string[] plateZones, string[] bodyZones, ArmorNormalizer.Kind expected)
+    {
+        var item = new TemplateItem
+        {
+            Id = new MongoId("b5223cb4b895fb6a438ac533"),
+            Name = name,
+            Parent = new MongoId(parent),
+            Properties = new TemplateItemProperties
+            {
+                ArmorPlateColliders = plateZones,
+                ArmorColliders = bodyZones,
+            },
+        };
+
         Assert.Equal(expected, ArmorNormalizer.Classify(item));
     }
 

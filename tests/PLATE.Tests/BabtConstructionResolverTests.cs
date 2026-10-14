@@ -143,9 +143,8 @@ namespace PLATE.Tests
             Assert.Equal(0.00635, construction.Layers[0].ThicknessM, 8);
             Assert.Equal(210e9, construction.Layers[0].YoungModulusPa, 1);
             Assert.True(construction.FlexuralDampingNsPerM > 0);
-            Assert.Equal(7850 * 0.00635 * 0.254 * 0.318,
-                construction.LocalEffectiveMassKg + construction.RigidEffectiveMassKg, 8);
-            Assert.Contains("M_participating/2", construction.Provenance);
+            Assert.Equal(7850 * 0.00635 * 0.254 * 0.318, construction.ParticipatingMassKg, 8);
+            Assert.Contains("no bulge zone resolved", construction.Provenance);
         }
 
         [Fact]
@@ -169,11 +168,8 @@ namespace PLATE.Tests
             Assert.True(ok, diagnostic);
             Assert.Equal(0.00635, after.PostImpactConstruction.Layers[0].ThicknessM, 8);
             Assert.Equal(0.8, after.PostImpactConstruction.Layers[0].CoherentFraction, 8);
-            Assert.Equal(
-                before.PostImpactConstruction.LocalEffectiveMassKg +
-                before.PostImpactConstruction.RigidEffectiveMassKg,
-                after.PostImpactConstruction.LocalEffectiveMassKg +
-                after.PostImpactConstruction.RigidEffectiveMassKg, 8);
+            Assert.Equal(before.PostImpactConstruction.ParticipatingMassKg,
+                after.PostImpactConstruction.ParticipatingMassKg, 8);
             Assert.False(after.OutgoingInventoryComplete);
         }
 
@@ -206,8 +202,58 @@ namespace PLATE.Tests
             Assert.True(ok, diagnostic);
             var pristine = 7850 * 0.00635 * 0.254 * 0.318;
             Assert.Equal(pristine - 0.04 + 0.008,
-                coupling.PostImpactConstruction.LocalEffectiveMassKg +
-                coupling.PostImpactConstruction.RigidEffectiveMassKg, 8);
+                coupling.PostImpactConstruction.ParticipatingMassKg, 8);
+        }
+
+        /// <summary>
+        /// The stack under the bulge zone is the local zone: the energy cap of a plate's
+        /// retained mode, the initial cone of a package. Its radius and the panel's areal
+        /// mass go with it so a cone can grow.
+        /// </summary>
+        [Fact]
+        public void The_stack_under_the_bulge_zone_is_the_local_zone()
+        {
+            var damage = IntactDamage();
+            damage.KnownOutgoingEjectedMassKg = 0.004;
+            damage.RetainedProjectileMassKg = 0.008;
+            var zone = 0.0021; // 21 cm2, a .408 bulge footprint
+
+            var ok = BabtConstructionResolver.TryResolveCoupling(SteelPlate(), null,
+                Materials(), damage, zone, 1.0, out var coupling, out var diagnostic);
+
+            Assert.True(ok, diagnostic);
+            var pristine = 7850 * 0.00635 * 0.254 * 0.318;
+            var underZone = pristine * zone / (0.254 * 0.318);
+            var construction = coupling.PostImpactConstruction;
+            Assert.Equal(underZone - 0.004 + 0.008, construction.LocalZoneMassKg, 8);
+            Assert.Equal(pristine - 0.004 + 0.008, construction.ParticipatingMassKg, 8);
+            Assert.True(construction.LocalZoneMassKg < construction.ParticipatingMassKg / 10,
+                "a few square centimetres of plate are a small fraction of its mass");
+            Assert.Equal(System.Math.Sqrt(zone / System.Math.PI), construction.LocalZoneRadiusM, 8);
+            Assert.Equal(0.008, construction.RetainedProjectileMassKg, 12);
+            // the areal mass is the panel's own: the retained round rides the zone, it is not spread over the panel
+            Assert.Equal((construction.ParticipatingMassKg - 0.008) / (0.254 * 0.318), construction.ArealMassKgM2, 8);
+            Assert.Equal(1.0, construction.ConeSpreadTangent, 8);
+            Assert.Equal(BabtModel.Kinematics.PlateMode, BabtModel.KinematicsOf(construction));
+            Assert.Contains("bulge zone", construction.Provenance);
+            Assert.Contains("momentum-free", construction.Provenance);
+        }
+
+        [Fact]
+        public void Without_a_zone_or_with_one_covering_the_panel_the_whole_mass_is_the_zone()
+        {
+            var pristine = 7850 * 0.00635 * 0.254 * 0.318;
+
+            Assert.True(BabtConstructionResolver.TryResolveCoupling(SteelPlate(), null,
+                Materials(), IntactDamage(), out var none, out var d1), d1);
+            Assert.Equal(pristine, none.PostImpactConstruction.LocalZoneMassKg, 8);
+            Assert.Equal(pristine, none.PostImpactConstruction.ParticipatingMassKg, 8);
+
+            Assert.True(BabtConstructionResolver.TryResolveCoupling(SteelPlate(), null,
+                Materials(), IntactDamage(), 1.0, 1.0, out var whole, out var d2), d2);
+            Assert.Equal(pristine, whole.PostImpactConstruction.LocalZoneMassKg, 8);
+            Assert.Contains("no bulge zone resolved (or it covers the panel)",
+                whole.PostImpactConstruction.Provenance);
         }
 
         [Fact]
@@ -230,11 +276,8 @@ namespace PLATE.Tests
             Assert.Equal(0.5, wornLayer.EffectiveThicknessFraction, 8);
             Assert.Equal(0.125, EffectivePlateRigidity(wornLayer) /
                 EffectivePlateRigidity(pristineLayer), 8);
-            Assert.Equal(
-                pristine.PostImpactConstruction.LocalEffectiveMassKg +
-                pristine.PostImpactConstruction.RigidEffectiveMassKg,
-                worn.PostImpactConstruction.LocalEffectiveMassKg +
-                worn.PostImpactConstruction.RigidEffectiveMassKg, 8);
+            Assert.Equal(pristine.PostImpactConstruction.ParticipatingMassKg,
+                worn.PostImpactConstruction.ParticipatingMassKg, 8);
         }
 
         [Fact]
@@ -264,6 +307,40 @@ namespace PLATE.Tests
             Assert.Equal(BabtModel.LayerForm.RigidLaminate,
                 coupling.PostImpactConstruction.Layers[0].Form);
             Assert.Equal(0.9, coupling.PostImpactConstruction.Layers[0].CoherentFraction, 8);
+        }
+
+        /// <summary>
+        /// A woven package's cone starts at the round, not at a plate's bulge: with the
+        /// round's footprint given, the zone is the fabric under the round plus the round
+        /// it kept, spreading from the round's radius; without it the bulge zone stands.
+        /// </summary>
+        [Fact]
+        public void A_woven_packages_cone_starts_at_the_round()
+        {
+            var plate = SteelPlate();
+            plate.M = "Aramid";
+            plate.T = 7.6;
+            plate.P = 0.44;
+            plate.BabtForm = "SoftWoven";
+            var damage = IntactDamage();
+            damage.RetainedProjectileMassKg = 0.0054;
+            var bulge = System.Math.PI * 0.0225 * 0.0225;
+            var round = System.Math.PI * 0.0045 * 0.0045;
+
+            var ok = BabtConstructionResolver.TryResolveCoupling(plate, null, Materials(),
+                damage, bulge, 1.0, round, out var coupling, out var diagnostic);
+
+            Assert.True(ok, diagnostic);
+            var c = coupling.PostImpactConstruction;
+            Assert.Equal(BabtModel.Kinematics.Cone, BabtModel.KinematicsOf(c));
+            Assert.Equal(0.0045, c.LocalZoneRadiusM, 9);
+            var fabricUnderRound = (c.ParticipatingMassKg - 0.0054) * round / (0.254 * 0.318);
+            Assert.Equal(fabricUnderRound + 0.0054, c.LocalZoneMassKg, 9);
+            Assert.Contains("starts at the round", c.Provenance);
+
+            Assert.True(BabtConstructionResolver.TryResolveCoupling(plate, null, Materials(),
+                damage, bulge, 1.0, out var bulged, out diagnostic), diagnostic);
+            Assert.Equal(0.0225, bulged.PostImpactConstruction.LocalZoneRadiusM, 9);
         }
 
         [Fact]
@@ -387,9 +464,7 @@ namespace PLATE.Tests
                 coupling.PostImpactConstruction.Layers[1].EffectiveThicknessFraction, 8);
             var expectedMass = 7850 * 0.00635 * 0.254 * 0.318 +
                                1440 * 0.44 * 0.0076 * 0.254 * 0.318;
-            Assert.Equal(expectedMass,
-                coupling.PostImpactConstruction.LocalEffectiveMassKg +
-                coupling.PostImpactConstruction.RigidEffectiveMassKg, 8);
+            Assert.Equal(expectedMass, coupling.PostImpactConstruction.ParticipatingMassKg, 8);
         }
 
         [Fact]
@@ -469,7 +544,7 @@ namespace PLATE.Tests
         }
 
         [Fact]
-        public void Thorax_and_abdomen_use_distinct_sourced_mass_reductions()
+        public void Thorax_and_abdomen_are_distinct_sourced_chains()
         {
             var profiles = new Dictionary<string, AmmoDataCache.BabtBodyProfile>
             {
@@ -478,18 +553,41 @@ namespace PLATE.Tests
             };
 
             Assert.True(BabtConstructionResolver.TryResolveBody(profiles, "Thorax",
-                0.02, 0, out var thorax, out var diagnostic), diagnostic);
-            Assert.Equal(0.45, thorax.EffectiveMassKg);
-            Assert.Equal(26300, thorax.FoundationStiffnessNPerM);
-            Assert.Equal(525, thorax.FoundationDampingNsPerM);
+                0.02, out var thorax, out var diagnostic), diagnostic);
+            Assert.Equal(0.45, thorax.WallMassKg);
+            Assert.Equal(281000, thorax.SkinStiffnessNPerM);
+            Assert.Equal(26300, thorax.StageStiffnessNPerM);
+            Assert.Equal(0.038, thorax.StageStiffeningDeflectionM, 8);
+            Assert.Equal(2.0, thorax.StageStiffeningFactor);
+            Assert.Equal(525, thorax.StageCompressionDampingNsPerM);
+            Assert.Equal(919, thorax.StageExtensionDampingNsPerM);
+            Assert.Equal(13200, thorax.ViscoelasticStiffnessNPerM);
+            Assert.Equal(27.2, thorax.TorsoMassKg);
+            Assert.Equal(0.02, thorax.EffectiveContactAreaM2, 8);
 
             Assert.True(BabtConstructionResolver.TryResolveBody(profiles, "Abdomen",
-                0.02, 0.08, out var abdomen, out diagnostic), diagnostic);
-            Assert.Equal(1.6, abdomen.EffectiveMassKg, 8);
-            Assert.Equal(12900, abdomen.FoundationStiffnessNPerM);
-            Assert.Contains("participating depth", abdomen.Provenance);
-            Assert.Contains("caller-supplied gameplay/body-wall", abdomen.Provenance);
-            Assert.Contains("not measured anatomy", abdomen.Provenance);
+                0.02, out var abdomen, out diagnostic), diagnostic);
+            Assert.Equal(1.0, abdomen.WallMassKg, 8);
+            Assert.Equal(12900, abdomen.StageStiffnessNPerM);
+            Assert.Equal(309, abdomen.StageCompressionDampingNsPerM);
+            Assert.Equal(0, abdomen.ViscoelasticStiffnessNPerM);
+            Assert.Contains("wall:", abdomen.Provenance);
+        }
+
+        /// <summary>A chain is a chain: a profile that lost its wall or its stage is refused, not guessed.</summary>
+        [Fact]
+        public void A_body_profile_missing_a_link_is_refused()
+        {
+            var profile = EngineeringThorax();
+            profile.StageStiffnessNPerM = Missing("no stage");
+            var profiles = new Dictionary<string, AmmoDataCache.BabtBodyProfile> { ["Thorax"] = profile };
+
+            var ok = BabtConstructionResolver.TryResolveBody(profiles, "Thorax", 0.02,
+                out _, out var diagnostic);
+
+            Assert.False(ok);
+            Assert.Contains("stage stiffness", diagnostic);
+            Assert.Contains("no stage", diagnostic);
         }
 
         [Fact]
@@ -499,7 +597,7 @@ namespace PLATE.Tests
                 { ["Thorax"] = EngineeringThorax() };
 
             var ok = BabtConstructionResolver.TryResolveBody(profiles, "Head",
-                0.02, 0.08, out _, out var diagnostic);
+                0.02, out _, out var diagnostic);
 
             Assert.False(ok);
             Assert.Contains("Head", diagnostic);
@@ -560,11 +658,15 @@ namespace PLATE.Tests
         {
             ConstructionKeys = new[] { "test-steel" },
             PadKeys = new[] { "test-pad" },
-            EffectiveMassKg = Measured(12),
-            ContactStiffnessNPerM = Measured(2e5),
-            ContactDampingNsPerM = Measured(500),
-            FoundationStiffnessNPerM = Measured(1e4),
-            FoundationDampingNsPerM = Measured(100),
+            WallMassKg = Measured(12),
+            SkinStiffnessNPerM = Measured(2e5),
+            StageStiffnessNPerM = Measured(1e4),
+            StageStiffeningDeflectionMm = Measured(0),
+            StageCompressionDampingNsPerM = Measured(100),
+            StageExtensionDampingNsPerM = Measured(100),
+            ViscoelasticStiffnessNPerM = Measured(0),
+            ViscoelasticDampingNsPerM = Measured(0),
+            TorsoMassKg = Measured(30),
             InitialGapMm = Measured(2),
             EffectiveContactAreaM2 = Measured(0.01),
             Source = "synthetic mechanical fixture",
@@ -646,28 +748,38 @@ namespace PLATE.Tests
                    (12 * (1 - layer.PoissonRatio * layer.PoissonRatio));
         }
 
-        private static AmmoDataCache.BabtBodyProfile EngineeringThorax() => new()
+        /// <summary>The shipped Lobdell thorax chain, as the book publishes it.</summary>
+        internal static AmmoDataCache.BabtBodyProfile EngineeringThorax() => new()
         {
-            MassModel = "Fixed",
-            EffectiveMassKg = Estimated(0.45),
-            ContactStiffnessNPerM = Estimated(2630000),
-            ContactDampingNsPerM = Estimated(0),
-            FoundationStiffnessNPerM = Estimated(26300),
-            FoundationDampingNsPerM = Estimated(525),
+            WallMassKg = Estimated(0.45),
+            SkinStiffnessNPerM = Estimated(281000),
+            StageStiffnessNPerM = Estimated(26300),
+            StageStiffeningDeflectionMm = Estimated(38),
+            StageStiffeningFactor = Estimated(2),
+            StageCompressionDampingNsPerM = Estimated(525),
+            StageExtensionDampingNsPerM = Estimated(919),
+            ViscoelasticStiffnessNPerM = Estimated(13200),
+            ViscoelasticDampingNsPerM = Estimated(180),
+            TorsoMassKg = Estimated(27.2),
             InitialGapMm = Estimated(0),
-            Source = "synthetic Lobdell reduction",
+            Source = "synthetic Lobdell chain",
         };
 
-        private static AmmoDataCache.BabtBodyProfile EngineeringAbdomen() => new()
+        /// <summary>The shipped AATD abdomen chain, as the book publishes it.</summary>
+        internal static AmmoDataCache.BabtBodyProfile EngineeringAbdomen() => new()
         {
-            MassModel = "TissueSlab",
-            TissueDensityKgM3 = Estimated(1000),
-            ContactStiffnessNPerM = Estimated(1290000),
-            ContactDampingNsPerM = Estimated(0),
-            FoundationStiffnessNPerM = Estimated(12900),
-            FoundationDampingNsPerM = Estimated(765),
+            WallMassKg = Estimated(1.0),
+            SkinStiffnessNPerM = Estimated(281000),
+            StageStiffnessNPerM = Estimated(12900),
+            StageStiffeningDeflectionMm = Estimated(50),
+            StageStiffeningFactor = Estimated(6.4),
+            StageCompressionDampingNsPerM = Estimated(309),
+            StageExtensionDampingNsPerM = Estimated(309),
+            ViscoelasticStiffnessNPerM = Estimated(0),
+            ViscoelasticDampingNsPerM = Estimated(0),
+            TorsoMassKg = Estimated(27.2),
             InitialGapMm = Estimated(0),
-            Source = "synthetic Trosseille reduction",
+            Source = "synthetic AATD abdomen chain",
         };
 
         private static AmmoDataCache.BabtNumericsProfile EngineeringNumerics() => new()

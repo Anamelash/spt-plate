@@ -107,7 +107,17 @@ namespace PLATE.Client.Blood
             var phys = victim.Physical;
             if (phys != null)
             {
+                // what the main bar lost goes to the hit ledger, which reads it when this
+                // hit's damage lands later in the frame; a volley's later pellets add the
+                // upgrade they cost
+                var before = phys.Stamina != null ? phys.Stamina.Current : 0f;
                 Drain(phys.Stamina, factor, lockSec);
+                if (phys.Stamina != null)
+                {
+                    Overlay.LedgerSlots.AddStamina(victim.ProfileId,
+                        before - phys.Stamina.Current, Time.frameCount);
+                }
+
                 Drain(phys.HandsStamina, factor, lockSec);
             }
 

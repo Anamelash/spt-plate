@@ -212,5 +212,66 @@ namespace PLATE.Tests
                 Thread.CurrentThread.CurrentCulture = previous;
             }
         }
+
+        private static readonly string[] Parts =
+            { "Head", "Chest", "Stomach", "LeftArm", "RightArm", "LeftLeg", "RightLeg" };
+
+        [Fact]
+        public void Each_part_that_bled_gets_a_line_with_its_split()
+        {
+            var lines = BloodReadout.PartLosses(Parts,
+                new[] { 0f, 120f, 0f, 0f, 0f, 600f, 0f },
+                new[] { 0f, 0f, 340.4f, 0f, 0f, 250f, 0f });
+
+            Assert.Equal(new[]
+            {
+                "Chest -120 ml (ext 120)",
+                "Stomach -340 ml (int 340)",
+                "LeftLeg -850 ml (ext 600, int 250)",
+            }, lines.ToArray());
+        }
+
+        /// <summary>
+        /// A trickle that would print as "0 ml" is not a line: the readout says nothing it
+        /// cannot put a number on. Nonsense (negative, NaN) is treated as nothing lost.
+        /// </summary>
+        [Fact]
+        public void Parts_with_nothing_printable_are_left_out()
+        {
+            var lines = BloodReadout.PartLosses(Parts,
+                new[] { 0.3f, float.NaN, -5f, 0f, 0f, 0f, 0f },
+                new[] { 0.1f, 0f, 0f, float.PositiveInfinity, 0f, 0f, 0f });
+
+            Assert.Empty(lines);
+        }
+
+        [Fact]
+        public void Two_halves_too_small_to_print_still_make_a_printable_whole()
+        {
+            var lines = BloodReadout.PartLosses(Parts,
+                new[] { 0.4f, 0f, 0f, 0f, 0f, 0f, 0f },
+                new[] { 0.4f, 0f, 0f, 0f, 0f, 0f, 0f });
+
+            Assert.Equal(new[] { "Head -1 ml" }, lines.ToArray());
+        }
+
+        [Fact]
+        public void Part_losses_print_the_same_on_a_comma_decimal_locale()
+        {
+            var previous = Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                Thread.CurrentThread.CurrentCulture = new CultureInfo("de-DE");
+                var lines = BloodReadout.PartLosses(Parts,
+                    new[] { 0f, 1234.6f, 0f, 0f, 0f, 0f, 0f },
+                    new[] { 0f, 0f, 0f, 0f, 0f, 0f, 0f });
+
+                Assert.Equal(new[] { "Chest -1235 ml (ext 1235)" }, lines.ToArray());
+            }
+            finally
+            {
+                Thread.CurrentThread.CurrentCulture = previous;
+            }
+        }
     }
 }

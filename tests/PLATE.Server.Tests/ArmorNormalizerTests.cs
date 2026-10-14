@@ -257,6 +257,31 @@ public class ArmorNormalizerTests
         Assert.Equal(305, plate.GetProperty("BabtHeightMm").GetDouble());
     }
 
+    /// <summary>
+    /// A rigid insert sewn into a soft-armour slot — the 6B5-15 ceramic front, the
+    /// Kora-Kulon steel front — is cut to the same carrier pocket as a woven pack, so it
+    /// gets the same estimated span. Without one it had no area, no mass and no
+    /// mechanical BABT response: 46 refusals in one raid were these four templates.
+    /// </summary>
+    [Theory]
+    [InlineData("6b5-15_level4_soft_armor_front", ArmorMaterial.Ceramic, 4, "BrittleFace", 254, 305)]
+    [InlineData("kora_kulon_level3_soft_armor_front", ArmorMaterial.ArmoredSteel, 3, "IsotropicPlate", 254, 305)]
+    [InlineData("6b3TM_level2_soft_armor_groin_back", ArmorMaterial.Titan, 2, "IsotropicPlate", 203, 152)]
+    public void Integrated_hard_inserts_get_the_carrier_cut_as_their_span(string itemName,
+        ArmorMaterial material, int cls, string form, double widthMm, double heightMm)
+    {
+        var (normalizer, _) = Fixture(itemName, material, cls);
+
+        normalizer.Run(new PlateServerConfig(), ModPath());
+
+        using var json = JsonDocument.Parse(PLATE.Server.Routes.PlateArmorData.Json);
+        var plate = json.RootElement.GetProperty("Plates").GetProperty(ItemId.ToString());
+        Assert.Equal(form, plate.GetProperty("BabtForm").GetString());
+        Assert.Equal(widthMm, plate.GetProperty("BabtWidthMm").GetDouble());
+        Assert.Equal(heightMm, plate.GetProperty("BabtHeightMm").GetDouble());
+        Assert.Equal("Estimated", plate.GetProperty("BabtGeometryStatus").GetString());
+    }
+
     private static readonly MongoId ItemId = new("6f0000000000000000000001");
 
     /// <summary>A database with a single armour zone item wearing the game's numbers.</summary>

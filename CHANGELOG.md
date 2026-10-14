@@ -32,7 +32,10 @@ projectile actually brought in. Consequences you will feel:
   the hit angle and the body geometry: a bullet clipping the edge of a limb
   deposits almost nothing and flies on.
 - **Vital zones are honest.** Brain and neck hits are dramatically more
-  damaging than muscle; a jaw hit is grave but survivable.
+  damaging than muscle; a jaw hit is grave but survivable. The organs a hit can
+  reach lie within the part it struck: a round that grazes an arm and carries on
+  into the chest tests the chest's organs as a chest hit, not from the arm — a
+  channel run on past the arm used to find the spine from a 25 mm graze.
 - **A blacked-out limb is wrecked, not missing.** The base game treats a limb at
   zero as gone: it will not put a fracture in one, whatever hits it. PLATE reads it
   as a limb that has stopped working while still being attached to you, so it keeps
@@ -592,6 +595,22 @@ own resource, and it kills you on its own terms.
   head bleeds into a cavity, and nearby explosions can add blast barotrauma —
   none of those three can be closed in the field. A destroyed limb bleeds hard
   but out in the open, so a tourniquet or a hemostatic still answers it.
+- **Where the rest of a hit goes is a setting** (`Damage overflow`, section 3,
+  applies to bots too; vanilla by default). Vanilla spreads whatever a hit leaves
+  past a destroyed arm, leg or stomach over every surviving part, head included.
+  That is how shot-off legs kill — and how a stomach that is already destroyed passes
+  every later hit on to the whole body, so a bot shot nine times in the belly can die
+  of a head nobody touched. Six choices: the game's spread as it is; the same spread
+  with your own share per source (three sliders — arms, legs, stomach — starting at
+  the game's own 49, 70 and 105%); only into the part the source is attached to (an
+  arm or the stomach into the thorax, a leg into the stomach — and once the stomach
+  is gone, a leg's damage stops there); the same, but with a leg's damage carried on
+  through a gone stomach to the thorax at both shares; only from the stomach into the
+  thorax; or none.
+  In every mode the part itself takes its damage, blacks out, bleeds and cripples.
+  The abdomen already kills in the model's own ways — an organ hit, a wound that
+  reaches the chest, the internal bleed of a destroyed stomach — so the spread is a
+  second route on top of them, and turning it off is not a free pass.
 - Blood carries over between raids and regenerates slowly out of raid — walking
   out of one fight half-empty is a problem you take with you into the next one.
 
@@ -661,6 +680,46 @@ which is what makes a tourniquet applied late still worth applying.
   colour: through, stopped, or bounced. Markers on a body hang off the bone, so
   they follow the target and stay put where he falls, which is the whole point of
   walking up afterwards to see where you hit him.
+- **A body you search can show you how it died** (`Corpse health tab`, off by
+  default). Next to LOOT sits a HEALTH tab with the bot's own health screen as it
+  was at death: silhouette, HP, effects, and the hit icons the game otherwise only
+  draws for you after a raid. Hovering an icon lists the shots that hit that part, in
+  your game's language, one row per shot: the bullet, its continuation through the part
+  and its fragments are one row with the health they cost together. The short view
+  gives that health, coloured by what cost it — red when a critical organ was struck
+  (the organ is named at the end of the row), orange for a wound channel, yellow for a
+  blow with no channel (behind armour that held, a blast, a fall), green for nothing —
+  with a plus when part of it spilled into other parts; whether the armour held (■) or
+  was pierced (□) and the durability it lost, and only a wound channel counts as
+  pierced; the debuffs the shot left, drawn with the game's own effect icons and named
+  under the table — heavy, light and internal bleeding, a fracture, being winded, a
+  contusion, tremor, pain, the part destroyed; and the game's lethal-wound icon leading
+  the killing shot's row; the health and armour columns are headed in both views. What
+  spilled into a part from a hit elsewhere (the game's damage overflow, a stomach wound
+  blacking out the chest) is a row of that part marked ←. Two or more alike rows that
+  did nothing — the rest of a burst into an arm already shot away, a plate stopping round
+  after round — fold into one row with how many and what they added up to. The detailed
+  view adds what was dealt as wound and as behind-armour trauma, which pieces of armour
+  the shot met — F/B/L/R for the plates, the same in lower case for the built-in packs,
+  a short word for a collar, a groin guard or a helmet's parts — and the round's energy
+  on arrival, before the armour took its share. A bullet carrying on inside a part it already
+  wounded, or a plate pierced with nothing behind it, leaves no empty row. Hold
+  Shift over an icon for the other view; `Ledger details` (or the DETAILS checkbox in the
+  screen's top-left corner) picks which one opens. The blood he had left sits in the
+  screen's own blood-pressure gauge, the one your Health tab uses; hovering it lists
+  every body part that bled — how fast it is losing blood, how long it has bled, how much
+  went out of the body and how much into it. Hovering the overall health shows the hit
+  totals and what killed him — the part, the round, what it cost and the organ, or the
+  volume he bled out at. Nothing is drawn over the screen itself. A gut wound that kills
+  by reaching the chest is that shot's row on the chest.
+  Bodies the map places from the start were never anyone and get no tab. Medicine
+  dropped on a corpse's limbs stays in your bag.
+  - The same ledger extends your own Health tab in raid: hit icons with the numbers
+    and the blood tooltip, live. Blood lost is a history, not a wound list — a
+    tourniquet stops a part bleeding and never takes back what it lost.
+  - It is a record, nothing more: no hit, bleed or effect changes because it is on.
+    A hit that cost no health at all (a stop with no blunt injury) is in the totals but
+    gets no icon, because the game only draws icons on parts that have lost something.
 - **Two field aids sit in the debug section for anyone auditing the model**
   (both off, both neutral at their defaults): a ghost mode where bots neither see
   nor hear you and groups already hunting you forget you within a couple of seconds,
@@ -690,6 +749,77 @@ sabot) and the published powder charge, which `ammo-reference.jsonc` carries for
 cartridges as `ChargeG`. PLATE itself does not use either.
 
 ## Release history
+
+### Unreleased
+
+- **Hitbox anatomy.** What each of the game's hitboxes stands for is now written
+  down (docs/MODEL.md, "Hitbox anatomy") and the model follows it. Armour-plate
+  colliders are armour only: a hit on a plate is measured from where the round
+  enters flesh behind it, the gap between plate and body is not tissue, and the
+  wound lands in the part whose flesh was actually crossed (the back plate hangs
+  over the pelvis). The thin boxes on the back and the abdomen are the skin of
+  their volume, not bodies of their own: a round that crosses from one box of a
+  part into the next is one wound, not two — including the box of a back plate
+  whose flesh along the shot is the part just crossed. Before this, a round under
+  the lower edge of a chest plate was charged a 450 mm *chest* chord with no
+  chest tissue on the line, and a round through the pelvis was wounded twice. A
+  panel such a round meets from inside, on its way out, still wears, and bruises
+  nothing: it is pushed away from the body, not into it (a rifle round leaving
+  the pelvis into the back panel used to be read as a lethal blow to the
+  abdomen).
+- **Organs are the body's, not the collider's.** The channel is tested against
+  every zone of the body from the flesh entry: a round through the orbit against
+  the brain, through the front of the neck against the cord at the back, through
+  a plate against the liver behind it. The liver moved to the right abdomen
+  (upper two thirds of `RightSideChestDown`); the spinal cord is a central strip
+  of 15% of the back skins' width, no longer their whole width; the lumbar spine
+  (`PelvisBack`) cripples both legs and never kills; the brain is the inner 90% of
+  the skull colliders with 20 mm into it lethal; the cervical cord the inner 70%
+  of the neck colliders. The flat head and neck damage multipliers are gone — the
+  face, the jaw and the ears are ordinary tissue; the front of the neck bleeds.
+- **The soft panel behind a pierced plate is the second layer.** A plate
+  carrier's panel (Slick, Tactec, AVS, CPC and the like) always was: the game
+  iterates it in the plate's own collision and the model decided it with the
+  post-plate state. The panels of 6B13, 6B43, Zhuk, Redut, IOTV and most other
+  vests are named on the flesh instead, and the game meets them one collision
+  later — after the model had already measured the wound and sent the round on
+  with a body-exit speed, so they either blocked a spent round or were never
+  asked. They are now decided behind the plate, before the wound, once; the round
+  the plate hands on leaves with the armour's exit speed, continues into the part
+  whose flesh it was measured on (the back plate hangs over the abdomen), and
+  rolls no second bone there. Before this, a 6B43 with its plate pierced
+  protected worse than a 6B43 without plates at the same spot.
+
+The physics did not change. This one is mostly about reading what it did.
+
+- **`Limb hits can kill` became `Damage overflow`** (section 3, applies to bots too;
+  vanilla by default). The old switch could only stop arms and legs from spilling
+  their excess over the body; a destroyed stomach kept passing every later hit on to
+  the head and the limbs. Now there are six modes — the game's spread, the same with
+  your own share per source (arms, legs and stomach sliders, starting at the game's
+  49, 70 and 105%), only into the attached part (with or without a leg's damage
+  carrying on through a destroyed stomach to the thorax), only stomach into thorax,
+  or none — and the change takes effect at once. If you had turned `Limb hits can kill` off,
+  your setting arrives as the custom spread with arms and legs at 0%, which is exactly
+  what the old switch did: the stomach still spills as in vanilla until you pick
+  another mode.
+
+- **New: a HEALTH tab on searched bodies.** Turn on `Corpse health tab` in F12
+  (section 5, takes effect at once) and a body's search screen gets a second tab next
+  to LOOT: the bot's health screen at the moment of death, with hit icons whose
+  tooltips list the shots in your game's language, one row each — a short view (health
+  lost, coloured by what cost it, whether the armour held, the debuffs the shot left,
+  the organ, the spill into other parts) and a detailed one that adds what was dealt as
+  wound and as behind-armour trauma, which armour pieces were met and the round's
+  energy on arrival.
+  Shift over an icon shows the other view; `Ledger details` in F12, or the DETAILS
+  checkbox on the screen, picks the one that opens. His blood is in the screen's
+  blood-pressure gauge, as yours is on your Health tab, and hovering it lists the parts
+  that bled — rate, how long, how much out and in; hovering the overall health shows the
+  hit totals and the cause of death. Advanced key
+  `Corpse ledger: max hits per victim` (64) bounds the record in a long raid.
+- **Your own Health tab in raid gets the same ledger.** Hit icons with both views and
+  the blood tooltip, live.
 
 ### 1.5.1
 
@@ -725,11 +855,99 @@ stopped-round response.
   transfer blunt injury to the chest or abdomen.
 - **The new response is physically bounded and honest about its limits.** Plate,
   laminate, soft-armor and ceramic/backing reductions carry explicit evidence
-  status. Unsupported or incomplete torso chains use a labeled estimate bounded
-  by the resolved projectile-energy loss; other body regions keep the established
-  behavior. Missing geometry, uncertain outgoing material and incomplete
-  numerical horizons are reported rather than passed off as validated back-face
-  deformation.
+  status. What the mechanics cannot compute delivers no blunt injury at all,
+  with the reason in the journal and a count in the raid summary; there is no
+  estimate in between. The estimate that used to stand in — projectile energy
+  loss times the game's blunt throughput — priced the same plate hits a hundred
+  times above the mechanics and could kill through a pierced plate on its own.
+  Built-in hard inserts (6B5, Kora-Kulon, UNTAR fronts) and two-layer stacks
+  (a plate over a soft panel) now compute mechanically: fractions of a hit
+  point where tens used to appear.
+- **Blunt trauma has a spot, a direction and a pad.** Where the round struck the
+  plate decides how much of the plate's bulge it excites — a centre hit all of it,
+  an edge hit none — and what lies behind the spot along the plate's normal
+  decides whether there is a body to bruise at all: the lower edge of a back plate
+  hanging below the pelvis bruises nothing, a back plate over the pelvis bruises
+  the abdomen, a tangential hit delivers only its normal push. The soft panel
+  behind a plate is the trauma pad: it crushes under the bulge and the body sees
+  no more than its crush plateau until it is crushed solid, so a vest with a plate
+  over its panel protects better than a bare carrier. And the injury is read from
+  how the chest wall moved — the Viscous Criterion and the compression fraction
+  for the chest, the peak footprint pressure for the abdomen — translated to AIS
+  and then to hit points on the organ zones' squares, instead of taxing the energy
+  that happened to be dissipated near the body. In Simple mode a round that
+  pierced a plate and stopped in the panel is one blunt response, the mean of the
+  two layers, never two.
+- **A vest panel protects the side of you it is sewn into.** The game applies
+  whichever panel is named on the hitbox a round touched first, and tells your
+  back and flanks from your front only by thin skins laid over the torso box:
+  a round that comes in over the shoulder from behind, or into the flank above the
+  side skin, or up through the bottom, meets the box itself and is stopped by the
+  *front* panel. Now the face of the torso the round entered through decides which
+  panel answers — front, back, left or right — and a panel that is not on that
+  face is simply not there: it decides nothing, loses no durability. Which panel
+  a face answers to is read off the character's own hitboxes at the hit — the
+  skin lying on that face, nothing where the two halves of the abdomen meet,
+  the box itself where its face is the body's surface — rather than from a list
+  that could drift from the rig. A flank panel reaches up to the armpit, since
+  nothing in the game's own data covers the chest's flanks and a vest's side
+  section does.
+- **Modded plates get blunt trauma too.** Plates from item packs are named by the
+  pack's own convention, and the name test the mod used to recognise a plate
+  recognised none of them; they lost their flexural span and with it the whole
+  mechanical blunt-trauma path (a Hesco 3800C from Epic's AIO stopped a round and
+  bruised nothing). A plate is now recognised from the item database — its class
+  and the zones it protects — the way barrels already are.
+- **The body behind the armour is the pendulum's body.** The chest and the
+  abdomen used to be a mass behind a numerical spring a hundred times stiffer
+  than anything in a human — a solver convenience — and the force that spring
+  produced was read as the injury. Every output depended on it: stiffen it ten
+  times and the force on a stopped .408 rose five times, the work on the body
+  three, with no limit in sight; and the abdomen, a sixty-gram slab behind it,
+  read every stopped round as a maximal injury, a 9x18 included. The body is now
+  the lumped chain the impact-biomechanics corridors were fitted with — skin,
+  chest wall, a visco-elastic ribcage stage and a free torso for the chest
+  (Lobdell), and the same chain reduced from the published abdominal corridors
+  for the abdomen — with every number carrying its source, and a test that
+  drives each chain with the laboratory pendulum its corridors came from and
+  refuses a result that moves when the solver is told to step twice as finely.
+  The force on the body is the force a load cell would read; the abdomen is
+  judged by the three criteria its literature uses — viscous criterion,
+  compression and force — at their published tolerances, not by a pressure that
+  was never measured.
+- **A plate bends as a plate, a soft panel bulges as a cone.** The mechanics
+  used to hang the few grams of plate under the bullet on a spring as stiff as
+  the whole plate, a 100 kHz vibration no plate has, which both cost more
+  integration than the hit was allowed (nine stopped rounds in one raid bruised
+  nothing because the solver gave up) and made the bruise depend on how wide the
+  bulge footprint was assumed to be. A rigid plate now translates and bends in
+  its own first mode, with the footprint only bounding how much of the round's
+  energy that mode may take; a woven panel's bulge is a cone that carries the
+  round's momentum and grows as it deepens, taking up fabric as it goes — which
+  is how a soft vest absorbs a round, and why its back face moves fast and
+  shallow where a plate's moves slow and wide. The fabric joins the cone the way
+  mass joins anything inelastically: momentum kept, the energy of the merge
+  written down, and nothing handed back on the rebound (a first version let the
+  cone shed its fabric as it sprang back and lost a third of the round's energy
+  from the books, so every round through a soft panel bruised nothing); a round
+  the panel stopped rides the cone rather than standing in for fabric, so the
+  cone grows from the first millimetre whatever the round weighs.
+- **A soft vest's bruise is read in the standard's clay.** The body chain above
+  is the pendulum's: its skin is as stiff as a 15 cm face and its criteria
+  measure a chest wall, so a woven panel's cone — a few grams and the round it
+  stopped, still fast after a few millimetres — dented it like a hammer and the
+  chest-wall criterion read every pistol round stopped by a thin vest as a
+  lethal blow (nine such stops in one raid, each at the cap). A cone is now
+  pressed into the witness soft armour has been judged in since the 1970s: the
+  rigid-plastic clay of the backface-signature standard, with its yield pressure
+  derived from the standard's own calibration drop, giving nothing back. The
+  crater is the backface signature, and it is read the way the field reads it:
+  the depth at which recreated field cases bruised and no more is AIS 1, the
+  depth at which they did worse — the standard's 44 mm limit — is AIS 4. The
+  cone starts at the round, not at a plate's bulge, and the clay charges its
+  pressure per volume displaced, so the standard's own 9 mm shot leaves 34 mm
+  where the standard expects it; a 9x19 stopped by a class-2 vest leaves 29 mm
+  and some five HP of bruise, a .45 AP 35 mm and about twenty-five.
 - **The old injury scale remains available unchanged.** The new regular F12
   `BABT model` choice defaults to `Extended`. Selecting `Simple` restores its
   2 HP plateau and 40 HP maximum. `Extended` has no fixed HP limits for hits it
@@ -748,7 +966,7 @@ stopped-round response.
 
 The Extended path is an engineering reduction, not a claim of experimentally
 validated back-face deformation for every armor product. Its equations, sources,
-fallbacks, numerical checks and remaining live applicability gaps are recorded in
+refusals, numerical checks and remaining live applicability gaps are recorded in
 [`docs/BABT.md`](docs/BABT.md).
 
 ### 1.4.1

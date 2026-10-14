@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using EFT;
 using UnityEngine;
 
@@ -8,33 +9,59 @@ namespace PLATE.Client.Ballistics
         None = 0,
         Heart,
         Liver,
+
+        /// <summary>The spinal cord in the thoracic and upper lumbar column — the strips of SpineTop and SpineDown.</summary>
         Spine,
+
+        /// <summary>The lumbar and sacral spine — the strip of PelvisBack. Never lethal.</summary>
+        Lumbar,
+
+        /// <summary>The brain — the core of ParietalHead and BackHead.</summary>
+        Brain,
+
+        /// <summary>The cervical cord — the core of BackHead and NeckBack.</summary>
+        Cord,
     }
 
     /// <summary>
-    /// Organs as thirds of the hitboxes the game already has.
+    /// Organs as shares of the hitboxes the game already has — see docs/MODEL.md, "Hitbox
+    /// anatomy". No new geometry: a box zone is a box narrowed along its width and its
+    /// height, a core zone is a capsule or sphere with a smaller radius. The zones of a
+    /// body are built once per hit from its flesh colliders
+    /// (<see cref="BodyZoneSet"/>) and the channel is run against every one of them from
+    /// wherever it entered the flesh — so a round through the orbit is tested against
+    /// the brain, a round through a plate against the liver behind it, and the collider
+    /// it happened to enter decides nothing by itself.
     ///
-    /// No new geometry and no ellipsoids: the middle third of RibcageUp is the heart and
-    /// the mediastinum behind it, the right third of RibcageLow is the liver, and a thin
-    /// SpineTop or SpineDown collider is the cord. Lungs get no zone of their own —
-    /// nearly the whole ribcage is lung, so a lung multiplier would be a multiplier on
-    /// everything. In the AIS table one lobe of lung IS the reference point the other
-    /// zones are scored against, so it is already in the model at 1.0.
+    /// What decides a direct hit is how far the channel runs INSIDE the zone against the
+    /// zone's own criterion: half its depth for the heart and the liver (AAST — a
+    /// tangential wound of the myocardium is survivable, a perforated ventricle is not),
+    /// the full thickness for a spine strip, a set depth into the brain, half the span of
+    /// the cord's core.
     ///
-    /// What decides a direct hit is how far the channel runs INSIDE the zone against how
-    /// deep the zone is. That is the distinction AAST draws: a tangential wound of the
-    /// myocardium that does not breach the endocardium is survivable, a perforated
-    /// ventricle is not. Clipping the corner of the zone gives a short path; going
-    /// through gives the full depth.
-    ///
-    /// Pure geometry — no Unity objects, so the arithmetic is checkable without a game.
+    /// Pure geometry — no Unity objects beyond Vector3, so the arithmetic is checkable
+    /// without a game.
     /// </summary>
     internal static class OrganZones
     {
-        /// <summary>A zone as a slice of the box it lives in.</summary>
+        /// <summary>Number of zone kinds, None included — sizes the per-shot memories.</summary>
+        public const int Count = 7;
+
+        /// <summary>A zone in world space: a share of a box, or the core of a capsule.</summary>
         internal struct Zone
         {
             public OrganZone Kind;
+
+            /// <summary>Whose pool the zone's collider belongs to.</summary>
+            public EBodyPart Part;
+
+            /// <summary>How it was recognised — goes in the journal so a misplaced zone is visible.</summary>
+            public string Where;
+
+            public bool IsCore;
+
+            // box zones
+            public Anatomy.Frame Frame;
 
             /// <summary>Centre offset along the width axis, as a fraction of the box width.</summary>
             public float WidthOffset;
@@ -42,8 +69,48 @@ namespace PLATE.Client.Ballistics
             /// <summary>Share of the box width the zone takes up.</summary>
             public float WidthShare;
 
-            /// <summary>How it was recognised — goes in the journal so a misplaced zone is visible.</summary>
-            public string Where;
+            /// <summary>Centre offset along the height axis (+ up), as a fraction of the box height.</summary>
+            public float HeightOffset;
+
+            /// <summary>Share of the box height the zone takes up.</summary>
+            public float HeightShare;
+
+            // core zones: the capsule's segment in world metres and its radius in mm
+            public Vector3 CoreA;
+            public Vector3 CoreB;
+            public float CoreRadiusMm;
+
+            public static Zone Box(OrganZone kind, EBodyPart part, in Anatomy.Frame frame,
+                float widthOffset, float widthShare, float heightOffset, float heightShare,
+                string where)
+            {
+                return new Zone
+                {
+                    Kind = kind,
+                    Part = part,
+                    Frame = frame,
+                    WidthOffset = widthOffset,
+                    WidthShare = widthShare,
+                    HeightOffset = heightOffset,
+                    HeightShare = heightShare,
+                    Where = where,
+                };
+            }
+
+            public static Zone Core(OrganZone kind, EBodyPart part, Vector3 a, Vector3 b,
+                float radiusMm, string where)
+            {
+                return new Zone
+                {
+                    Kind = kind,
+                    Part = part,
+                    IsCore = true,
+                    CoreA = a,
+                    CoreB = b,
+                    CoreRadiusMm = radiusMm,
+                    Where = where,
+                };
+            }
         }
 
         /// <summary>Constants of the cavity and the zone severities.</summary>
@@ -57,6 +124,10 @@ namespace PLATE.Client.Ballistics
 
             public float KLiver;
             public float KSpine;
+            public float KBrain;
+
+            /// <summary>Channel inside the brain's core that is death, mm.</summary>
+            public float BrainLethalMm;
 
             /// <summary>Chance ceiling of traumatic cardiac arrest from a cavity that missed the heart.</summary>
             public float ArrestChance;
@@ -78,6 +149,7 @@ namespace PLATE.Client.Ballistics
         internal struct Result
         {
             public OrganZone Kind;
+            public EBodyPart Part;
             public string Where;
 
             /// <summary>Channel length inside the zone, mm.</summary>
@@ -94,6 +166,9 @@ namespace PLATE.Client.Ballistics
 
             /// <summary>And this zone dies of it.</summary>
             public bool Lethal;
+
+            /// <summary>The zone was gone through and what it costs is mobility, not life (the lumbar spine).</summary>
+            public bool Cripples;
 
             /// <summary>Radius of the temporary cavity around the channel, mm.</summary>
             public float TcRadiusMm;
@@ -114,162 +189,180 @@ namespace PLATE.Client.Ballistics
             /// </summary>
             public float Involvement;
 
+            /// <summary>The channel at least touched the zone or the cavity reached it.</summary>
+            public bool Touched => PathMm > 0f || Overlap > 0f;
+
             public string Name => Kind.ToString().ToLowerInvariant();
         }
 
         /// <summary>
-        /// Which zone a collider carries, if any. The spine colliders are asked their
-        /// thickness first: SpineTop is also the whole upper back, half a metre across,
-        /// and that box is not a spinal cord.
+        /// Runs the channel through one zone. Always answers — a channel that misses the
+        /// zone comes back with Through false and the distance it passed at, because
+        /// "the zone was not touched" and "there is no zone here" are different answers
+        /// and the journal has to tell them apart.
         /// </summary>
-        public static bool TryFind(EBodyPartColliderType collider, in Anatomy.Frame frame,
-            out Zone zone)
-        {
-            zone = default;
-            if (!frame.Valid)
-            {
-                return false;
-            }
-
-            switch (collider)
-            {
-                case EBodyPartColliderType.RibcageUp:
-                    zone = new Zone
-                    {
-                        Kind = OrganZone.Heart,
-                        WidthOffset = 0f,
-                        WidthShare = 1f / 3f,
-                        Where = "RibcageUp mid third",
-                    };
-                    return true;
-
-                case EBodyPartColliderType.RibcageLow:
-                    zone = new Zone
-                    {
-                        Kind = OrganZone.Liver,
-                        WidthOffset = 1f / 3f, // the body's own right
-                        WidthShare = 1f / 3f,
-                        Where = "RibcageLow right third",
-                    };
-                    return true;
-
-                case EBodyPartColliderType.SpineTop:
-                case EBodyPartColliderType.SpineDown:
-                    if (!Anatomy.IsSpinePlate(frame))
-                    {
-                        return false; // the upper back, not the cord
-                    }
-
-                    zone = new Zone
-                    {
-                        Kind = OrganZone.Spine,
-                        WidthOffset = 0f,
-                        WidthShare = 1f,
-                        Where = $"{collider} {frame.ThinnestMm:0} mm plate",
-                    };
-                    return true;
-
-                default:
-                    return false;
-            }
-        }
-
-        /// <summary>
-        /// Runs the channel through the zone. Returns false when the collider carries no
-        /// zone at all; a channel that carries one but misses it comes back true with
-        /// Through false — "the zone was not touched" and "there is no zone here" are
-        /// different answers and the journal has to be able to tell them apart.
-        /// </summary>
-        /// <param name="entryWorld">Where the projectile entered this collider.</param>
+        /// <param name="entryWorld">Where the projectile entered the flesh.</param>
         /// <param name="dirWorld">Direction of travel.</param>
         /// <param name="channelMm">How far the projectile gets in tissue from that entry.</param>
         /// <param name="dEdxJPerMm">Energy the projectile leaves per mm of that path.</param>
         /// <param name="zoneShiftMm">Where this body's organs sit against the rig's, mm
-        /// along the width — one skeleton, many people.</param>
-        public static bool TryHit(EBodyPartColliderType collider, in Anatomy.Frame frame,
-            Vector3 entryWorld, Vector3 dirWorld, float channelMm, float dEdxJPerMm,
-            in Tuning tuning, out Result result, float zoneShiftMm = 0f)
+        /// along the width — one skeleton, many people. Box zones only.</param>
+        public static Result Hit(in Zone zone, Vector3 entryWorld, Vector3 dirWorld,
+            float channelMm, float dEdxJPerMm, in Tuning tuning, float zoneShiftMm = 0f)
         {
-            result = default;
-            if (!TryFind(collider, frame, out var zone))
+            var result = new Result
             {
-                return false;
+                Kind = zone.Kind,
+                Part = zone.Part,
+                Where = zone.Where,
+                Multiplier = 1f,
+                TcRadiusMm = CavityRadiusMm(dEdxJPerMm, tuning.TissueStrengthMPa),
+            };
+
+            bool crossed;
+            float enter, exit, halfSpanMm, depthMm;
+
+            if (zone.IsCore)
+            {
+                // the core in millimetres about its own first end
+                var a = Vector3.zero;
+                var b = (zone.CoreB - zone.CoreA) * 1000f;
+                var origin = (entryWorld - zone.CoreA) * 1000f;
+                var dir = dirWorld.sqrMagnitude > 1e-12f ? dirWorld.normalized : Vector3.forward;
+                var r = zone.CoreRadiusMm;
+
+                var reach = (origin - 0.5f * b).magnitude + 0.5f * b.magnitude + r;
+                var travelled = Mathf.Max(Mathf.Min(channelMm, reach), 0f);
+                result.DistanceMm = Anatomy.SegmentToCapsule(origin, dir, travelled, a, b, r);
+                halfSpanMm = Mathf.Max(r, 1f);
+                depthMm = 2f * r;
+                crossed = Anatomy.RayCapsule(origin, dir, a, b, r, out enter, out exit);
+            }
+            else
+            {
+                var frame = zone.Frame;
+                var origin = Anatomy.ToFrameMm(frame, entryWorld);
+                var dir = Anatomy.DirInFrame(frame, dirWorld);
+
+                // the zone is the same box narrowed along width and height and slid; moving
+                // the origin the other way is the same thing and keeps the box centred. The
+                // per-shot shift rides along with it, so a hit at the edge of a zone becomes
+                // a probability instead of a step at a box boundary.
+                origin.x -= zone.WidthOffset * frame.WidthMm + zoneShiftMm;
+                origin.y -= zone.HeightOffset * frame.HeightMm;
+                var half = new Vector3(frame.HalfMm.x * zone.WidthShare,
+                    frame.HalfMm.y * zone.HeightShare, frame.HalfMm.z);
+
+                var travelled = Mathf.Max(Mathf.Min(channelMm, Reach(origin, dir, half)), 0f);
+                result.DistanceMm = Anatomy.SegmentToBox(origin, dir, travelled, half);
+
+                // How far the cavity has to reach to have the whole zone inside it: the
+                // narrowest way across it. Not the width — a spine strip is 49 mm wide and
+                // 17 mm thick, and it is the 17 that a cavity has to sweep to engulf it.
+                halfSpanMm = Mathf.Max(Mathf.Min(half.x, Mathf.Min(half.y, half.z)), 1f);
+                depthMm = frame.DepthMm;
+                crossed = Anatomy.RayBox(origin, dir, half, out enter, out exit);
             }
 
-            result.Kind = zone.Kind;
-            result.Where = zone.Where;
-            result.Multiplier = 1f;
-            result.TcRadiusMm = CavityRadiusMm(dEdxJPerMm, tuning.TissueStrengthMPa);
+            result.Overlap = Mathf.Clamp01((result.TcRadiusMm - result.DistanceMm) / halfSpanMm);
 
-            var origin = Anatomy.ToFrameMm(frame, entryWorld);
-            var dir = Anatomy.DirInFrame(frame, dirWorld);
-
-            // the zone is the same box narrowed along width and slid sideways; moving the
-            // origin the other way is the same thing and keeps the box centred. The
-            // per-shot shift rides along with it, so a hit at the edge of a zone becomes
-            // a probability instead of a step at a box boundary.
-            origin.x -= zone.WidthOffset * frame.WidthMm + zoneShiftMm;
-            var half = new Vector3(frame.HalfMm.x * zone.WidthShare, frame.HalfMm.y,
-                frame.HalfMm.z);
-
-            var travelled = Mathf.Max(Mathf.Min(channelMm, Reach(origin, dir, half)), 0f);
-            result.DistanceMm = Anatomy.SegmentToBox(origin, dir, travelled, half);
-
-            // How far the cavity has to reach to have the whole zone inside it: the
-            // narrowest way across it. Not the width — the spinal cord is 226 mm wide and
-            // 17 mm thick, and it is the 17 that a cavity has to sweep to engulf it.
-            var halfSpanMm = Mathf.Max(Mathf.Min(half.x, Mathf.Min(half.y, half.z)), 1f);
-            result.Overlap = Mathf.Clamp01(
-                (result.TcRadiusMm - result.DistanceMm) / halfSpanMm);
-
-            if (!Anatomy.RayBox(origin, dir, half, out var tEnter, out var tExit))
+            if (!crossed)
             {
-                result.NeedMm = Criterion(zone.Kind, frame, 0f);
+                result.NeedMm = Criterion(zone.Kind, depthMm, 0f, tuning);
                 result.Multiplier = Reached(zone.Kind, tuning, result.Overlap);
 
                 // the channel went past, so whatever of the organ was involved was
                 // reached by the cavity and by nothing else
                 result.Involvement = result.Overlap;
-                return true;
+                return result;
             }
 
-            var enter = Mathf.Max(tEnter, 0f);
-            var span = Mathf.Max(tExit - enter, 0f); // what the geometry offers
-            var path = Mathf.Max(Mathf.Min(tExit, channelMm) - enter, 0f); // what the bullet takes
+            var tEnter = Mathf.Max(enter, 0f);
+            var span = Mathf.Max(exit - tEnter, 0f); // what the geometry offers
+            var path = Mathf.Max(Mathf.Min(exit, channelMm) - tEnter, 0f); // what the bullet takes
 
-            result.ToZoneMm = enter;
+            result.ToZoneMm = tEnter;
             result.PathMm = path;
-            result.NeedMm = Criterion(zone.Kind, frame, span);
+            result.NeedMm = Criterion(zone.Kind, depthMm, span, tuning);
 
-            // The spine is the exception the plate thickness buys us. There is no depth
-            // to be halfway through: it is 13-17 mm of collider and anything that comes
-            // out the far side of it has gone through the cord. A projectile that stops
-            // inside has not.
-            result.Through = zone.Kind == OrganZone.Spine
+            // A spine strip is the exception the thickness buys us: there is no depth to be
+            // halfway through, it is 13-17 mm of collider and anything that comes out the
+            // far side of it has gone through the cord. A projectile that stops inside has
+            // not. The other kinds are a depth to beat.
+            result.Through = IsStrip(zone.Kind)
                 ? span > 0f && path >= span - 0.01f
                 : path > result.NeedMm;
 
             // The liver's outcome is not death by itself — avulsion is what the autopsy
-            // series calls unsurvivable, and that is a roll, not a geometry test.
-            result.Lethal = result.Through &&
-                            (zone.Kind == OrganZone.Heart || zone.Kind == OrganZone.Spine);
+            // series calls unsurvivable, and that is a roll, not a geometry test. The
+            // lumbar spine ends below the cord: what it costs is mobility.
+            result.Lethal = result.Through && IsLethalKind(zone.Kind);
+            result.Cripples = result.Through && zone.Kind == OrganZone.Lumbar;
 
             // A channel that went through the organ has already done the worst the
             // multiplier describes; one that only stretched it gets the share it reached.
+            // The brain is the exception: its "through" is death, so a channel into it
+            // that stopped short earns by how far in it got, not only by the cavity —
+            // 17 mm of brain is not nothing.
+            var reached = zone.Kind == OrganZone.Brain
+                ? Mathf.Max(result.Overlap, Mathf.Clamp01(path / Mathf.Max(result.NeedMm, 1f)))
+                : result.Overlap;
             result.Multiplier = result.Lethal ? 1f
                 : result.Through ? K(zone.Kind, tuning)
-                : Reached(zone.Kind, tuning, result.Overlap);
+                : Reached(zone.Kind, tuning, reached);
 
-            // The cord has no depth to be part-way through, so only the cavity says how
+            // A strip has no depth to be part-way through, so only the cavity says how
             // much of it was involved. For the others, a channel across half the organ's
             // depth involves half of it, and going through involves all of it.
-            result.Involvement = zone.Kind == OrganZone.Spine
+            result.Involvement = IsStrip(zone.Kind)
                 ? result.Overlap
                 : result.Through
                     ? 1f
                     : Mathf.Max(result.Overlap,
                         Mathf.Clamp01(result.PathMm / Mathf.Max(2f * result.NeedMm, 1f)));
-            return true;
+            return result;
+        }
+
+        /// <summary>
+        /// Every zone of a body against one channel, nearest first — the order a bullet
+        /// meets them in, so the first lethal one is the one that killed. Misses come
+        /// last, by how far they passed.
+        /// </summary>
+        public static List<Result> HitAll(IList<Zone> zones, Vector3 entryWorld,
+            Vector3 dirWorld, float channelMm, float dEdxJPerMm, in Tuning tuning,
+            float zoneShiftMm = 0f)
+        {
+            var results = new List<Result>(zones.Count);
+            foreach (var z in zones)
+            {
+                results.Add(Hit(z, entryWorld, dirWorld, channelMm, dEdxJPerMm, tuning, zoneShiftMm));
+            }
+
+            results.Sort((x, y) =>
+            {
+                var xHit = x.PathMm > 0f;
+                var yHit = y.PathMm > 0f;
+                if (xHit != yHit)
+                {
+                    return xHit ? -1 : 1;
+                }
+
+                return xHit
+                    ? x.ToZoneMm.CompareTo(y.ToZoneMm)
+                    : x.DistanceMm.CompareTo(y.DistanceMm);
+            });
+            return results;
+        }
+
+        private static bool IsStrip(OrganZone kind)
+        {
+            return kind == OrganZone.Spine || kind == OrganZone.Lumbar;
+        }
+
+        private static bool IsLethalKind(OrganZone kind)
+        {
+            return kind == OrganZone.Heart || kind == OrganZone.Spine ||
+                   kind == OrganZone.Brain || kind == OrganZone.Cord;
         }
 
         /// <summary>
@@ -334,7 +427,10 @@ namespace PLATE.Client.Ballistics
             {
                 case OrganZone.Heart: return t.KHeart;
                 case OrganZone.Liver: return t.KLiver;
-                case OrganZone.Spine: return t.KSpine;
+                case OrganZone.Spine:
+                case OrganZone.Lumbar:
+                case OrganZone.Cord: return t.KSpine;
+                case OrganZone.Brain: return t.KBrain;
                 default: return 1f;
             }
         }
@@ -356,9 +452,23 @@ namespace PLATE.Client.Ballistics
             return span.magnitude;
         }
 
-        private static float Criterion(OrganZone kind, in Anatomy.Frame frame, float spanMm)
+        /// <summary>
+        /// What the channel inside the zone has to beat. Heart and liver: half the box's
+        /// depth. A strip: its full thickness along the ray. The brain: a set depth into
+        /// the core — a skull defeated and the bullet into the substance. The cervical
+        /// cord: half the span of the core along the ray, which is where the cord itself
+        /// runs.
+        /// </summary>
+        private static float Criterion(OrganZone kind, float depthMm, float spanMm, in Tuning t)
         {
-            return kind == OrganZone.Spine ? spanMm : frame.DepthMm * 0.5f;
+            switch (kind)
+            {
+                case OrganZone.Spine:
+                case OrganZone.Lumbar: return spanMm;
+                case OrganZone.Brain: return t.BrainLethalMm;
+                case OrganZone.Cord: return spanMm * 0.5f;
+                default: return depthMm * 0.5f;
+            }
         }
 
         // --- Raid tally ---
@@ -368,19 +478,19 @@ namespace PLATE.Client.Ballistics
         // numbers — 35% of deaths at the moment of the hit against 52% over the minutes
         // that follow — and this is where it gets checked.
 
-        private static readonly int[] Touched = new int[4];
-        private static readonly int[] Through = new int[4];
-        private static readonly int[] Lethal = new int[4];
-        private static readonly int[] Multiplied = new int[4];
-        private static readonly int[] Rolled = new int[4];
-        private static readonly int[] RollsFired = new int[4];
+        private static readonly int[] Touched = new int[Count];
+        private static readonly int[] Through = new int[Count];
+        private static readonly int[] Lethal = new int[Count];
+        private static readonly int[] Multiplied = new int[Count];
+        private static readonly int[] Rolled = new int[Count];
+        private static readonly int[] RollsFired = new int[Count];
         private static int _central;
 
         /// <summary>
-        /// Counts organs, not collider boxes. One organ is several boxes — RibcageUp is
-        /// two and RibcageLow is three — so the caller says which of these is the first
-        /// time this shot did it, and a projectile crossing the same liver twice counts
-        /// once.
+        /// Counts organs, not collider boxes. One organ can be several zones — the brain
+        /// is two cores, the cord two strips and a core — so the caller says which of
+        /// these is the first time this shot did it, and a projectile crossing the same
+        /// organ twice counts once.
         /// </summary>
         public static void Tally(OrganZone kind, bool touched, bool through, bool lethal)
         {
@@ -441,7 +551,7 @@ namespace PLATE.Client.Ballistics
             }
         }
 
-        public static System.Collections.Generic.IEnumerable<string> Report()
+        public static IEnumerable<string> Report()
         {
             yield return "-- organ zones      entered   deep  fatal   xN   rolls (fired)";
             for (var i = 1; i < Touched.Length; i++)

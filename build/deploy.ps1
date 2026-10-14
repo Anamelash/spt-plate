@@ -72,4 +72,9 @@ New-Item -ItemType Directory -Force $clientDst | Out-Null
 Copy-Item $clientOut $clientDst -Force
 Write-Host "Client -> $clientDst\PLATE.Client.dll" -ForegroundColor Green
 
+# the hit ledger's own tooltip icons, read by the plugin from icons\ beside it
+$iconDst = New-Item -ItemType Directory -Force "$clientDst\icons"
+Copy-Item "$repoRoot\assets\tooltip-icons\plate_*.png" $iconDst -Force
+Write-Host "Icons -> $iconDst" -ForegroundColor Green
+
 Write-Host "Deploy OK" -ForegroundColor Green

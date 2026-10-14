@@ -110,6 +110,12 @@ namespace PLATE.Client
             GhostPatches.Apply(HarmonyInstance);
             gameObject.AddComponent<GhostTicker>();
 
+            // What a hit looked like on arrival (projectile energy and speed, armour
+            // durability lost): read by the overlay and by the hit ledger. Applied always
+            // and gated at runtime on either reader being on, because the ledger is
+            // switched live from F12.
+            OverlayPatches.ApplyCapture(HarmonyInstance);
+
             // Hit overlay
             if (PlateClientConfig.OverlayEnabled.Value)
             {
@@ -117,6 +123,14 @@ namespace PLATE.Client
                 gameObject.AddComponent<OverlayHud>();
                 Log.LogInfo("[PLATE] Overlay enabled");
             }
+
+            // Hit and blood ledger: the recorder, the corpse health tab and the extras on
+            // the player's own Health tab. Applied whatever the toggle says and gated at
+            // runtime by it, like the survivability overrides: switching it on in F12 is
+            // a click, not a game restart. After ballistics, like the overlay, so the
+            // numbers recorded are the corrected ones.
+            VictimLedgerPatches.Apply(HarmonyInstance);
+            HealthTabExtrasPatches.Apply(HarmonyInstance);
 
             // a patch that fails to apply leaves a feature silently dead, which reads as
             // a broken mod rather than a broken hook — say it once, loudly, at the end
@@ -141,6 +155,8 @@ namespace PLATE.Client
         private void Update()
         {
             HitFeed.FlushTick(UnityEngine.Time.time);
+            LedgerDiagnostics.FlushTick(UnityEngine.Time.unscaledTime);
+            LedgerIcons.DumpOnce();
 
             // raid end: dump the hook telemetry while the session is still fresh
             var world = Comfort.Common.Singleton<EFT.GameWorld>.Instance;
@@ -154,6 +170,16 @@ namespace PLATE.Client
                 // on is half of what the line is worth. Cleared here rather than by the
                 // overlay, which is off by default.
                 ObstaclePatches.ResetRaidState();
+
+                // the hit ledger belongs to the world it was recorded in. Here rather than
+                // beside the blood state's own reset, which lives in the blood module and
+                // would leave the ledger growing across raids with that module off.
+                // The diagnostics' raid summary reads it first.
+                LedgerDiagnostics.RaidEnd();
+                VictimLedger.Clear();
+                LedgerSlots.Clear();
+                VictimLedgerPatches.Clear();
+                HitboxLayoutLog.RaidEnd();
             }
 
             _wasInRaid = inRaid;
@@ -161,6 +187,7 @@ namespace PLATE.Client
             if (inRaid)
             {
                 WarmOneVictim(world);
+                HitboxLayoutLog.Tick(world, UnityEngine.Time.time);
             }
         }
 

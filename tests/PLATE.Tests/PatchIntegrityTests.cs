@@ -432,7 +432,7 @@ namespace PLATE.Tests
             // MonoMod cannot detour ActiveHealthController.ApplyDamage outside the Unity
             // runtime — its prepare step reaches for BCL members net471's mscorlib does
             // not have. It is the target that cannot be detoured here, not the patch, so
-            // every hook aimed at it fails, all three of them.
+            // every hook aimed at it fails, all four of them (the ledger's included).
             //
             // This used to assert a count of one, on the reasoning that the first hook
             // took the error and the rest attached to an already-patched method. That
@@ -440,14 +440,22 @@ namespace PLATE.Tests
             // before label, so the second and third hooks folded into the first one's row
             // and only one label was ever reported. They were all failing the whole time.
             //
-            // In game all three attach: the raid journal's hook report carries no failures
+            // In game all four attach: the raid journal's hook report carries no failures
             // and the features they drive demonstrably run.
             var onApplyDamage = new HashSet<string>
             {
                 "GuaranteedBleedPostfix",
                 "CentralWoundPostfix",
                 "overlay:HealthApplyDamagePostfix",
+                "ledger:HealthApplyDamagePostfix",
             };
+
+            // The hit ledger's widget hooks: accepted only where the game method itself,
+            // prepared raw, fails on this host for calling Unity's engine directly.
+            foreach (var uiHostFailure in TestHostLimitations.LedgerUiFailures.Keys)
+            {
+                onApplyDamage.Add(uiHostFailure);
+            }
 
             // The production path still attempts all three Player hooks. The desktop
             // test host may report one only when raw PrepareMethod independently
@@ -544,7 +552,7 @@ namespace PLATE.Tests
                 return;
             }
 
-            Assert.Equal(3, evidence.Count);
+            Assert.Equal(4, evidence.Count); // three BABT hooks and the ledger's ApplyShot prefix
             foreach (var failure in evidence)
             {
                 Assert.Contains("System.TypeLoadException", failure.Value);
@@ -612,6 +620,105 @@ namespace PLATE.Tests
                     : Array.Empty<EArmorPlateCollider>(),
             };
             return new ArmorPlate("a00000000000000000000000", template);
+        }
+
+        /// <summary>
+        /// The hit ledger's UI hooks take the game's arguments BY NAME, like the projectile
+        /// prefix above: the health widget's history (which the prefix fills in), whose
+        /// health a widget shows, the body being searched, the kind of hit icon. A rename
+        /// would not fail to patch — the hook would just receive nothing, and the corpse
+        /// tab or the tooltips would quietly stop, or show the player's blood on a bot.
+        /// </summary>
+        [Theory]
+        [InlineData(nameof(PatchTargets.HealthScreenPanel_Show), "healthController")]
+        [InlineData(nameof(PatchTargets.HealthScreenPanel_Show), "damageHistory")]
+        [InlineData(nameof(PatchTargets.ComplexStashPanel_Show), "equipment")]
+        [InlineData(nameof(PatchTargets.DamageIcon_Show), "iconType")]
+        [InlineData(nameof(PatchTargets.DamageIcon_Show), "damageList")]
+        [InlineData(nameof(PatchTargets.HealthPanel_Show), "baseHealthController")]
+        [InlineData(nameof(PatchTargets.Health_ApplyDamage), "bodyPart")]
+        [InlineData(nameof(PatchTargets.Health_ApplyDamage), "damage")]
+        [InlineData(nameof(PatchTargets.Health_ApplyDamage), "damageInfo")]
+        public void The_ledger_hooks_still_find_their_arguments_by_name(string target,
+            string parameter)
+        {
+            if (Skip) return;
+
+            var method = (MethodBase)typeof(PatchTargets).GetProperty(target).GetValue(null);
+            Assert.NotNull(method);
+
+            var names = method.GetParameters().Select(p => p.Name).ToList();
+            Assert.True(names.Contains(parameter),
+                $"{Describe(method)} no longer has a parameter called '{parameter}': " +
+                string.Join(", ", names));
+        }
+
+        /// <summary>
+        /// The overflow rule and the death floor read ChangeHealth's arguments BY NAME and
+        /// rewrite the delta through <c>ref value</c>. A rename would not fail to patch: the
+        /// spill would quietly go back to vanilla and the floor would stop holding.
+        /// </summary>
+        [Theory]
+        [InlineData(nameof(PatchTargets.Health_ChangeHealth), "bodyPart")]
+        [InlineData(nameof(PatchTargets.Health_ChangeHealth), "value")]
+        [InlineData(nameof(PatchTargets.Health_ChangeHealth), "damageInfo")]
+        public void The_overflow_hooks_still_find_their_arguments_by_name(string target,
+            string parameter)
+        {
+            The_ledger_hooks_still_find_their_arguments_by_name(target, parameter);
+        }
+
+        /// <summary>
+        /// The ledger's recorder has to run before the wound model's central-wound postfix
+        /// on the same method: that postfix delivers the chest half of a lethal cavity
+        /// wound as a second ApplyDamage from inside the chain, and a recorder running after
+        /// it wrote that half first — with the shot's impact numbers and the lethal mark —
+        /// and the hit itself second, with neither. Harmony orders postfixes by priority,
+        /// so the order is pinned by the attributes.
+        /// </summary>
+        [Fact]
+        public void The_ledger_records_a_hit_before_the_wound_model_continues_it()
+        {
+            if (Skip) return;
+
+            var recorder = AccessTools.Method(typeof(PLATE.Client.Patches.VictimLedgerPatches),
+                "HealthApplyDamagePostfix");
+            var central = AccessTools.Method(typeof(PLATE.Client.Patches.BallisticsPatches),
+                "CentralWoundPostfix");
+            Assert.NotNull(recorder);
+            Assert.NotNull(central);
+
+            int PriorityOf(MethodInfo m) =>
+                m.GetCustomAttributes(typeof(HarmonyPriority), false)
+                    .Cast<HarmonyPriority>()
+                    .Select(a => a.info.priority)
+                    .DefaultIfEmpty(Priority.Normal)
+                    .First();
+
+            Assert.Equal(Priority.First, PriorityOf(recorder));
+            Assert.True(PriorityOf(recorder) > PriorityOf(central),
+                "the recorder must outrank CentralWoundPostfix");
+        }
+
+        /// <summary>
+        /// And the widget's private fields the tooltip rewrite reads: which part a damage
+        /// panel is for, whose controller it holds, the text an icon shows on hover. Missing
+        /// ones are caught at startup and cost only the tooltip numbers — this is where the
+        /// loss gets noticed before a raid does.
+        /// </summary>
+        [Theory]
+        [InlineData("EFT.UI.Health.DamageIcon", "_tooltipText", typeof(string))]
+        [InlineData("EFT.UI.Health.DamagePanel", "_bodyPart", typeof(global::EBodyPart))]
+        [InlineData("EFT.UI.Health.DamagePanel", "_healthController",
+            typeof(EFT.HealthSystem.IHealthController))]
+        public void The_tooltip_rewrite_still_finds_the_widget_fields(string type, string field,
+            Type fieldType)
+        {
+            if (Skip) return;
+
+            var info = AccessTools.Field(AccessTools.TypeByName(type), field);
+            Assert.True(info != null, $"{type}.{field} is gone");
+            Assert.Equal(fieldType, info.FieldType);
         }
 
         private static int CountAllPatches() =>

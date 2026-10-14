@@ -53,13 +53,37 @@ namespace PLATE.Client.Patches
             }
         }
 
-        private static void ShowPostfix(HealthParametersPanel __instance)
+        /// <summary>
+        /// Whose widget this is decides whose blood goes in it. The corpse health tab shows
+        /// a dead bot's health in a copy of this same widget, and reading the main player
+        /// unconditionally put the player's own blood under the bot's silhouette.
+        /// </summary>
+        private static void ShowPostfix(HealthParametersPanel __instance,
+            IBaseHealthController baseHealthController)
         {
-            _lastPanel = __instance;
-            UpdateValue(__instance);
+            var owner = (baseHealthController as ActiveHealthController)?.Player;
+            var main = Singleton<GameWorld>.Instance?.MainPlayer;
+            if (owner == null || main == null || owner.ProfileId == main.ProfileId)
+            {
+                // the player's own (or the stash's, out of raid): the panel a transfusion
+                // has to be able to refresh
+                _lastPanel = __instance;
+                UpdateValue(__instance, null);
+                return;
+            }
+
+            // someone else's — never remembered as _lastPanel, or a transfusion would
+            // refresh the bot's bar with the player's blood
+            UpdateValue(__instance, owner);
         }
 
         private static void UpdateValue(HealthParametersPanel __instance)
+        {
+            UpdateValue(__instance, null);
+        }
+
+        /// <param name="other">Whose blood, when it is not the player's own.</param>
+        private static void UpdateValue(HealthParametersPanel __instance, Player other)
         {
             if (!PlateClientConfig.BloodEnabled.Value)
             {
@@ -77,7 +101,21 @@ namespace PLATE.Client.Patches
                 float cur;
                 float max;
                 var gw = Singleton<GameWorld>.Instance;
-                if (gw?.MainPlayer != null)
+                if (other != null)
+                {
+                    // no state = never tracked (a body placed by the map, not killed in
+                    // this raid): an empty slot, not a made-up full bar
+                    var state = PlateBloodManager.Get(other.ProfileId);
+                    if (state == null)
+                    {
+                        panel.gameObject.SetActive(false);
+                        return;
+                    }
+
+                    cur = state.Cur;
+                    max = state.Max;
+                }
+                else if (gw?.MainPlayer != null)
                 {
                     // in raid — live value
                     var s = PlateBloodManager.Get(gw.MainPlayer.ProfileId);

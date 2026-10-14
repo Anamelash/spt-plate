@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 
 namespace PLATE.Client.Overlay
@@ -11,6 +12,8 @@ namespace PLATE.Client.Overlay
         private readonly object _victim;
         private readonly object _collider;
         private float _armorLoss;
+        private List<VictimLedger.ArmourLayer> _layers;
+        private HitReader _armorReadBy;
 
         private HitMarkerDamage(object victim, object collider)
         {
@@ -28,19 +31,63 @@ namespace PLATE.Client.Overlay
 
         internal void End() => _current = _previous;
 
-        internal static void RecordArmor(object collider, float before, float after)
+        /// <summary>
+        /// One piece of armour the shot went into, and what it lost. <paramref name="slot"/>
+        /// is where the piece sits ("Front_plate", "Soft_armor_left"); a piece met twice in
+        /// one shot is one layer. A piece that lost nothing is still recorded — a free stop
+        /// is still the armour's.
+        /// </summary>
+        internal static void RecordArmor(object collider, float before, float after,
+            string slot = null)
         {
             if (_current == null || !ReferenceEquals(_current._collider, collider)) return;
-            _current._armorLoss += Positive(before - after);
+            var loss = Positive(before - after);
+            _current._armorLoss += loss;
+
+            if (_current._layers == null)
+            {
+                _current._layers = new List<VictimLedger.ArmourLayer>();
+            }
+
+            for (var i = 0; i < _current._layers.Count; i++)
+            {
+                if (_current._layers[i].Slot == slot)
+                {
+                    var layer = _current._layers[i];
+                    layer.Loss += loss;
+                    _current._layers[i] = layer;
+                    return;
+                }
+            }
+
+            _current._layers.Add(new VictimLedger.ArmourLayer { Slot = slot, Loss = loss });
         }
 
-        internal static float ConsumeArmor(object victim, object collider)
+        /// <summary>The marker's read: the overlay's, as it always was.</summary>
+        internal static float ConsumeArmor(object victim, object collider) =>
+            ConsumeArmor(victim, collider, HitReader.Overlay, out _);
+
+        internal static float ConsumeArmor(object victim, object collider, HitReader reader) =>
+            ConsumeArmor(victim, collider, reader, out _);
+
+        /// <summary>
+        /// The durability this hit cost across the armour stack, once per reader: the
+        /// marker and the ledger each get the whole figure, and neither gets it twice.
+        /// <paramref name="layers"/> is the same per piece of armour, outermost first; null
+        /// when the shot met none.
+        /// </summary>
+        internal static float ConsumeArmor(object victim, object collider, HitReader reader,
+            out List<VictimLedger.ArmourLayer> layers)
         {
+            layers = null;
             if (_current == null || !ReferenceEquals(_current._victim, victim) ||
-                !ReferenceEquals(_current._collider, collider)) return 0;
-            var loss = _current._armorLoss;
-            _current._armorLoss = 0;
-            return loss;
+                !ReferenceEquals(_current._collider, collider) ||
+                (_current._armorReadBy & reader) != 0) return 0;
+            _current._armorReadBy |= reader;
+            layers = _current._layers != null
+                ? new List<VictimLedger.ArmourLayer>(_current._layers)
+                : null;
+            return _current._armorLoss;
         }
 
         /// <summary>

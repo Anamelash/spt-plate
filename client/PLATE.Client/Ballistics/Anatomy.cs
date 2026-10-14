@@ -261,6 +261,35 @@ namespace PLATE.Client.Ballistics
             return v * sign;
         }
 
+        /// <summary>A world point as signed fractions of the frame's size: 0 at the centre, ±0.5 on a face.</summary>
+        public static Vector3 CentreFractions(in Frame frame, Vector3 worldPoint)
+        {
+            var mm = ToFrameMm(frame, worldPoint);
+            return new Vector3(
+                frame.HalfMm.x > 0f ? mm.x / (2f * frame.HalfMm.x) : 0f,
+                frame.HalfMm.y > 0f ? mm.y / (2f * frame.HalfMm.y) : 0f,
+                frame.HalfMm.z > 0f ? mm.z / (2f * frame.HalfMm.z) : 0f);
+        }
+
+        /// <summary>
+        /// Another box's half extents along this frame's axes, as fractions of this
+        /// frame's size: the projection of its three half-size vectors, so a box turned
+        /// against this one reads as wide as its corners reach.
+        /// </summary>
+        public static Vector3 ExtentFractions(in Frame frame, in Frame other)
+        {
+            var result = Vector3.zero;
+            for (var k = 0; k < 3; k++)
+            {
+                var axis = k == 0 ? frame.Width : k == 1 ? frame.Height : frame.Depth;
+                var mm = Mathf.Abs(Vector3.Dot(axis, other.Width)) * other.HalfMm.x +
+                         Mathf.Abs(Vector3.Dot(axis, other.Height)) * other.HalfMm.y +
+                         Mathf.Abs(Vector3.Dot(axis, other.Depth)) * other.HalfMm.z;
+                result[k] = frame.HalfMm[k] > 0f ? mm / (2f * frame.HalfMm[k]) : 0f;
+            }
+            return result;
+        }
+
         /// <summary>A world point in the frame's own coordinates, mm from the box centre.</summary>
         public static Vector3 ToFrameMm(in Frame frame, Vector3 worldPoint)
         {
@@ -416,6 +445,223 @@ namespace PLATE.Client.Ballistics
         public static bool IsSpinePlate(in Frame frame)
         {
             return frame.Valid && frame.ThinnestMm < SpinePlateMaxMm;
+        }
+
+        // --- Capsule and sphere cores ---
+        //
+        // The head and the neck are capsules and spheres, and the tissue that decides a
+        // wound there is a core of the shape: the brain inside the skull, the cord inside
+        // the column. A core is the same shape with a smaller radius, so everything below
+        // is the capsule arithmetic once, with a sphere as a capsule of zero length.
+
+        /// <summary>
+        /// Ray against a capsule — the segment <paramref name="a"/>..<paramref name="b"/>
+        /// grown by <paramref name="r"/> — everything in the same frame and millimetres.
+        /// The capsule is convex, so the ray's stretch inside it is one interval: the
+        /// earliest entry and the latest exit over its three pieces (two spheres, one
+        /// finite cylinder). False when it misses or lies entirely behind the origin,
+        /// like <see cref="RayBox"/>.
+        /// </summary>
+        public static bool RayCapsule(Vector3 origin, Vector3 dir, Vector3 a, Vector3 b,
+            float r, out float tEnter, out float tExit)
+        {
+            tEnter = float.PositiveInfinity;
+            tExit = float.NegativeInfinity;
+            var any = false;
+
+            if (RaySphere(origin, dir, a, r, out var t0, out var t1))
+            {
+                any = true;
+                tEnter = Mathf.Min(tEnter, t0);
+                tExit = Mathf.Max(tExit, t1);
+            }
+
+            var axis = b - a;
+            var len = axis.magnitude;
+            if (len > 1e-4f)
+            {
+                if (RaySphere(origin, dir, b, r, out t0, out t1))
+                {
+                    any = true;
+                    tEnter = Mathf.Min(tEnter, t0);
+                    tExit = Mathf.Max(tExit, t1);
+                }
+
+                if (RayFiniteCylinder(origin, dir, a, axis / len, len, r, out t0, out t1))
+                {
+                    any = true;
+                    tEnter = Mathf.Min(tEnter, t0);
+                    tExit = Mathf.Max(tExit, t1);
+                }
+            }
+
+            return any && tExit > 0f;
+        }
+
+        private static bool RaySphere(Vector3 origin, Vector3 dir, Vector3 c, float r,
+            out float t0, out float t1)
+        {
+            var f = origin - c;
+            var bHalf = Vector3.Dot(f, dir);
+            var disc = bHalf * bHalf - (Vector3.Dot(f, f) - r * r);
+            if (disc < 0f)
+            {
+                t0 = t1 = 0f;
+                return false;
+            }
+
+            var s = Mathf.Sqrt(disc);
+            t0 = -bHalf - s;
+            t1 = -bHalf + s;
+            return true;
+        }
+
+        /// <summary>The cylinder between the two end planes, without its caps — the caps are the spheres.</summary>
+        private static bool RayFiniteCylinder(Vector3 origin, Vector3 dir, Vector3 a,
+            Vector3 u, float len, float r, out float t0, out float t1)
+        {
+            t0 = float.NegativeInfinity;
+            t1 = float.PositiveInfinity;
+
+            // the slab between the end planes
+            var p = origin - a;
+            var pu = Vector3.Dot(p, u);
+            var du = Vector3.Dot(dir, u);
+            if (Mathf.Abs(du) < 1e-6f)
+            {
+                if (pu < 0f || pu > len)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                var s0 = (0f - pu) / du;
+                var s1 = (len - pu) / du;
+                t0 = Mathf.Min(s0, s1);
+                t1 = Mathf.Max(s0, s1);
+            }
+
+            // the infinite cylinder, in the plane perpendicular to the axis
+            var pp = p - u * pu;
+            var dp = dir - u * du;
+            var qa = Vector3.Dot(dp, dp);
+            var qb = 2f * Vector3.Dot(pp, dp);
+            var qc = Vector3.Dot(pp, pp) - r * r;
+            if (qa < 1e-9f)
+            {
+                return qc <= 0f; // parallel to the axis: inside it or not, the slab decides
+            }
+
+            var disc = qb * qb - 4f * qa * qc;
+            if (disc < 0f)
+            {
+                return false;
+            }
+
+            var s = Mathf.Sqrt(disc);
+            var c0 = (-qb - s) / (2f * qa);
+            var c1 = (-qb + s) / (2f * qa);
+            t0 = Mathf.Max(t0, c0);
+            t1 = Mathf.Min(t1, c1);
+            return t0 <= t1;
+        }
+
+        /// <summary>Distance from a point to the surface of a capsule, mm. Zero inside it.</summary>
+        public static float PointToCapsule(Vector3 p, Vector3 a, Vector3 b, float r)
+        {
+            var ab = b - a;
+            var l2 = ab.sqrMagnitude;
+            var q = l2 <= 1e-8f
+                ? a
+                : a + ab * Mathf.Clamp01(Vector3.Dot(p - a, ab) / l2);
+            return Mathf.Max((p - q).magnitude - r, 0f);
+        }
+
+        /// <summary>
+        /// How close the travelled part of a channel comes to a capsule, mm — zero when it
+        /// goes through. The same ternary search as <see cref="SegmentToBox"/>: distance
+        /// to a convex set is convex along the segment.
+        /// </summary>
+        public static float SegmentToCapsule(Vector3 origin, Vector3 dir, float lengthMm,
+            Vector3 a, Vector3 b, float r)
+        {
+            var lo = 0f;
+            var hi = Mathf.Max(lengthMm, 0f);
+
+            for (var i = 0; i < 40; i++)
+            {
+                var third = (hi - lo) / 3f;
+                var x = lo + third;
+                var y = hi - third;
+                if (PointToCapsule(origin + dir * x, a, b, r) < PointToCapsule(origin + dir * y, a, b, r))
+                {
+                    hi = y;
+                }
+                else
+                {
+                    lo = x;
+                }
+            }
+
+            return PointToCapsule(origin + dir * (0.5f * (lo + hi)), a, b, r);
+        }
+
+        /// <summary>
+        /// A capsule or sphere collider as the segment and radius the physics engine
+        /// uses, in world space: a capsule's radius scales by the larger of its two
+        /// cross-axis scales and its height by the axis scale, a sphere's radius by the
+        /// largest scale, and a capsule no longer than its diameter is a sphere.
+        /// <paramref name="a"/>/<paramref name="b"/> are the ends of the core segment in
+        /// world metres (equal for a sphere); the radius comes back in millimetres.
+        /// </summary>
+        public static bool TryRound(Collider collider, out Vector3 a, out Vector3 b,
+            out float radiusMm)
+        {
+            a = b = Vector3.zero;
+            radiusMm = 0f;
+            if (collider == null)
+            {
+                return false;
+            }
+
+            var t = collider.transform;
+            var scale = t.lossyScale;
+            switch (collider)
+            {
+                case SphereCollider s:
+                    a = b = t.TransformPoint(s.center);
+                    radiusMm = Mathf.Abs(s.radius) *
+                               Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z))) *
+                               1000f;
+                    return radiusMm > 0f;
+
+                case CapsuleCollider cap:
+                    var dir = Mathf.Clamp(cap.direction, 0, 2);
+                    var cross = 0f;
+                    var axisScale = Mathf.Abs(scale[dir]);
+                    for (var i = 0; i < 3; i++)
+                    {
+                        if (i != dir)
+                        {
+                            cross = Mathf.Max(cross, Mathf.Abs(scale[i]));
+                        }
+                    }
+
+                    var rM = Mathf.Abs(cap.radius) * cross;
+                    var halfCyl = Mathf.Max(0f, Mathf.Abs(cap.height) * axisScale * 0.5f - rM);
+                    var local = Vector3.zero;
+                    local[dir] = 1f;
+                    var axisWorld = Norm(t.TransformDirection(local));
+                    var centre = t.TransformPoint(cap.center);
+                    a = centre - axisWorld * halfCyl;
+                    b = centre + axisWorld * halfCyl;
+                    radiusMm = rM * 1000f;
+                    return radiusMm > 0f;
+
+                default:
+                    return false;
+            }
         }
 
         /// <summary>One line for the journal: the box in the resolved order, and which local axis went where.</summary>

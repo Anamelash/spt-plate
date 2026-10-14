@@ -19,4 +19,19 @@
     <ProjectReference Include="..\..\server\PLATE.Server\PLATE.Server.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- bake the configured game path in so a test can read the installed item database -->
+  <Target Name="WriteGameDir" BeforeTargets="BeforeCompile">
+    <WriteLinesToFile
+      File="$(IntermediateOutputPath)GameDir.g.cs"
+      Lines="namespace PLATE.Server.Tests { internal static class GameDir { public const string Path = @&quot;$(SptGameDir)&quot;%3B } }"
+      Overwrite="true" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)GameDir.g.cs" />
+    </ItemGroup>
+  </Target>
+
 </Project>

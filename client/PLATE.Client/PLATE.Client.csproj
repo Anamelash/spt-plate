@@ -130,6 +130,27 @@
       <HintPath>$(SptGameDir)\EscapeFromTarkov_Data\Managed\Unity.TextMeshPro.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <!-- The ledger diagnostics photograph the screens they cannot otherwise check -->
+    <Reference Include="UnityEngine.ScreenCaptureModule">
+      <HintPath>$(SptGameDir)\EscapeFromTarkov_Data\Managed\UnityEngine.ScreenCaptureModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- The ledger draws the game's own effect icons inside its tooltip text: a sprite
+         asset is built from them (glyph metrics live in TextCore), and the diagnostics
+         dump every icon the game has to PNG -->
+    <Reference Include="UnityEngine.TextCoreFontEngineModule">
+      <HintPath>$(SptGameDir)\EscapeFromTarkov_Data\Managed\UnityEngine.TextCoreFontEngineModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(SptGameDir)\EscapeFromTarkov_Data\Managed\UnityEngine.ImageConversionModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- The hitbox layout log reports the animator's state, to tell a bind pose from a posed rig -->
+    <Reference Include="UnityEngine.AnimationModule">
+      <HintPath>$(SptGameDir)\EscapeFromTarkov_Data\Managed\UnityEngine.AnimationModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
 </Project>

@@ -302,19 +302,23 @@ namespace PLATE.Client.Ballistics
             public string Source { get; set; }
         }
 
+        /// <summary>The regional body chain of the book: skin → wall → visco-elastic stage → torso.</summary>
         internal class BabtBodyProfile
         {
             public string[] ConstructionKeys { get; set; }
             public string[] PadKeys { get; set; }
-            public BabtParameter EffectiveMassKg { get; set; }
-            public BabtParameter ContactStiffnessNPerM { get; set; }
-            public BabtParameter ContactDampingNsPerM { get; set; }
-            public BabtParameter FoundationStiffnessNPerM { get; set; }
-            public BabtParameter FoundationDampingNsPerM { get; set; }
+            public BabtParameter WallMassKg { get; set; }
+            public BabtParameter SkinStiffnessNPerM { get; set; }
+            public BabtParameter StageStiffnessNPerM { get; set; }
+            public BabtParameter StageStiffeningDeflectionMm { get; set; }
+            public BabtParameter StageStiffeningFactor { get; set; }
+            public BabtParameter StageCompressionDampingNsPerM { get; set; }
+            public BabtParameter StageExtensionDampingNsPerM { get; set; }
+            public BabtParameter ViscoelasticStiffnessNPerM { get; set; }
+            public BabtParameter ViscoelasticDampingNsPerM { get; set; }
+            public BabtParameter TorsoMassKg { get; set; }
             public BabtParameter InitialGapMm { get; set; }
             public BabtParameter EffectiveContactAreaM2 { get; set; }
-            public string MassModel { get; set; }
-            public BabtParameter TissueDensityKgM3 { get; set; }
             public string Source { get; set; }
         }
 
@@ -330,6 +334,19 @@ namespace PLATE.Client.Ballistics
             public string Source { get; set; }
         }
 
+        /// <summary>
+        /// The rigid-plastic witness of the backface-signature standard, as the book
+        /// publishes it: the calibration drop that sets its yield pressure.
+        /// </summary>
+        internal class BabtWitnessProfile
+        {
+            public BabtParameter DropMassKg { get; set; }
+            public BabtParameter SphereDiameterMm { get; set; }
+            public BabtParameter DropHeightM { get; set; }
+            public BabtParameter IndentationMm { get; set; }
+            public string Source { get; set; }
+        }
+
         /// <summary>The /plate/armor-data payload.</summary>
         internal class ArmorGeometry
         {
@@ -340,6 +357,7 @@ namespace PLATE.Client.Ballistics
             public Dictionary<string, BabtImpactProfile> BabtImpactProfiles { get; set; }
             public Dictionary<string, BabtBodyProfile> BabtBodyProfiles { get; set; }
             public BabtNumericsProfile BabtNumerics { get; set; }
+            public BabtWitnessProfile BabtWitness { get; set; }
         }
 
         private static Dictionary<string, Entry> _data;
@@ -459,6 +477,20 @@ namespace PLATE.Client.Ballistics
         /// when the server could not resolve a thickness for it, which is the caller's
         /// signal to fall back to reading the item's class.
         /// </summary>
+        /// <summary>
+        /// The resolved construction of an armour template as the server published it —
+        /// thickness, material, form — for whoever needs the item's own numbers rather
+        /// than a barrier built from them (the pad stack behind a plate reads the panel's
+        /// thickness and material here).
+        /// </summary>
+        internal static bool TryGetConstruction(string armorTemplateId, out PlateGeometry plate)
+        {
+            plate = null;
+            EnsureGeometry();
+            return armorTemplateId != null && _geometry?.Plates != null &&
+                   _geometry.Plates.TryGetValue(armorTemplateId, out plate) && plate != null;
+        }
+
         public static bool TryBarrier(string armorTemplateId, out BallisticLimit.Barrier barrier)
         {
             barrier = default;
@@ -595,6 +627,32 @@ namespace PLATE.Client.Ballistics
             BabtConstructionResolver.ResolvedImpactDamage damage,
             out BabtTransferModel.Coupling coupling, out string diagnostic)
         {
+            return TryResolveBabtCoupling(armorTemplateId, supportingComponents, damage, 0, 0,
+                out coupling, out diagnostic);
+        }
+
+        /// <summary>
+        /// The same assembly with the rear-face bulge zone resolved: the stack under
+        /// <paramref name="localZoneAreaM2"/> is the local zone, and a woven package's cone
+        /// widens by <paramref name="coneSpreadTangent"/> per metre of depth.
+        /// </summary>
+        public static bool TryResolveBabtCoupling(string armorTemplateId,
+            IList<BabtConstructionResolver.SupportingComponent> supportingComponents,
+            BabtConstructionResolver.ResolvedImpactDamage damage, double localZoneAreaM2,
+            double coneSpreadTangent,
+            out BabtTransferModel.Coupling coupling, out string diagnostic)
+        {
+            return TryResolveBabtCoupling(armorTemplateId, supportingComponents, damage,
+                localZoneAreaM2, coneSpreadTangent, 0, out coupling, out diagnostic);
+        }
+
+        /// <summary>The same with the round's own footprint, where a woven package's cone starts.</summary>
+        public static bool TryResolveBabtCoupling(string armorTemplateId,
+            IList<BabtConstructionResolver.SupportingComponent> supportingComponents,
+            BabtConstructionResolver.ResolvedImpactDamage damage, double localZoneAreaM2,
+            double coneSpreadTangent, double projectileAreaM2,
+            out BabtTransferModel.Coupling coupling, out string diagnostic)
+        {
             coupling = null;
             EnsureGeometry();
             if (!SupportsBabtSchema(_geometry))
@@ -642,7 +700,8 @@ namespace PLATE.Client.Ballistics
             }
 
             return BabtConstructionResolver.TryResolveCoupling(blocker, supports,
-                _geometry.Materials, damage, out coupling, out diagnostic);
+                _geometry.Materials, damage, localZoneAreaM2, coneSpreadTangent, projectileAreaM2,
+                out coupling, out diagnostic);
         }
 
         public static bool TryResolveBabtImpact(string constructionKey, string ammoTemplateId,
@@ -693,8 +752,7 @@ namespace PLATE.Client.Ballistics
         }
 
         public static bool TryResolveBabtBody(string region, double effectiveAreaM2,
-            double participatingDepthM, out BabtModel.BodyProfile body,
-            out string diagnostic)
+            out BabtModel.BodyProfile body, out string diagnostic)
         {
             EnsureGeometry();
             if (!SupportsBabtSchema(_geometry))
@@ -705,7 +763,22 @@ namespace PLATE.Client.Ballistics
             }
             return BabtConstructionResolver.TryResolveBody(
                 _geometry?.BabtBodyProfiles, region, effectiveAreaM2,
-                participatingDepthM, out body, out diagnostic);
+                out body, out diagnostic);
+        }
+
+        /// <summary>The witness a woven panel's cone is read against: the standard's clay, from the book's calibration drop.</summary>
+        public static bool TryResolveBabtWitness(double effectiveAreaM2,
+            out BabtModel.BodyProfile witness, out string diagnostic)
+        {
+            EnsureGeometry();
+            if (!SupportsBabtSchema(_geometry))
+            {
+                witness = null;
+                diagnostic = "BABT witness schema is absent or unsupported (expected version 1).";
+                return false;
+            }
+            return BabtConstructionResolver.TryResolveWitness(_geometry?.BabtWitness,
+                effectiveAreaM2, out witness, out diagnostic);
         }
 
         internal static bool SupportsBabtSchema(ArmorGeometry geometry)

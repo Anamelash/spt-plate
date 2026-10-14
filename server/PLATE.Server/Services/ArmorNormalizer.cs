@@ -221,6 +221,7 @@ public class ArmorNormalizer(
             {
                 continue;
             }
+            var kind = Classify(item);
 
             var product = Product(itemName);
             var spec = ProductSpec(reference, itemName, product, out var specKey);
@@ -273,7 +274,7 @@ public class ArmorNormalizer(
             // would relabel items.
             var ceiling = spec is { Plate: true } || stated is { Plate: true }
                 ? int.MaxValue
-                : ClassCeiling(itemName, material);
+                : ClassCeiling(kind, material);
             var declared = Declared(item.Id, cls);
             var shifted = Math.Clamp(declared - 1, 0, Math.Min(ceiling, 6));
 
@@ -303,7 +304,7 @@ public class ArmorNormalizer(
             // for — looked up at the class the item now carries, so the label and the
             // construction cannot disagree. Mass only decides it when even that is missing
             var byClass = spec == null
-                ? ClassReference(reference, itemName, material, cls)
+                ? ClassReference(reference, kind, itemName, material, cls)
                 : null;
             var derived = spec == null && byClass == null
                 ? DeriveThickness(itemName, p, material, reference, massScale)
@@ -325,7 +326,7 @@ public class ArmorNormalizer(
                     Product = perItem ? Shorten(itemName) : rowKey,
                     Material = material,
                     MaterialWas = was,
-                    Kind = Classify(itemName),
+                    Kind = kind,
                     Class = cls,
                     CappedFrom = cls != declared ? declared : 0,
                     Note = Note(reference, itemName, product),
@@ -366,7 +367,7 @@ public class ArmorNormalizer(
 
                 if (byClass != null || derived > 0)
                 {
-                    RememberBabtMetadata(item.Id, itemName, p, material, reference,
+                    RememberBabtMetadata(item.Id, itemName, kind, p, material, reference,
                         byClass?.Ref, row.From, row.Source);
                 }
 
@@ -389,7 +390,7 @@ public class ArmorNormalizer(
                 _grade[item.Id] = (spec.ShearMPa, spec.YieldMPa, spec.HardnessHv);
             }
 
-            RememberBabtMetadata(item.Id, itemName, p, material, reference,
+            RememberBabtMetadata(item.Id, itemName, kind, p, material, reference,
                 spec, Origin.Product, spec.Source);
         }
 
@@ -505,6 +506,7 @@ public class ArmorNormalizer(
             BabtImpactProfiles = reference.BabtImpactProfiles ?? new(),
             BabtBodyProfiles = reference.BabtBodyProfiles ?? new(),
             BabtNumerics = reference.BabtNumerics ?? new(),
+            BabtWitness = reference.BabtWitness ?? new(),
         });
     }
 
@@ -521,11 +523,10 @@ public class ArmorNormalizer(
             : 1;
     }
 
-    private void RememberBabtMetadata(string itemId, string itemName, TemplateItemProperties p,
-        string material, ReferenceBook.AmmoReference reference,
+    private void RememberBabtMetadata(string itemId, string itemName, Kind kind,
+        TemplateItemProperties p, string material, ReferenceBook.AmmoReference reference,
         ReferenceBook.ArmorPlateRef? construction, Origin origin, string constructionSource)
     {
-        var kind = Classify(itemName);
         var form = !string.IsNullOrWhiteSpace(construction?.BabtForm)
             ? construction.BabtForm
             : ResolveBabtForm(reference, itemName, material, kind);
@@ -553,11 +554,17 @@ public class ArmorNormalizer(
             geometryStatus = "Estimated";
             geometrySource = $"inventory footprint {p.Width}x{p.Height} mapped to the existing nominal plate-size convention";
         }
-        else if (kind == Kind.VestComponent && form == "SoftWoven")
+        else if (kind == Kind.VestComponent && IsSupportedPanelForm(form))
         {
-            SoftPanelDimensions(itemName, out width, out height);
+            // the span is the carrier's cut, and the cut is the same whether the insert
+            // sewn into it is a woven pack or a titanium/ceramic/laminate plate — the
+            // 6B5 and Kora-Kulon fronts are rigid inserts in a soft-armour slot, and
+            // without a span they had no area, no mass and no mechanical response
+            IntegratedPanelDimensions(itemName, out width, out height);
             geometryStatus = "Estimated";
-            geometrySource = "rectangular equivalent soft-panel span; 254 x 305 mm torso-panel baseline with smaller side/groin/arm reductions; actual carrier cut and edge stitching are unavailable";
+            geometrySource = form == "SoftWoven"
+                ? "rectangular equivalent soft-panel span; 254 x 305 mm torso-panel baseline with smaller side/groin/arm reductions; actual carrier cut and edge stitching are unavailable"
+                : "integrated hard insert; rectangular equivalent of the carrier cut, same zone baseline as the soft panel; actual insert outline and edge support are unavailable";
         }
         else
         {
@@ -592,7 +599,7 @@ public class ArmorNormalizer(
             "Brittle" => "BrittleFace",
             "Fibrous" when kind is Kind.Plate or Kind.Helmet => "BondedLaminate",
             "Fibrous" when kind == Kind.VestComponent => "SoftWoven",
-            "Fibrous" => IsRigid(itemName, material) ? "BondedLaminate" : "SoftWoven",
+            "Fibrous" => IsRigid(kind, itemName, material) ? "BondedLaminate" : "SoftWoven",
             _ => "Unsupported",
         };
     }
@@ -611,7 +618,16 @@ public class ArmorNormalizer(
         }
     }
 
-    private static void SoftPanelDimensions(string itemName,
+    /// <summary>
+    /// Forms the flat-panel reduction can carry for a vest insert. Combined stacks and
+    /// anything unresolved stay without a span, and the resolver refuses them on form.
+    /// </summary>
+    private static bool IsSupportedPanelForm(string form)
+    {
+        return form is "SoftWoven" or "IsotropicPlate" or "BrittleFace" or "BondedLaminate";
+    }
+
+    private static void IntegratedPanelDimensions(string itemName,
         out double widthMm, out double heightMm)
     {
         var tokens = itemName.Split(['_', '-', ' '],
@@ -732,6 +748,55 @@ public class ArmorNormalizer(
     /// share a product name — UNTAR is both — and the zone suffix is what tells them
     /// apart.
     /// </summary>
+    /// <summary>The game's ArmorPlate class: every plate is its direct child.</summary>
+    public const string ArmorPlateClassId = "644120aa86ffbe10ee032b6f";
+
+    /// <summary>The game's BuiltInInserts class (under ArmorPlate): vest and helmet panels.</summary>
+    public const string BuiltInInsertsClassId = "65649eb40bf0ed77b8044453";
+
+    private static readonly HashSet<string> HeadColliders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "HeadCommon", "ParietalHead", "BackHead", "Ears", "Eyes", "Jaw", "NeckFront", "NeckBack",
+    };
+
+    /// <summary>
+    /// What the item is, read from the template before the name: a modded clone is
+    /// named "[Pack]_(whatever the pack calls it)" by CustomItemService and the name
+    /// says nothing (the Hesco plates of Epic's AIO fell through to Other, lost their
+    /// span and got no blunt trauma at all) — the same lesson as the barrel classifier.
+    /// A direct child of ArmorPlate is a plate; a child of BuiltInInserts is a panel, a
+    /// helmet's where its zones are the head's; a template protecting plate zones and
+    /// no body zones is a plate whatever its parent. The name decides the rest.
+    /// </summary>
+    public static Kind Classify(TemplateItem item)
+    {
+        var itemName = item.Name ?? "";
+        var parent = item.Parent.ToString();
+        var p = item.Properties;
+        var plateZones = p?.ArmorPlateColliders?.Any() == true;
+        var bodyZones = p?.ArmorColliders?.Any() == true;
+
+        // the insert node first: a plate carrier's sewn-in panel (Slick, Strandhogg,
+        // Tactec...) is named on the plate slot flags and on no body zone, and read by
+        // zones alone it would pass for a plate — and lose its soft-panel construction
+        if (parent == BuiltInInsertsClassId)
+        {
+            var onTheHead = bodyZones && p!.ArmorColliders!.All(HeadColliders.Contains);
+            return onTheHead || itemName.Contains("helmet", StringComparison.OrdinalIgnoreCase) ||
+                   itemName.Contains("visor", StringComparison.OrdinalIgnoreCase)
+                ? Kind.Helmet
+                : Kind.VestComponent;
+        }
+
+        if (parent == ArmorPlateClassId || (plateZones && !bodyZones))
+        {
+            return Kind.Plate;
+        }
+
+        return Classify(itemName);
+    }
+
+    /// <summary>By name alone — the fallback, and what the vanilla naming makes true.</summary>
     public static Kind Classify(string itemName)
     {
         const StringComparison ic = StringComparison.OrdinalIgnoreCase;
@@ -760,11 +825,11 @@ public class ArmorNormalizer(
     /// what the material can hold either way.
     /// </param>
     private static Resolved? ClassReference(ReferenceBook.AmmoReference reference,
-        string itemName, string material, int rating)
+        Kind kind, string itemName, string material, int rating)
     {
         var key = $"{material}/{rating}";
 
-        if (itemName.StartsWith("item_equipment_plate_", StringComparison.OrdinalIgnoreCase))
+        if (kind == Kind.Plate)
         {
             // through the resolver: a rung that names a representative product IS that
             // product's construction, backing and all
@@ -772,7 +837,7 @@ public class ArmorNormalizer(
             return plate != null ? new Resolved(plate, key) : null;
         }
 
-        var table = IsRigid(itemName, material) ? reference.HelmetShells : reference.SoftArmor;
+        var table = IsRigid(kind, itemName, material) ? reference.HelmetShells : reference.SoftArmor;
         return table.TryGetValue(key, out var entry) ? new Resolved(entry, key) : null;
     }
 
@@ -810,12 +875,17 @@ public class ArmorNormalizer(
     /// </summary>
     private static bool IsRigid(string itemName, string material)
     {
+        return IsRigid(Classify(itemName), itemName, material);
+    }
+
+    private static bool IsRigid(Kind kind, string itemName, string material)
+    {
         if (!Fibrous.Contains(material, StringComparer.OrdinalIgnoreCase))
         {
             return true;
         }
 
-        return Classify(itemName) switch
+        return kind switch
         {
             Kind.Helmet => true,
             Kind.VestComponent or Kind.Plate => false,
@@ -836,7 +906,12 @@ public class ArmorNormalizer(
     /// </summary>
     public static int ClassCeiling(string itemName, string material)
     {
-        return Classify(itemName) == Kind.Plate
+        return ClassCeiling(Classify(itemName), material);
+    }
+
+    public static int ClassCeiling(Kind kind, string material)
+    {
+        return kind == Kind.Plate
             ? int.MaxValue
             : Ceiling(material);
     }

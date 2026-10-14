@@ -99,6 +99,10 @@ namespace PLATE.Client.Patches
             /// <summary>The bone that was hit. A hit marker has to hang on the body
             /// rather than at the place the body used to be.</summary>
             public Transform Bone;
+
+            /// <summary>The projectile of this hit, for what the armour postfixes need
+            /// to ask ProjectileState about it (which panels it has already paid).</summary>
+            public Shot Shot;
         }
 
         private static ShotContext _shotCtx;
@@ -196,6 +200,100 @@ namespace PLATE.Client.Patches
         // one-time dump of hitbox geometry (checking whether they are plates or volumes)
         private static bool _collidersDumped;
 
+        // --- What the victim wears: once per victim and assembly, so a panel that did or
+        // did not answer can be checked against what was there to answer ---
+
+        private static readonly Dictionary<string, string> _wornDumped = new Dictionary<string, string>();
+
+        /// <summary>The slot a piece sits in, as the game names it ("Front_plate", "Soft_armor_back"); "?" when none.</summary>
+        private static string SlotOf(ArmorComponent armor)
+        {
+            return armor?.Item?.CurrentAddress?.Container?.ID ?? "?";
+        }
+
+        /// <summary>
+        /// Slot and the colliders the piece is named on: "[Soft_armor_back: SpineTop, SpineDown]"
+        /// or "[Front_plate: Plate_Granit_SAPI_chest]" — the front and the back insert of a
+        /// 6B5 print the same material and class, and only this tells them apart.
+        /// </summary>
+        private static string ArmorTag(ArmorComponent armor)
+        {
+            if (armor == null)
+            {
+                return "[?]";
+            }
+
+            var named = armor.ArmorPlateCollidersMask != 0
+                ? armor.ArmorPlateCollidersMask.ToString()
+                : armor.ArmorColliders != null ? string.Join(", ", armor.ArmorColliders) : "";
+            return $"[{SlotOf(armor)}: {named}]";
+        }
+
+        private static void DumpWornOnce(Player victim)
+        {
+            var id = victim?.ProfileId;
+            if (id == null || victim.Inventory == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var worn = new List<ArmorComponent>(16);
+                victim.Inventory.GetPutOnArmorsNonAlloc(worn);
+                var parts = new List<string>(worn.Count);
+                foreach (var a in worn)
+                {
+                    if (a == null)
+                    {
+                        continue;
+                    }
+
+                    parts.Add($"{a.Template.ArmorMaterial} cl.{a.ArmorClass} {ArmorTag(a)} " +
+                              $"{a.Repairable.Durability:0.#}/{a.Repairable.MaxDurability:0.#}");
+                }
+
+                // the assembly, not the durability, is the identity: a plate shot down to
+                // nothing is the same assembly, a plate swapped between raids is not
+                var signature = string.Join("|", parts.ConvertAll(p => p.Substring(0, p.LastIndexOf(' '))));
+                if (_wornDumped.TryGetValue(id, out var seen) && seen == signature)
+                {
+                    return;
+                }
+
+                _wornDumped[id] = signature;
+                Overlay.HitFeed.PushHit(victim,
+                    $"WORN {Overlay.OverlayHud.NameOf(victim)}: " +
+                    (parts.Count == 0 ? "nothing" : string.Join("; ", parts)));
+            }
+            catch (Exception ex)
+            {
+                LogError(nameof(DumpWornOnce), ex);
+            }
+        }
+
+        /// <summary>The slots of the worn pieces named on a collider type, for the journal; "none worn" when none.</summary>
+        private static string WornNamedOn(Player victim, EBodyPartColliderType type)
+        {
+            if (victim?.Inventory == null)
+            {
+                return "none worn";
+            }
+
+            var worn = new List<ArmorComponent>(16);
+            victim.Inventory.GetPutOnArmorsNonAlloc(worn);
+            var slots = new List<string>(2);
+            foreach (var a in worn)
+            {
+                if (a != null && a.ShotMatches(type, (EArmorPlateCollider)0))
+                {
+                    slots.Add(SlotOf(a));
+                }
+            }
+
+            return slots.Count == 0 ? "none worn" : string.Join(", ", slots);
+        }
+
         private static void DumpCollidersOnce(Player victim)
         {
             if (_collidersDumped || victim == null)
@@ -234,12 +332,14 @@ namespace PLATE.Client.Patches
                     // how the box reads once its axes are pointed at the character:
                     // the same list twice over is what makes a wrong axis obvious
                     var body = victim.gameObject.transform;
+                    // "thin" is the flesh skin box (SpineTop 17 mm…); an armour plate is
+                    // its own collider class and is named by its plate type
                     var anat = Anatomy.TryDescribe(c, body, out var box)
-                        ? Anatomy.Describe(box) + (Anatomy.IsSpinePlate(box) ? " plate" : "")
+                        ? Anatomy.Describe(box) + (Anatomy.IsSpinePlate(box) ? " thin" : "")
                         : "";
 
                     var world = c != null ? c.bounds.size : Vector3.zero;
-                    Say($"  {p.BodyPartColliderType,-22} {geom,-40} " +
+                    Say($"  {ColliderLabel(p),-22} {geom,-40} " +
                         $"AABB {world.x:0.00}x{world.y:0.00}x{world.z:0.00} m  {anat}");
                 }
             }
@@ -304,6 +404,7 @@ namespace PLATE.Client.Patches
                     Attacker = shot.Player?.iPlayer as Player,
                     Frame = Time.frameCount,
                     Bone = bpc.transform,
+                    Shot = shot,
                 };
 
                 QueueBabtDeliverySafely(shot, bpc, __instance);
@@ -314,10 +415,35 @@ namespace PLATE.Client.Patches
                     Overlay.LocalPlayerRef.IsShooter(shot.PlayerProfileID));
 
                 DumpCollidersOnce(_shotCtx.Victim);
+                DumpWornOnce(_shotCtx.Victim);
 
                 var wound = AmmoDataCache.Wound;
                 if (PlateClientConfig.PhysDamageModel.Value && wound is { Enabled: true })
                 {
+                    // The continuation of a crossing of this same part of this same body:
+                    // its tissue was paid for at the first entry, and this is the bullet
+                    // meeting the next collider of the part — the skin of the back, the
+                    // pelvis the abdomen boxes overlap, the back plate's box whose flesh
+                    // is the part just crossed. No wound, no bleeding, no zones; the
+                    // armour named on that collider (a back panel, met from inside) still
+                    // pays its durability, and loads no body (BABT: struck from inside).
+                    var continuationPart = ContinuationPart(bpc, __instance.HitPoint,
+                        __instance.Direction, shot.BulletDiameterMilimeters);
+                    if (ProjectileState.IsContinuationOf(shot, bpc.Player?.ProfileId,
+                            (int)continuationPart))
+                    {
+                        __instance.Damage = 0f;
+                        __instance.HeavyBleedingDelta = 0f;
+                        __instance.LightBleedingDelta = 0f;
+                        if (!shot.BlockedBy.HasValue)
+                        {
+                            MarkSilentHit(bpc.Player?.ProfileId); // nothing for the ledger: no wound, no armour
+                        }
+                        Overlay.HitFeed.PushHit(_shotCtx.Victim, ShotOrigin(shot),
+                            $"same {continuationPart} via {bpc.BodyPartColliderType}: continuation, no second wound");
+                        return;
+                    }
+
                     ApplyAbsoluteWound(ref __instance, shot, bpc, v, wound);
                     return;
                 }
@@ -356,6 +482,25 @@ namespace PLATE.Client.Patches
         }
 
         /// <summary>
+        /// The part a hit on this collider continues in: the flesh the wound path lands in
+        /// (behind a plate collider, the flesh along the shot, not the part the plate is
+        /// filed under), the collider's own part when no flesh was found. Rule 5 compares
+        /// the continuation mark against this, so a round leaving the pelvis into the
+        /// back plate's box is the same crossing.
+        /// </summary>
+        private static EBodyPart ContinuationPart(BodyPartCollider bpc, Vector3 entry,
+            Vector3 direction, float diaMm)
+        {
+            if (diaMm <= 0f)
+            {
+                return bpc.BodyPartType;
+            }
+
+            var path = ResolvePath(bpc, entry, direction, diaMm);
+            return path.NoFlesh ? bpc.BodyPartType : path.Part;
+        }
+
+        /// <summary>
         /// Absolute energy-deposition calculation: on a through-and-through hit
         /// (BulletState is already set by our IsPenetrated) deposit along the chord;
         /// stopped by bone / lodged / fragmented — the full channel.
@@ -384,8 +529,35 @@ namespace PLATE.Client.Patches
             // the energy it can leave behind. Whether the projectile carries on past it
             // is the drag law's answer, not the game's bullet state
             var t = PerfTrace.Begin();
-            var chordMm = ChordMm(bpc, __instance.HitPoint, __instance.Direction, dia);
+            var path = ResolvePath(bpc, __instance.HitPoint, __instance.Direction, dia);
+            var chordMm = path.ChordMm;
             PerfTrace.End("wound.chord", t);
+
+            // the flesh behind the plate belongs to another part: the wound goes there
+            if (path.ThroughPlate && !path.NoFlesh && path.Part != bpc.BodyPartType)
+            {
+                _redirect = new PoolRedirect
+                {
+                    Frame = Time.frameCount,
+                    Collider = bpc,
+                    Point = __instance.HitPoint,
+                    To = path.Part,
+                };
+            }
+
+            // a pierced plate with nothing behind it on this line: the bullet is in the
+            // air past the body, and there is no tissue to wound
+            if (path.NoFlesh && !shot.BlockedBy.HasValue)
+            {
+                __instance.Damage = 0f;
+                __instance.HeavyBleedingDelta = 0f;
+                __instance.LightBleedingDelta = 0f;
+                Overlay.LedgerSlots.SetOrgan(bpc.Player?.ProfileId, OrganZone.None, Time.frameCount);
+                MarkSilentHit(bpc.Player?.ProfileId);
+                Overlay.HitFeed.PushHit(bpc.Player as Player, ShotOrigin(shot),
+                    $"W {AmmoLabel(shot)} {ColliderLabel(bpc)}: plate pierced, no flesh behind it on this line -> 0");
+                return;
+            }
 
             // what is not the same twice about this particular shot, drawn once
             var spread = ShotSpread.For(shot, dia, wound);
@@ -396,8 +568,9 @@ namespace PLATE.Client.Patches
 
             var d = ClientWoundModel.Compute(mass, dia, v, x, coreMassFrac, chordMm, wound,
                 spread.NeckMm, spread.TissueScale, lengthMm);
-            var vital = VitalMult(bpc.BodyPartColliderType, bpc.Player as Player);
-            __instance.Damage = d.DamageHp * vital * DamageScale(bpc.Player as Player);
+            // no multiplier by collider type any more: what makes a head or a neck hit
+            // grave is the brain or the cord, and those are zones (ApplyOrganZones)
+            __instance.Damage = d.DamageHp * DamageScale(bpc.Player as Player);
 
             // what the projectile actually travelled in here: the chord bounds it, but so
             // does the channel, and a round that stopped short never reached its turn
@@ -410,7 +583,6 @@ namespace PLATE.Client.Patches
                   $", L {d.ChannelMm:0}" +
                   $"/T {chordMm:0} mm, E {d.DepositFrac * 100f:0}%" +
                   $", PC {d.Pc:0.#}+TC {d.Tc:0.#}" +
-                  (vital > 1f ? $" x{vital:0.#}" : "") +
                   $" -> {__instance.Damage:0.#}" +
                   (d.ChannelMm > chordMm ? " (through)" : "") +
                   // where it turned and what it went through: two identical-looking hits
@@ -424,8 +596,16 @@ namespace PLATE.Client.Patches
             // the energy the tissue took, over the length it took it along: what the
             // radial cavity is driven by
             var deposited = 0.5f * (mass / 1000f) * v * v * d.DepositFrac;
-            ApplyOrganZones(ref __instance, shot, bpc, d.ChannelMm, deposited / alongMm, v,
-                spread);
+
+            // the hit ledger's organ slot is this hit's from here on: cleared now, so a hit
+            // that reaches no organ cannot pick up the one before it
+            Overlay.LedgerSlots.SetOrgan(bpc.Player?.ProfileId, OrganZone.None, Time.frameCount);
+            // the zones this hit can reach lie within this part's flesh: past the chord the
+            // round is in another part, and that part's zones are tested by its own hit
+            // (the child the engine spawns there) — a channel run on past an arm's 25 mm
+            // used to find the spine 300 mm further along the line
+            ApplyOrganZones(ref __instance, shot, bpc, path, Mathf.Min(d.ChannelMm, chordMm),
+                deposited / alongMm, v, spread);
 
             ApplyWoundBleeding(ref __instance, shot, bpc, d, alongMm, wound);
 
@@ -537,6 +717,8 @@ namespace PLATE.Client.Patches
                 KHeart = PlateClientConfig.OrganKHeart.Value,
                 KLiver = PlateClientConfig.OrganKLiver.Value,
                 KSpine = PlateClientConfig.OrganKSpine.Value,
+                KBrain = PlateClientConfig.OrganKBrain.Value,
+                BrainLethalMm = PlateClientConfig.OrganBrainLethalMm.Value,
                 ArrestChance = PlateClientConfig.OrganArrestChance.Value,
                 AvulsionChance = PlateClientConfig.OrganAvulsionChance.Value,
                 LiverRadiusMm = PlateClientConfig.OrganLiverRadiusMm.Value,
@@ -548,16 +730,55 @@ namespace PLATE.Client.Patches
             };
         }
 
-        /// <summary>
-        /// Runs the channel against the organ zones of the collider it went into. Armour
-        /// that stopped the shot ends it here: behind-armour trauma is a separate
-        /// mechanism and nothing reached an organ.
-        /// </summary>
-        private static void ApplyOrganZones(ref DamageInfo info, Shot shot,
-            BodyPartCollider bpc, float channelMm, float dEdxJPerMm, float velocity,
-            ShotSpread spread)
+        /// <summary>Which share of each collider is the tissue that decides a wound — the config's, defaults from MODEL.md.</summary>
+        private static BodyZoneSet.Fractions ZoneFractions()
         {
-            if (!PlateClientConfig.OrganZones.Value || shot.BlockedBy.HasValue)
+            return new BodyZoneSet.Fractions
+            {
+                SkullShell = PlateClientConfig.OrganSkullShell.Value,
+                NeckShell = PlateClientConfig.OrganNeckShell.Value,
+                SpineStrip = PlateClientConfig.OrganSpineStrip.Value,
+                LiverHeightShare = PlateClientConfig.OrganLiverHeightShare.Value,
+            };
+        }
+
+        /// <summary>
+        /// Runs the channel against every organ zone of the body, from where it entered
+        /// the flesh — not against the zone of the collider it happened to enter. A
+        /// round through the orbit is tested against the brain, a round through a plate
+        /// against the liver behind it, a round into the front of the neck against the
+        /// cord at the back. Nearest zone first, so the first lethal one is the one that
+        /// killed. Armour that stopped the shot ends it here: behind-armour trauma is a
+        /// separate mechanism and nothing reached an organ.
+        /// </summary>
+        // --- Hits with nothing to record: a continuation inside the part, a pierced plate with no flesh behind ---
+
+        private static string _silentVictim;
+        private static int _silentFrame = -1;
+
+        private static void MarkSilentHit(string victimId)
+        {
+            _silentVictim = victimId;
+            _silentFrame = Time.frameCount;
+        }
+
+        /// <summary>
+        /// Whether the hit the health system is about to see this frame was one the model
+        /// resolved to nothing — the same bullet carrying on inside a part it already
+        /// wounded, or a pierced plate with air behind it — so the ledger can skip the
+        /// empty row. A stop still writes its row: a blocked round is an event even at
+        /// zero blunt damage.
+        /// </summary>
+        internal static bool IsSilentHit(string victimId, int frame)
+        {
+            return victimId != null && _silentFrame == frame && _silentVictim == victimId;
+        }
+
+        private static void ApplyOrganZones(ref DamageInfo info, Shot shot,
+            BodyPartCollider bpc, in WoundPath path, float channelMm, float dEdxJPerMm,
+            float velocity, ShotSpread spread)
+        {
+            if (!PlateClientConfig.OrganZones.Value || shot.BlockedBy.HasValue || path.NoFlesh)
             {
                 return;
             }
@@ -569,85 +790,145 @@ namespace PLATE.Client.Patches
             }
 
             var victim = bpc.Player as Player;
-            if (!Anatomy.TryDescribe(bpc.Collider, victim?.gameObject.transform, out var box) ||
-                !Anatomy.TryFrame(box, out var frame))
+            var zones = BodyZoneSet.Build(GetVictimColliders(victim),
+                victim?.gameObject.transform, ZoneFractions());
+            if (zones.Count == 0)
             {
-                return; // capsule or sphere — the head, which has its own multipliers
+                return; // a rig with none of the boxes the zones are cut from
             }
 
             var tuning = ZoneTuning(wound);
-            if (!OrganZones.TryHit(bpc.BodyPartColliderType, frame, info.HitPoint,
-                    info.Direction, channelMm, dEdxJPerMm, tuning, out var hit,
-                    spread.ZoneShiftMm))
+            var hits = OrganZones.HitAll(zones, path.Entry, info.Direction, channelMm,
+                dEdxJPerMm, tuning, spread.ZoneShiftMm);
+            var critsOn = OrganCritsAllowed(victim);
+
+            // the severity multiplier is applied once, the largest of the zones that
+            // belong to the pool this wound lands in — a multiplier on another pool's
+            // damage would be a substitute for a mechanism, not one
+            var multiplier = 1f;
+            var multZone = OrganZone.None;
+
+            foreach (var hit in hits)
             {
-                return; // this collider carries no zone
-            }
+                if (!hit.Touched)
+                {
+                    continue; // passed clear of it: eight silent lines a hit is noise
+                }
 
-            // counted per organ rather than per collider box: RibcageUp is two boxes and
-            // RibcageLow is three, and one bullet through one liver is one liver
-            var zone = (int)hit.Kind;
-            OrganZones.Tally(hit.Kind,
-                touched: spread.FirstTouch(zone),
-                through: hit.Through && spread.FirstThrough(zone),
-                lethal: hit.Lethal && spread.FirstLethal(zone));
+                // counted per organ rather than per zone: the brain is two cores and the
+                // cord two strips and a core, and one bullet through one brain is one
+                var zone = (int)hit.Kind;
+                OrganZones.Tally(hit.Kind,
+                    touched: spread.FirstTouch(zone),
+                    through: hit.Through && spread.FirstThrough(zone),
+                    lethal: hit.Lethal && spread.FirstLethal(zone));
 
-            // printed even when nothing fired: without it there is no telling a channel
-            // that missed the heart from a heart that is missing from the code
-            var head = $"  ZONE {hit.Name} ({hit.Where}): PC {hit.PathMm:0}/{hit.NeedMm:0} mm" +
-                       (hit.ToZoneMm > 1f ? $" from {hit.ToZoneMm:0} mm in" : "") +
-                       (hit.Through ? " deep" : "");
+                var head = $"  ZONE {hit.Name} ({hit.Where}): PC {hit.PathMm:0}/{hit.NeedMm:0} mm" +
+                           (hit.ToZoneMm > 1f ? $" from {hit.ToZoneMm:0} mm in" : "") +
+                           (hit.Through ? " deep" : "");
 
-            // section 7: this target's organs deposit ordinary flesh damage and nothing
-            // more. The zone was still resolved and is still reported, and an opened
-            // organ still bleeds — that is the bleeding chance, not this switch.
-            if (!OrganCritsAllowed(victim))
-            {
-                Overlay.HitFeed.PushHit(victim, head + " -> crits off for this target");
+                // section 7: this target's organs deposit ordinary flesh damage and nothing
+                // more. The zone was still resolved and is still reported, and an opened
+                // organ still bleeds — that is the bleeding chance, not this switch.
+                if (!critsOn)
+                {
+                    Overlay.HitFeed.PushHit(victim, head + " -> crits off for this target");
+                    if (hit.Through)
+                    {
+                        NoteOrgan(victim, hit.Kind); // opened all the same, only not critical
+                    }
+
+                    OpenOrganBleed(victim, bpc, hit, spread);
+                    continue;
+                }
+
+                if (hit.Lethal)
+                {
+                    Overlay.HitFeed.PushHit(victim, head + " -> LETHAL");
+                    NoteOrgan(victim, hit.Kind);
+                    FloorDamageToLethal(ref info, path.Part, victim, hit);
+                    return;
+                }
+
+                Overlay.HitFeed.PushHit(victim, head + (hit.Through ? "" : " -> no") +
+                    $", TC r={hit.TcRadiusMm:0} mm at {hit.DistanceMm:0} mm, " +
+                    $"overlap {hit.Overlap:0.00}");
+
+                // --- the rolls, and either of them can still end it ---
+
+                var arrest = OrganZones.ArrestChance(hit, velocity, tuning);
+                if (arrest > 0f && Roll(spread, victim, hit.Kind, arrest, "arrest"))
+                {
+                    Overlay.HitFeed.PushHit(victim, "    -> LETHAL (traumatic cardiac arrest)");
+                    OrganZones.Tally(hit.Kind, false, false, spread.FirstLethal(zone));
+                    NoteOrgan(victim, hit.Kind);
+                    FloorDamageToLethal(ref info, path.Part, victim, hit);
+                    return;
+                }
+
+                var avulsion = OrganZones.AvulsionChance(hit, velocity, tuning);
+                if (avulsion > 0f && Roll(spread, victim, hit.Kind, avulsion, "avulsion"))
+                {
+                    Overlay.HitFeed.PushHit(victim, "    -> LETHAL (liver avulsed)");
+                    OrganZones.Tally(hit.Kind, false, false, spread.FirstLethal(zone));
+                    NoteOrgan(victim, hit.Kind);
+                    FloorDamageToLethal(ref info, path.Part, victim, hit);
+                    return;
+                }
+
+                if (hit.Through)
+                {
+                    NoteOrgan(victim, hit.Kind);
+                }
+
+                // the lumbar spine: crossed, and what it costs is the legs
+                if (hit.Cripples && spread.FirstThrough(zone + OrganZones.Count))
+                {
+                    BloodPatches.ApplyLumbarInjury(victim?.ActiveHealthController);
+                    Overlay.HitFeed.PushHit(victim,
+                        "    -> lumbar spine crossed: both legs fractured, not lethal");
+                }
+
+                if (hit.Multiplier > 1.001f)
+                {
+                    if (hit.Part == path.Part)
+                    {
+                        if (hit.Multiplier > multiplier)
+                        {
+                            multiplier = hit.Multiplier;
+                            multZone = hit.Kind;
+                        }
+                    }
+                    else
+                    {
+                        Overlay.HitFeed.PushHit(victim,
+                            $"    x{hit.Multiplier:0.00} not applied: a {hit.Part} zone, the wound is {path.Part}'s");
+                    }
+                }
+
                 OpenOrganBleed(victim, bpc, hit, spread);
-                return;
             }
 
-            if (hit.Lethal)
-            {
-                Overlay.HitFeed.PushHit(victim, head + " -> LETHAL");
-                FloorDamageToLethal(ref info, bpc, victim, hit);
-                return;
-            }
-
-            Overlay.HitFeed.PushHit(victim, head + (hit.Through ? "" : " -> no") +
-                $", TC r={hit.TcRadiusMm:0} mm at {hit.DistanceMm:0} mm, " +
-                $"overlap {hit.Overlap:0.00}");
-
-            // --- the rolls, and either of them can still end it ---
-
-            var arrest = OrganZones.ArrestChance(hit, velocity, tuning);
-            if (arrest > 0f && Roll(spread, victim, hit.Kind, arrest, "arrest"))
-            {
-                Overlay.HitFeed.PushHit(victim, "    -> LETHAL (traumatic cardiac arrest)");
-                OrganZones.Tally(hit.Kind, false, false, spread.FirstLethal(zone));
-                FloorDamageToLethal(ref info, bpc, victim, hit);
-                return;
-            }
-
-            var avulsion = OrganZones.AvulsionChance(hit, velocity, tuning);
-            if (avulsion > 0f && Roll(spread, victim, hit.Kind, avulsion, "avulsion"))
-            {
-                Overlay.HitFeed.PushHit(victim, "    -> LETHAL (liver avulsed)");
-                OrganZones.Tally(hit.Kind, false, false, spread.FirstLethal(zone));
-                FloorDamageToLethal(ref info, bpc, victim, hit);
-                return;
-            }
-
-            if (hit.Multiplier > 1.001f)
+            if (multiplier > 1.001f)
             {
                 var before = info.Damage;
-                info.Damage = before * hit.Multiplier;
-                OrganZones.TallyMultiplier(hit.Kind);
+                info.Damage = before * multiplier;
+                OrganZones.TallyMultiplier(multZone);
+                NoteOrgan(victim, multZone);
                 Overlay.HitFeed.PushHit(victim,
-                    $"    x{hit.Multiplier:0.00} ({before:0.#} -> {info.Damage:0.#})");
+                    $"    x{multiplier:0.00} {multZone.ToString().ToLowerInvariant()} ({before:0.#} -> {info.Damage:0.#})");
             }
+        }
 
-            OpenOrganBleed(victim, bpc, hit, spread);
+
+        /// <summary>
+        /// The organ goes on the hit ledger's slot: the channel reached it and that changed
+        /// the hit — a death, a multiplier, an organ opened. Read once by the ledger's
+        /// recorder when this hit's damage lands, in the same frame.
+        /// </summary>
+        private static void NoteOrgan(Player victim, OrganZone kind)
+        {
+            Overlay.LedgerSlots.SetOrgan(victim?.ProfileId, kind, Time.frameCount);
         }
 
         /// <summary>
@@ -674,18 +955,19 @@ namespace PLATE.Client.Patches
             var full = PlateClientConfig.OrganBleedMlSec.Value;
             var rate = full * hit.Involvement;
 
-            // RibcageLow is three collider boxes and the liver behind them is one organ;
-            // RibcageUp is two and the mediastinum behind them is one. Only what this
-            // meeting opens beyond what the shot has already opened, so a graze followed
-            // by a run-through ends at the run-through's rate instead of their sum.
+            // One organ can be met more than once by one shot. Only what this meeting
+            // opens beyond what the shot has already opened, so a graze followed by a
+            // run-through ends at the run-through's rate instead of their sum.
             var extra = spread.BleedTopUp((int)hit.Kind, rate);
             if (extra <= 0.5f)
             {
                 return;
             }
 
+            // charged to the pool the organ lives in, not the collider that was entered:
+            // a liver reached through a chest plate still bleeds from the abdomen
             Blood.PlateBloodManager.AddInternal(victim, extra,
-                Blood.EInternalBleedSource.Organ, collider: bpc.BodyPartColliderType);
+                Blood.EInternalBleedSource.Organ, hit.Part, bpc.BodyPartColliderType);
 
             var toEmpty = PlateClientConfig.BloodMaxMl.Value *
                           (1f - PlateClientConfig.DeathThreshold.Value);
@@ -728,7 +1010,7 @@ namespace PLATE.Client.Patches
         /// the kill is attributed to the shot, other mods hooking damage still see the
         /// event, and our own hooks fire without a private path around them.
         /// </summary>
-        private static void FloorDamageToLethal(ref DamageInfo info, BodyPartCollider bpc,
+        private static void FloorDamageToLethal(ref DamageInfo info, EBodyPart part,
             Player victim, OrganZones.Result hit)
         {
             var ahc = victim?.ActiveHealthController;
@@ -738,7 +1020,6 @@ namespace PLATE.Client.Patches
                 return;
             }
 
-            var part = bpc.BodyPartType;
             var remaining = ahc.GetBodyPartHealth(part).Current;
             var before = info.Damage;
 
@@ -784,6 +1065,13 @@ namespace PLATE.Client.Patches
 
         private static CentralWound _central;
         private static bool _applyingCentral;
+
+        /// <summary>
+        /// The damage being delivered right now is the chest half of a lethal cavity wound,
+        /// not a hit of its own. Read by the hit ledger, which records it as part of the
+        /// hit it continues rather than as a second shot.
+        /// </summary>
+        internal static bool ApplyingCentralWound => _applyingCentral;
 
         /// <summary>
         /// The second half of a lethal wound in a body part whose pool does not kill.
@@ -845,6 +1133,24 @@ namespace PLATE.Client.Patches
             }
 
             var victim = bpc.Player as Player;
+            var isPlate = bpc is ArmorPlateCollider;
+
+            // the chord this hit was charged with, and where it was measured from: for a
+            // plate entry that is the flesh behind it, the gap between the two not tissue
+            var tr = _chordTrace;
+            if (tr.Frame == Time.frameCount && ReferenceEquals(tr.Entry, bpc))
+            {
+                Overlay.HitFeed.PushHit(victim,
+                    $"CHORD {tr.AllMm:0} mm via {ColliderLabel(tr.AllVia)}" +
+                    $" | entry {ColliderLabel(bpc)}" +
+                    (isPlate
+                        ? tr.NoFlesh
+                            ? " (PLATE collider, no flesh behind it on this line)"
+                            : $" (PLATE collider) -> flesh {ColliderLabel(tr.FleshVia)} of {tr.Part} after {tr.GapMm:0} mm gap"
+                        : "") +
+                    $", {tr.Crossed} flesh colliders of {tr.Part} on the line");
+            }
+
             if (!Anatomy.TryDescribe(bpc.Collider, victim?.gameObject.transform, out var box))
             {
                 return; // capsule or sphere — the head, where no zone lives
@@ -855,10 +1161,13 @@ namespace PLATE.Client.Patches
             Overlay.HitFeed.PushHit(victim,
                 // the body part as well as the collider: which HP pool a collider belongs
                 // to is the whole reason the lethal zones need a second damage event
-                $"BOX {bpc.BodyPartColliderType}/{bpc.BodyPartType} {Anatomy.Describe(box)}" +
+                $"BOX {ColliderLabel(bpc)}/{bpc.BodyPartType} {Anatomy.Describe(box)}" +
                 $": entry w{f.x:+0.00;-0.00} h{f.y:+0.00;-0.00} d{f.z:+0.00;-0.00}" +
                 $", {(third > 0 ? "right" : third < 0 ? "left" : "middle")} third" +
-                (Anatomy.IsSpinePlate(box) ? ", plate" : ""));
+                (Anatomy.IsSpinePlate(box) ? ", thin" : "") +
+                // organ zones are cut out of whatever box was hit: on a plate that is the
+                // plate's box, not the flesh behind it
+                (isPlate ? ", ARMOR PLATE box (organ zones are cut from it)" : ""));
         }
 
         /// <summary>
@@ -1041,88 +1350,255 @@ namespace PLATE.Client.Patches
         /// it is a degenerate tangent — minimal chord (2 calibers). The table of typical
         /// thicknesses is used only when there is no collider at all.
         /// </summary>
-        private static float ChordMm(BodyPartCollider bpc, Vector3 entry, Vector3 direction,
-            float diaMm)
+        /// <summary>
+        /// Where a wound is measured from and through what — docs/MODEL.md, "Hitbox
+        /// anatomy" (rules R1–R2, R18). A plate collider gives the armour decision and
+        /// nothing else: the wound starts where the ray first enters flesh behind it, in
+        /// whatever part that flesh belongs to, and the gap between plate and body is
+        /// not tissue. A flesh entry is its own start. The chord then runs to the
+        /// farthest exit among the flesh colliders of that part, plates never counted:
+        /// the part is one solid volume, and its thin skins are not bodies of their own.
+        /// </summary>
+        internal struct WoundPath
+        {
+            /// <summary>Where the flesh was entered, world.</summary>
+            public Vector3 Entry;
+
+            /// <summary>Whose flesh — the pool the wound lands in.</summary>
+            public EBodyPart Part;
+
+            /// <summary>The flesh collider entered.</summary>
+            public BodyPartCollider Flesh;
+
+            /// <summary>Plate surface to flesh along the ray, mm; 0 for a flesh entry.</summary>
+            public float GapMm;
+
+            public float ChordMm;
+            public bool ThroughPlate;
+
+            /// <summary>A plate was pierced and there is no flesh behind it on this line.</summary>
+            public bool NoFlesh;
+
+            /// <summary>The flesh collider that gave the farthest exit.</summary>
+            public BodyPartCollider FarthestVia;
+
+            /// <summary>How many flesh colliders of the part the ray crossed.</summary>
+            public int Crossed;
+        }
+
+        /// <summary>The last path, for the per-hit hitbox line. Instrumentation only.</summary>
+        private struct ChordTrace
+        {
+            public int Frame;
+            public BodyPartCollider Entry;
+            public float AllMm;
+            public BodyPartCollider AllVia;
+            public BodyPartCollider FleshVia;
+            public EBodyPart Part;
+            public float GapMm;
+            public bool NoFlesh;
+            public int Crossed;
+        }
+
+        private static ChordTrace _chordTrace;
+
+        private static string ColliderLabel(BodyPartCollider c)
+        {
+            if (c == null)
+            {
+                return "-";
+            }
+
+            return c is ArmorPlateCollider apc
+                ? $"{c.BodyPartColliderType}@{apc.ArmorPlateColliderType}"
+                : c.BodyPartColliderType.ToString();
+        }
+
+        // One hit asks for its path several times (the exit decision, the wound, the
+        // child's launch); the raycasts are done once per hit point and frame.
+        private static int _pathFrame = -1;
+        private static BodyPartCollider _pathBpc;
+        private static Vector3 _pathEntry;
+        private static WoundPath _path;
+
+        /// <summary>Half a millimetre past the plate surface, so the search for flesh does not start on it.</summary>
+        private const float PlateSkinM = 0.0005f;
+
+        /// <summary>How far behind a plate flesh is looked for, m — further than any body is deep.</summary>
+        private const float FleshSearchM = 2f;
+
+        internal static WoundPath ResolvePath(BodyPartCollider bpc, Vector3 entry,
+            Vector3 direction, float diaMm)
+        {
+            if (_pathFrame == Time.frameCount && ReferenceEquals(_pathBpc, bpc) &&
+                _pathEntry == entry)
+            {
+                return _path;
+            }
+
+            var p = ComputePath(bpc, entry, direction, diaMm);
+            _pathFrame = Time.frameCount;
+            _pathBpc = bpc;
+            _pathEntry = entry;
+            _path = p;
+            _chordTrace = new ChordTrace
+            {
+                Frame = Time.frameCount,
+                Entry = bpc,
+                AllMm = p.ChordMm,
+                AllVia = p.FarthestVia,
+                FleshVia = p.Flesh,
+                Part = p.Part,
+                GapMm = p.GapMm,
+                NoFlesh = p.NoFlesh,
+                Crossed = p.Crossed,
+            };
+            return p;
+        }
+
+        private static WoundPath ComputePath(BodyPartCollider bpc, Vector3 entry,
+            Vector3 direction, float diaMm)
         {
             var minChord = diaMm * 2f;
+            var path = new WoundPath
+            {
+                Entry = entry,
+                Part = bpc.BodyPartType,
+                Flesh = bpc,
+                ChordMm = minChord,
+            };
+
             if (bpc.Collider == null)
             {
-                return FallbackThicknessMm(bpc.BodyPartType);
+                path.ChordMm = FallbackThicknessMm(bpc.BodyPartType);
+                return path;
             }
 
             var dir = direction.sqrMagnitude > 1e-6f ? direction.normalized : Vector3.forward;
             var all = GetVictimColliders(bpc.Player as Player);
-            var tExitMax = -1f;
-
-            if (all != null)
+            if (all == null)
             {
-                foreach (var part in all)
-                {
-                    if (part == null || part.BodyPartType != bpc.BodyPartType ||
-                        part.Collider == null)
-                    {
-                        continue;
-                    }
-
-                    var col = part.Collider;
-                    var dFar = (col.bounds.center - entry).magnitude +
-                               col.bounds.extents.magnitude + 0.1f;
-                    var back = new Ray(entry + dir * dFar, -dir);
-                    if (col.Raycast(back, out var exitHit, dFar + 0.05f))
-                    {
-                        var tExit = dFar - exitHit.distance; // exit along the ray, measured from the entry
-                        if (tExit > tExitMax)
-                        {
-                            tExitMax = tExit;
-                        }
-                    }
-                }
-            }
-            else
-            {
-                // no Player (fragment dummies etc.) — chord from a single collider
+                // no Player (fragment dummies etc.) — chord from the single collider
                 var col = bpc.Collider;
                 var dFar = col.bounds.size.magnitude + 0.05f;
                 var back = new Ray(entry + dir * dFar, -dir);
                 if (col.Raycast(back, out var exitHit, dFar + 0.05f))
                 {
-                    tExitMax = dFar - exitHit.distance;
+                    path.ChordMm = Mathf.Max((dFar - exitHit.distance) * 1000f, minChord);
+                    path.FarthestVia = bpc;
+                    path.Crossed = 1;
+                }
+
+                return path;
+            }
+
+            if (bpc is ArmorPlateCollider)
+            {
+                // the first flesh surface along the ray past the plate — of any part: the
+                // back plate hangs over the pelvis, and what it covers there is the abdomen
+                path.ThroughPlate = true;
+                var from = new Ray(entry + dir * PlateSkinM, dir);
+                var best = float.MaxValue;
+                BodyPartCollider bestC = null;
+                var bestP = entry;
+                foreach (var c in all)
+                {
+                    if (c == null || c.Collider == null || c is ArmorPlateCollider)
+                    {
+                        continue;
+                    }
+
+                    if (c.Collider.Raycast(from, out var h, FleshSearchM) && h.distance < best)
+                    {
+                        best = h.distance;
+                        bestC = c;
+                        bestP = h.point;
+                    }
+                }
+
+                if (bestC == null)
+                {
+                    path.NoFlesh = true;
+                    return path;
+                }
+
+                path.Entry = bestP;
+                path.Part = bestC.BodyPartType;
+                path.Flesh = bestC;
+                path.GapMm = (best + PlateSkinM) * 1000f;
+            }
+
+            // the farthest exit among the flesh of that part, from the flesh entry
+            var tExitMax = -1f;
+            foreach (var part in all)
+            {
+                if (part == null || part.Collider == null || part is ArmorPlateCollider ||
+                    part.BodyPartType != path.Part)
+                {
+                    continue;
+                }
+
+                var col = part.Collider;
+                var dFar = (col.bounds.center - path.Entry).magnitude +
+                           col.bounds.extents.magnitude + 0.1f;
+                var back = new Ray(path.Entry + dir * dFar, -dir);
+                if (col.Raycast(back, out var exitHit, dFar + 0.05f))
+                {
+                    var tExit = dFar - exitHit.distance; // exit along the ray, from the entry
+                    path.Crossed++;
+                    if (tExit > tExitMax)
+                    {
+                        tExitMax = tExit;
+                        path.FarthestVia = part;
+                    }
                 }
             }
 
-            return tExitMax > 0f ? Mathf.Max(tExitMax * 1000f, minChord) : minChord;
+            path.ChordMm = tExitMax > 0f ? Mathf.Max(tExitMax * 1000f, minChord) : minChord;
+            return path;
         }
 
-        /// <summary>
-        /// Tissue sensitivity of the zone: the volumetric model is calibrated for torso
-        /// muscle; the brain is an order of magnitude more sensitive per mm³ destroyed
-        /// (15 ml = death), the neck carries major vessels, the jaw is severe but not
-        /// brain-level.
-        /// </summary>
-        private static float VitalMult(EBodyPartColliderType collider, Player victim)
+        /// <summary>The chord of this hit's part, mm — the path's, measured from the flesh entry.</summary>
+        private static float ChordMm(BodyPartCollider bpc, Vector3 entry, Vector3 direction,
+            float diaMm)
         {
-            // section 7: the player asked for their own head and neck to be ordinary meat
-            if (!OrganCritsAllowed(victim))
+            return ResolvePath(bpc, entry, direction, diaMm).ChordMm;
+        }
+
+        // --- The pool a plate hit lands in ---
+
+        /// <summary>
+        /// A hit on a plate whose flesh behind it belongs to another part than the
+        /// plate's (the back plate over the pelvis): the engine would score it to the
+        /// plate's part. The wound was computed against the flesh actually crossed, and
+        /// it is delivered there — the body part argument of ApplyShot is rewritten on
+        /// the way in, so armour, damage, bleeding and the ledger all follow.
+        /// </summary>
+        private struct PoolRedirect
+        {
+            public int Frame;
+            public BodyPartCollider Collider;
+            public Vector3 Point;
+            public EBodyPart To;
+        }
+
+        private static PoolRedirect _redirect;
+
+        private static void RedirectPool(Player player, DamageInfo damageInfo,
+            ref EBodyPart bodyPartType)
+        {
+            if (_redirect.Frame != Time.frameCount ||
+                !ReferenceEquals(damageInfo.HittedBallisticCollider, _redirect.Collider) ||
+                damageInfo.HitPoint != _redirect.Point)
             {
-                return 1f;
+                return;
             }
 
-            switch (collider)
-            {
-                case EBodyPartColliderType.Eyes:
-                case EBodyPartColliderType.HeadCommon:
-                case EBodyPartColliderType.ParietalHead:
-                case EBodyPartColliderType.BackHead:
-                case EBodyPartColliderType.Ears:
-                    return PlateClientConfig.VitalBrainMult.Value;
-                case EBodyPartColliderType.Jaw:
-                    return PlateClientConfig.VitalJawMult.Value;
-                case EBodyPartColliderType.NeckFront:
-                case EBodyPartColliderType.NeckBack:
-                    return PlateClientConfig.VitalNeckMult.Value;
-                default:
-                    return 1f;
-            }
+            var from = bodyPartType;
+            bodyPartType = _redirect.To;
+            _redirect = default;
+            Overlay.HitFeed.PushHit(player,
+                $"  pool {from} -> {bodyPartType}: the flesh behind the plate is {bodyPartType}'s");
         }
 
         /// <summary>Typical part thicknesses (mm) — used only when no collider is present.</summary>
@@ -1220,10 +1696,16 @@ namespace PLATE.Client.Patches
                 var l = ClientWoundModel.ChannelMm(mass, dia, v, x, p, spread.TissueScale);
                 var chord = ChordMm(__instance, hitPoint, shot._currentVelocity, dia);
 
-                // bone: probability per collider (shared with fractures), stashed for BloodPatches
+                // bone: probability per collider (shared with fractures), stashed for
+                // BloodPatches. Not rolled again on a continuation — the tissue of this
+                // part had its roll at the first entry (a plate hit rolls it for the
+                // flesh behind), and a second roll would be a second chance to stop
+                var continuation = ProjectileState.IsContinuationOf(shot,
+                    __instance.Player?.ProfileId,
+                    (int)ContinuationPart(__instance, hitPoint, shot._currentVelocity, dia));
                 _boneFrame = Time.frameCount;
                 _boneCollider = __instance.BodyPartColliderType;
-                _boneHit = UnityEngine.Random.value <
+                _boneHit = !continuation && UnityEngine.Random.value <
                            BloodPatches.BoneChance(__instance.BodyPartColliderType);
 
                 __result = !_boneHit && l > chord;
@@ -1399,7 +1881,55 @@ namespace PLATE.Client.Patches
             {
                 try
                 {
-                    return PhysicalArmorDecision(__instance, shot, armor);
+                    // a panel this projectile was already decided against — in the
+                    // collision of the plate in front of it (MODEL.md, Hitbox anatomy,
+                    // rule 6): the engine is meeting the panel's own collider now, and
+                    // there is nothing left to decide, block or price
+                    if (ProjectileState.IsPanelPaid(shot, __instance.Item.Id.ToString()))
+                    {
+                        return false;
+                    }
+
+                    // a panel named on the flesh type the engine matched, met through a face
+                    // of the torso that is not the one it protects (rule 7): the front panel
+                    // of a round coming in over the shoulder from behind. It is not met; the
+                    // panel of the face entered is decided below in its place
+                    var flesh = shot.HittedBallisticCollider as BodyPartCollider;
+                    if (flesh != null && !(flesh is ArmorPlateCollider) &&
+                        __instance.ShotMatches(flesh.BodyPartColliderType, (EArmorPlateCollider)0))
+                    {
+                        var facing = FacingPanelType(flesh, shot._hit.point, out var differs);
+                        if (differs &&
+                            (facing == null || !__instance.ShotMatches(facing.Value, (EArmorPlateCollider)0)))
+                        {
+                            NotMet(__instance);
+                            Overlay.HitFeed.PushHit(flesh.Player as Player,
+                                $"  {__instance.Template.ArmorMaterial} cl.{__instance.ArmorClass} on " +
+                                $"{flesh.BodyPartColliderType}: not on the face entered, not met");
+                            DecideFacingPanels(flesh, facing, shot, armor);
+                            return false;
+                        }
+                    }
+
+                    var vanilla = PhysicalArmorDecision(__instance, shot, armor);
+                    if (!vanilla && !shot.BlockedBy.HasValue &&
+                        shot.HittedBallisticCollider is ArmorPlateCollider plate)
+                    {
+                        DecideFleshPanelsBehindPlate(plate, shot, armor);
+                    }
+                    else if (!vanilla && !shot.BlockedBy.HasValue && flesh != null &&
+                             !(flesh is ArmorPlateCollider))
+                    {
+                        // the panels of the face entered that the engine does not iterate,
+                        // because they are not named on the type it matched
+                        var facing = FacingPanelType(flesh, shot._hit.point, out var differs);
+                        if (differs)
+                        {
+                            DecideFacingPanels(flesh, facing, shot, armor);
+                        }
+                    }
+
+                    return vanilla;
                 }
                 catch (Exception ex)
                 {
@@ -1411,6 +1941,396 @@ namespace PLATE.Client.Patches
             return FragmentArmorBlockPrefix(__instance, shot);
         }
 
+        // --- The soft panel behind a pierced plate (MODEL.md, Hitbox anatomy, rule 6) ---
+        //
+        // The engine names a vest's panels one of two ways. A plate carrier's panel is
+        // named on the plate slot itself and is iterated in the plate's own collision,
+        // right after the plate: the decision above runs for it there, with the shot as
+        // the plate left it, and nothing more is needed. A panel named on flesh types
+        // (6B13, 6B43, Zhuk, Redut, IOTV...) is met by the engine one collision later,
+        // on the flesh collider behind the plate — after the wound has been measured
+        // here, and by a child that carries the post-armour state. So that panel is
+        // decided here, in the plate's collision, against the flesh collider the ray
+        // enters first, and the engine's own call for it on the next collision is
+        // answered with "already paid" (ProjectileState.IsPanelPaid).
+
+        private static int _fleshPanelsFrame = -1;
+        private static Shot _fleshPanelsShot;
+        private static int _paidPanelsFrame = -1;
+        private static readonly List<ArmorComponent> _paidPanels = new List<ArmorComponent>(2);
+        private static readonly List<ArmorComponent> _wornScratch = new List<ArmorComponent>(16);
+
+        /// <summary>A soft panel this frame's plate hit decided, found by the item id the engine put in BlockedBy.</summary>
+        private static ArmorComponent PaidPanelBlocking(DamageInfo damageInfo)
+        {
+            if (_paidPanelsFrame != Time.frameCount || !damageInfo.BlockedBy.HasValue)
+            {
+                return null;
+            }
+
+            var blockedBy = damageInfo.BlockedBy.Value.ToString();
+            for (var i = 0; i < _paidPanels.Count; i++)
+            {
+                if (BabtHitContext.IsBlockingArmor(_paidPanels[i].Item.Id.ToString(), blockedBy))
+                {
+                    return _paidPanels[i];
+                }
+            }
+
+            return null;
+        }
+
+        // --- The face of the torso entered (MODEL.md, Hitbox anatomy, rule 7) ---
+        //
+        // The engine applies the panel named on the collider type the round touched first,
+        // and tells the back and the flanks from the front only by the thin skins laid on
+        // the volume boxes. A round entering a volume box past its skins — over the
+        // shoulder from behind, through the flank above the side skin, through the bottom —
+        // is a front hit to it. Here the face entered decides (TorsoFacing): the panel
+        // type is the skin of that face, as if the skins were complete.
+
+        private static int _facingFrame = -1;
+        private static BodyPartCollider _facingBpc;
+        private static Vector3 _facingPoint;
+        private static EBodyPartColliderType? _facingType;
+        private static bool _facingDiffers;
+        private static int _notMetFrame = -1;
+        private static readonly List<ArmorComponent> _notMetPanels = new List<ArmorComponent>(2);
+        private static int _facingPanelsFrame = -1;
+        private static Shot _facingPanelsShot;
+
+        /// <summary>
+        /// The panel type the flesh entry at <paramref name="point"/> answers to: the
+        /// collider's own type for skins, capsules and plates, the skin of the face entered
+        /// for a volume box; null for a face no panel is named on.
+        /// <paramref name="differs"/> says whether that is not the collider's own type.
+        /// </summary>
+        private static EBodyPartColliderType? FacingPanelType(BodyPartCollider bpc, Vector3 point,
+            out bool differs)
+        {
+            differs = false;
+            var own = bpc.BodyPartColliderType;
+            if (bpc is ArmorPlateCollider || !TorsoFacing.IsVolumeBox(own))
+            {
+                return own;
+            }
+
+            if (_facingFrame == Time.frameCount && ReferenceEquals(_facingBpc, bpc) &&
+                _facingPoint == point)
+            {
+                differs = _facingDiffers;
+                return _facingType;
+            }
+
+            var victim = bpc.Player as Player;
+            EBodyPartColliderType? type = own;
+            if (Anatomy.TryDescribe(bpc.Collider, victim?.gameObject.transform, out var box) &&
+                Anatomy.TryFrame(box, out var frame))
+            {
+                var fractions = Anatomy.FractionsWorld(box, point);
+                var face = TorsoFacing.FaceOf(fractions);
+                // what lies on that face is read off the rig: the flesh boxes around this
+                // one, each seen from this box's own frame
+                _neighbourScratch.Clear();
+                var all = GetVictimColliders(victim);
+                for (var i = 0; all != null && i < all.Length; i++)
+                {
+                    var other = all[i];
+                    if (other == null || ReferenceEquals(other, bpc) || other is ArmorPlateCollider ||
+                        !Anatomy.TryDescribe(other.Collider, victim?.gameObject.transform, out var otherBox) ||
+                        !Anatomy.TryFrame(otherBox, out var otherFrame))
+                    {
+                        continue;
+                    }
+                    _neighbourScratch.Add(new TorsoFacing.Neighbour
+                    {
+                        Type = other.BodyPartColliderType,
+                        Centre = Anatomy.CentreFractions(frame, otherFrame.Center),
+                        Half = Anatomy.ExtentFractions(frame, otherFrame),
+                    });
+                }
+                type = TorsoFacing.SkinOnFace(own, face, _neighbourScratch);
+                if (type.HasValue)
+                {
+                    type = TorsoFacing.FlankFallback(type.Value, HasUpperFlankPanel(victim, face));
+                }
+                // every entry into a volume box, not only the ones the rule redirects: a
+                // front hit that the rule left alone has to be checkable against the BOX
+                // fractions too, and "named on it: none worn" is the one line that says a
+                // panel that should have answered was not there to answer
+                Overlay.HitFeed.PushHit(victim,
+                    $"  face: {own} entered through its {face.ToString().ToLowerInvariant()} face" +
+                    $" (w{fractions.x:+0.00;-0.00} d{fractions.z:+0.00;-0.00}) -> " +
+                    (type.HasValue
+                        ? $"panels of {type.Value}: {WornNamedOn(victim, type.Value)}"
+                        : "no panel protects it"));
+            }
+
+            _facingFrame = Time.frameCount;
+            _facingBpc = bpc;
+            _facingPoint = point;
+            _facingType = type;
+            _facingDiffers = type != own;
+            differs = _facingDiffers;
+            return type;
+        }
+
+        private static readonly List<TorsoFacing.Neighbour> _neighbourScratch =
+            new List<TorsoFacing.Neighbour>(32);
+
+        /// <summary>Whether the victim wears anything named on the chest's own flank skin of that side.</summary>
+        private static bool HasUpperFlankPanel(Player victim, TorsoFace face)
+        {
+            if (victim?.Inventory == null || (face != TorsoFace.Left && face != TorsoFace.Right))
+            {
+                return false;
+            }
+
+            var upper = face == TorsoFace.Left
+                ? EBodyPartColliderType.LeftSideChestUp
+                : EBodyPartColliderType.RightSideChestUp;
+            _wornScratch.Clear();
+            victim.Inventory.GetPutOnArmorsNonAlloc(_wornScratch);
+            var found = false;
+            for (var i = 0; i < _wornScratch.Count && !found; i++)
+            {
+                found = _wornScratch[i] != null &&
+                        _wornScratch[i].ShotMatches(upper, (EArmorPlateCollider)0);
+            }
+
+            _wornScratch.Clear();
+            return found;
+        }
+
+        private static void NotMet(ArmorComponent panel)
+        {
+            if (_notMetFrame != Time.frameCount)
+            {
+                _notMetPanels.Clear();
+                _notMetFrame = Time.frameCount;
+            }
+
+            _notMetPanels.Add(panel);
+        }
+
+        /// <summary>A panel the engine iterated this frame that the round did not meet: not on the face entered.</summary>
+        private static bool IsNotMet(ArmorComponent panel)
+        {
+            if (_notMetFrame != Time.frameCount)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < _notMetPanels.Count; i++)
+            {
+                if (ReferenceEquals(_notMetPanels[i], panel))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Decides the panels of the face entered that the engine does not iterate in this
+        /// collision — those named on the facing type and not on the type it matched — the
+        /// way the panel behind a plate is decided: against this flesh collider at the
+        /// entry, paid and worn here, once per collision.
+        /// </summary>
+        private static void DecideFacingPanels(BodyPartCollider flesh, EBodyPartColliderType? facing,
+            Shot shot, AmmoDataCache.ArmorParams cfg)
+        {
+            if (facing == null ||
+                (_facingPanelsFrame == Time.frameCount && ReferenceEquals(_facingPanelsShot, shot)))
+            {
+                return;
+            }
+
+            _facingPanelsFrame = Time.frameCount;
+            _facingPanelsShot = shot;
+
+            var victim = flesh.Player as Player;
+            if (victim?.Inventory == null)
+            {
+                return;
+            }
+
+            var own = flesh.BodyPartColliderType;
+            var worn = new List<ArmorComponent>(16);
+            victim.Inventory.GetPutOnArmorsNonAlloc(worn);
+            for (var i = 0; i < worn.Count && !shot.BlockedBy.HasValue; i++)
+            {
+                var panel = worn[i];
+                if (panel == null || !panel.ShotMatches(facing.Value, (EArmorPlateCollider)0) ||
+                    panel.ShotMatches(own, (EArmorPlateCollider)0) ||
+                    ProjectileState.IsPanelPaid(shot, panel.Item.Id.ToString()))
+                {
+                    continue; // the engine's own loop has it, or it is already decided
+                }
+
+                Overlay.HitFeed.PushHit(victim,
+                    $"  on the face entered: {panel.Template.ArmorMaterial} cl.{panel.ArmorClass} " +
+                    $"named on {facing.Value}");
+
+                if (PhysicalArmorDecision(panel, shot, cfg, flesh, shot._hit.point))
+                {
+                    continue; // malformed template: vanilla would roll, we have no price to pay
+                }
+
+                ProjectileState.MarkPanelPaid(shot, panel.Item.Id.ToString());
+                if (_paidPanelsFrame != Time.frameCount)
+                {
+                    _paidPanels.Clear();
+                    _paidPanelsFrame = Time.frameCount;
+                }
+
+                _paidPanels.Add(panel);
+                var before = panel.Repairable.Durability;
+                if (TryConsumeDurabilityLoss(panel, out var loss) && loss > 0f)
+                {
+                    panel.ApplyDurabilityDamage(loss, worn);
+                }
+
+                RememberSelfDecidedLoss(flesh, panel, before);
+            }
+        }
+
+        // --- Durability of the panels the model decides itself, for the hit ledger ---
+        //
+        // The ledger's armour column is filled from the engine's ApplyDamage on each
+        // component, inside Player.ApplyShot where HitMarkerDamage's scope is open. A
+        // panel decided here — behind a plate, or on the face entered — never gets that
+        // call, and the decision runs in SetShotStatus, before the scope opens. So its
+        // loss is held for the frame and handed to the scope when ApplyShot opens it.
+
+        private struct SelfDecidedLoss
+        {
+            public object Collider;
+            public string Slot;
+            public float Before;
+            public float After;
+        }
+
+        private static int _selfLossFrame = -1;
+        private static readonly List<SelfDecidedLoss> _selfLosses = new List<SelfDecidedLoss>(2);
+
+        private static void RememberSelfDecidedLoss(BodyPartCollider hitCollider, ArmorComponent panel,
+            float before)
+        {
+            if (_selfLossFrame != Time.frameCount)
+            {
+                _selfLosses.Clear();
+                _selfLossFrame = Time.frameCount;
+            }
+
+            _selfLosses.Add(new SelfDecidedLoss
+            {
+                Collider = hitCollider,
+                Slot = SlotOf(panel),
+                Before = before,
+                After = panel.Repairable.Durability,
+            });
+        }
+
+        /// <summary>Hands this frame's self-decided losses on this collider to the open armour-loss scope.</summary>
+        private static void FlushSelfDecidedLosses(object hitCollider)
+        {
+            if (_selfLossFrame != Time.frameCount)
+            {
+                return;
+            }
+
+            for (var i = 0; i < _selfLosses.Count; i++)
+            {
+                if (ReferenceEquals(_selfLosses[i].Collider, hitCollider))
+                {
+                    Overlay.HitMarkerDamage.RecordArmor(hitCollider, _selfLosses[i].Before,
+                        _selfLosses[i].After, _selfLosses[i].Slot);
+                }
+            }
+        }
+
+        private static void DecideFleshPanelsBehindPlate(ArmorPlateCollider plate, Shot shot,
+            AmmoDataCache.ArmorParams cfg)
+        {
+            // once per collision: the engine's loop calls the prefix for every component
+            // the plate mask matches, and a carrier's own panel is one of them
+            if (_fleshPanelsFrame == Time.frameCount && ReferenceEquals(_fleshPanelsShot, shot))
+            {
+                return;
+            }
+
+            _fleshPanelsFrame = Time.frameCount;
+            _fleshPanelsShot = shot;
+
+            var victim = plate.Player as Player;
+            if (victim?.Inventory == null)
+            {
+                return;
+            }
+
+            var path = ResolvePath(plate, shot._hit.point, shot._currentVelocity,
+                shot.BulletDiameterMilimeters);
+            if (path.NoFlesh || path.Flesh == null || path.Flesh is ArmorPlateCollider)
+            {
+                return; // no flesh on this line, so nothing named on flesh either
+            }
+
+            // the panel type is the skin of the face the flesh is entered through (rule 7),
+            // which behind a plate is nearly always the face the plate covers
+            var facing = FacingPanelType(path.Flesh, path.Entry, out _);
+            if (facing == null)
+            {
+                return; // a face no panel is named on
+            }
+
+            var fleshType = facing.Value;
+            _wornScratch.Clear();
+            victim.Inventory.GetPutOnArmorsNonAlloc(_wornScratch);
+            for (var i = 0; i < _wornScratch.Count && !shot.BlockedBy.HasValue; i++)
+            {
+                var panel = _wornScratch[i];
+                if (panel == null || !panel.ShotMatches(fleshType, (EArmorPlateCollider)0))
+                {
+                    continue; // the plate mask's own components are the engine's loop
+                }
+
+                Overlay.HitFeed.PushHit(victim,
+                    $"  behind the plate: {panel.Template.ArmorMaterial} cl.{panel.ArmorClass} " +
+                    $"on {fleshType}, {path.GapMm:0} mm in");
+
+                // decided against the flesh surface the ray enters, where the panel
+                // sits; the shot already carries what the plate left of it
+                if (PhysicalArmorDecision(panel, shot, cfg, path.Flesh, path.Entry))
+                {
+                    continue; // malformed template: vanilla would roll, we have no price to pay
+                }
+
+                ProjectileState.MarkPanelPaid(shot, panel.Item.Id.ToString());
+                if (_paidPanelsFrame != Time.frameCount)
+                {
+                    _paidPanels.Clear();
+                    _paidPanelsFrame = Time.frameCount;
+                }
+
+                _paidPanels.Add(panel);
+
+                // the engine will not call this panel's ApplyDamage in this collision —
+                // it is not on the plate mask — so the price is written here, through
+                // the same call vanilla uses, so the item refreshes
+                var before = panel.Repairable.Durability;
+                if (TryConsumeDurabilityLoss(panel, out var loss) && loss > 0f)
+                {
+                    panel.ApplyDurabilityDamage(loss, _wornScratch);
+                }
+
+                RememberSelfDecidedLoss(plate, panel, before);
+            }
+
+            _wornScratch.Clear();
+        }
+
         /// <summary>
         /// Physical armor decision: U_hit = E/A_core versus U_limit = class·material·
         /// wear·(1/cos angle). Below the band — block (BABT); above — penetration with a
@@ -1419,7 +2339,8 @@ namespace PLATE.Client.Patches
         /// A weakened projectile enters the body — the wound model takes it from there.
         /// </summary>
         private static bool PhysicalArmorDecision(ArmorComponent armor, Shot shot,
-            AmmoDataCache.ArmorParams cfg)
+            AmmoDataCache.ArmorParams cfg, BodyPartCollider surface = null,
+            Vector3? point = null)
         {
             if (armor.Repairable.Durability <= 0f)
             {
@@ -1436,6 +2357,7 @@ namespace PLATE.Client.Patches
             var v = shot._currentVelocity.magnitude;
             var e = 0.5f * (mass / 1000f) * v * v;
             var x = EffectiveX(shot);
+            RecordSimpleLayer(armor, e);
 
             // uneven grenade fragmentation: a large fragment (base/fuze) carries a
             // multiple of the energy with 1/N chance — the GOST-gate mechanic ported to the U threshold
@@ -1497,14 +2419,18 @@ namespace PLATE.Client.Patches
             // Unseen damage (a worn item entering the raid, memory overflow) is
             // rolled: the chance of striking a damaged spot IS the missing
             // durability. The current hit is recorded below.
-            var bpc = shot.HittedBallisticCollider as BodyPartCollider;
+            // the surface the item sits on: the collider that was struck, or — for a
+            // panel decided behind a plate — the flesh collider at the flesh entry, so
+            // its wear spots are recorded where its own hits would find them
+            var bpc = surface ?? shot.HittedBallisticCollider as BodyPartCollider;
+            var hitPoint = point ?? shot._hit.point;
             var localPos = Vector3.zero;
             var hitsNearby = 0;
             if (bpc != null)
             {
                 localPos = bpc.ColliderTransformCached != null
-                    ? bpc.ColliderTransformCached.InverseTransformPoint(shot._hit.point)
-                    : shot._hit.point;
+                    ? bpc.ColliderTransformCached.InverseTransformPoint(hitPoint)
+                    : hitPoint;
                 hitsNearby = HitsNearby(armor, bpc, localPos, prof);
             }
 
@@ -1636,7 +2562,7 @@ namespace PLATE.Client.Patches
                 // the victim comes from this shot's own collider rather than _shotCtx:
                 // a stale frame there would put someone else's name on the line
                 Overlay.HitFeed.PushHit(bpc?.Player as Player,
-                    $"armor {armor.Template.ArmorMaterial} cl.{armor.ArmorClass}: " + geometry +
+                    $"armor {armor.Template.ArmorMaterial} cl.{armor.ArmorClass} {ArmorTag(armor)}: " + geometry +
                     (wornFace < 1f ? $" (wear x{wornFace:0.00}, {hitsNearby} prior)" : "") + " -> block");
                 return false;
             }
@@ -1688,7 +2614,7 @@ namespace PLATE.Client.Patches
             }
 
             Overlay.HitFeed.PushHit(bpc?.Player as Player,
-                $"armor {armor.Template.ArmorMaterial} cl.{armor.ArmorClass}: " + geometry +
+                $"armor {armor.Template.ArmorMaterial} cl.{armor.ArmorClass} {ArmorTag(armor)}: " + geometry +
                 (wornFace < 1f ? $" (wear x{wornFace:0.00}, {hitsNearby} prior)" : "") +
                 $" -> pierce, -{eCost:0} J, v {v:0}->{vOut:0}, X {x:0.00}->{xOut:0.00}" +
                 (mOut < mass * 0.995f
@@ -1996,6 +2922,28 @@ namespace PLATE.Client.Patches
 
             try
             {
+                // a panel this projectile paid in the plate's collision (rule 6): its
+                // durability was written there and its decision is made; this call is
+                // the engine meeting the panel's own collider, and vanilla's wear and
+                // mitigation here are both undone — the hit itself is a continuation
+                if (_shotCtx.Frame == Time.frameCount && _shotCtx.Shot != null &&
+                    ProjectileState.IsPanelPaid(_shotCtx.Shot, __instance.Item.Id.ToString()))
+                {
+                    __instance.Repairable.Durability = __state.Durability;
+                    damageInfo.Damage = __state.Damage;
+                    return;
+                }
+
+                // a panel the round did not meet — named on the type the engine matched, but
+                // not on the face of the torso entered (rule 7): vanilla's wear and
+                // mitigation here are undone the same way
+                if (IsNotMet(__instance))
+                {
+                    __instance.Repairable.Durability = __state.Durability;
+                    damageInfo.Damage = __state.Damage;
+                    return;
+                }
+
                 // physical armor: the loss was priced at the penetration decision
                 // (ArmorDamageCalculator), this write applies it over vanilla's —
                 // a zero restores the pre-hit durability, which is what a metal
@@ -2031,6 +2979,16 @@ namespace PLATE.Client.Patches
                             ApplyBabt(__instance, ref damageInfo);
                         }
                     }
+                    else if (PlateClientConfig.BabtMode?.Value != BabtRuntimeMode.Extended &&
+                             PaidPanelBlocking(damageInfo) is { } panel)
+                    {
+                        // the round went through this plate and stopped in the panel
+                        // behind it, decided in this same collision (rule 6). The engine
+                        // never calls that panel's ApplyDamage — it is not on the plate
+                        // mask — so the blunt response it owns is delivered from the
+                        // plate's call, the only one the engine makes
+                        ApplyBabt(panel, ref damageInfo);
+                    }
                     return;
                 }
 
@@ -2042,12 +3000,13 @@ namespace PLATE.Client.Patches
                     // weakened projectile, no multiplier needed. But the vanilla original
                     // has just run, and on a penetrated hit it does not leave Damage
                     // alone: a hit on an armor-plate collider is zeroed outright (vanilla
-                    // expects the flesh colliders behind the plate to deal the damage —
-                    // our model has already priced them into this very W, and the engine
-                    // discards their own hits as backface anyway), and a penetrated soft
-                    // panel is scaled by the resistance CF. Either write destroys the
-                    // wound — put it back. Deflections keep vanilla's halving: a ricochet
-                    // is not a penetration and its wound is not this branch's to restore.
+                    // expects the flesh collider behind the plate to deal the damage on
+                    // the next collision — our model has already priced that flesh into
+                    // this very W, and the child's hit on it is a continuation that
+                    // deposits nothing, rule 5), and a penetrated soft panel is scaled by
+                    // the resistance CF. Either write destroys the wound — put it back.
+                    // Deflections keep vanilla's halving: a ricochet is not a penetration
+                    // and its wound is not this branch's to restore.
                     if (!damageInfo.DeflectedBy.HasValue &&
                         !Mathf.Approximately(damageInfo.Damage, __state.Damage))
                     {
@@ -2129,11 +3088,12 @@ namespace PLATE.Client.Patches
                 return;
             }
 
+            PendingBabtDelivery pending = null;
+            BabtHitContext.ArmorContactResult[] contacts = null;
             try
             {
                 if (!damageInfoIsLocal || !damageInfo.IsForwardHit ||
-                    !TryPrepareBabtDelivery(ref damageInfo, out var pending,
-                        out var contacts))
+                    !TryPrepareBabtDelivery(ref damageInfo, out pending, out contacts))
                 {
                     if (mode == BabtRuntimeMode.Extended && damageInfo.BlockedBy.HasValue)
                     {
@@ -2145,38 +3105,17 @@ namespace PLATE.Client.Patches
                 }
 
                 if (!TryEvaluateBabt(__instance, colliderType, armorPlateCollider,
-                        contacts, out var injury, out var diagnostic))
+                        contacts, damageInfo, out var injury, out var diagnostic))
                 {
-                    if (TryEvaluateBabtEstimateFallback(colliderType, contacts,
-                            out var estimatedInjury, out var estimateDiagnostic))
-                    {
-                        estimatedInjury.Provenance = diagnostic + "; " +
-                                                     estimatedInjury.Provenance;
-                        pending.Injury = estimatedInjury;
-                        SafeBabtLog(__instance,
-                            $"BABT mechanical {mode} unsupported: {OneLine(diagnostic)}; " +
-                            $"{estimateDiagnostic}; {estimatedInjury.Snapshot}; " +
-                            "estimate queued for the single health delivery");
-                        SafeBabtLog(__instance, BabtContactAudit(contacts));
-                        return;
-                    }
-
-                    pending.Injury = new PendingBabtInjury();
+                    // The mechanical path is the only path. What it cannot compute is
+                    // zero blunt injury with a reason in the journal and a count in the
+                    // raid summary — not an estimate from a throughput coefficient, which
+                    // stood two orders of magnitude above the mechanics it replaced
+                    pending.Injury = RefusedBabt(contacts, diagnostic);
+                    CountBabtRefusal(diagnostic);
                     SafeBabtLog(__instance,
-                        $"BABT mechanical {mode} unsupported: {OneLine(diagnostic)}; " +
-                        $"estimate fallback unavailable: {OneLine(estimateDiagnostic)}; " +
-                        (damageInfo.BlockedBy.HasValue
-                            ? "legacy stopped-round injury retained"
-                            : "residual-projectile wound retained without additive BABT"));
+                        $"BABT mechanical {mode} refused: {OneLine(diagnostic)}; zero BABT delivered");
                     SafeBabtLog(__instance, BabtContactAudit(contacts));
-                    if (mode == BabtRuntimeMode.Extended && damageInfo.BlockedBy.HasValue &&
-                        TryCreateExactLegacyStoppedFallback(contacts,
-                            out var legacyInjury, out var legacyDiagnostic))
-                    {
-                        pending.Injury = legacyInjury;
-                        SafeBabtLog(__instance, legacyDiagnostic +
-                            "; queued for the single health delivery");
-                    }
                     return;
                 }
 
@@ -2192,19 +3131,97 @@ namespace PLATE.Client.Patches
             }
             catch (Exception ex)
             {
-                SafeBabtLog(__instance,
-                    $"BABT mechanical {mode} failed: {OneLine(ex.Message)}; established injury retained");
-                if (mode == BabtRuntimeMode.Extended && damageInfo.BlockedBy.HasValue)
+                // an exception is a refusal with a worse reason: the same zero
+                if (pending != null)
                 {
-                    SafeBabtLog(__instance,
-                        "BABT Transfer kept the established armor damage after evaluation failure");
+                    pending.Injury = RefusedBabt(contacts, "exception: " + ex.Message);
                 }
+
+                CountBabtRefusal("exception: " + ex.GetType().Name);
+                SafeBabtLog(__instance,
+                    $"BABT mechanical {mode} failed: {OneLine(ex.Message)}; zero BABT delivered");
             }
+        }
+
+        /// <summary>
+        /// Zero blunt injury, delivered: a stop keeps its wound at nothing (the vanilla
+        /// blunt it would otherwise fall back to is the throughput tax this model
+        /// replaces), a pierce keeps its residual wound with nothing added.
+        /// </summary>
+        private static PendingBabtInjury RefusedBabt(
+            BabtHitContext.ArmorContactResult[] contacts, string diagnostic)
+        {
+            var any = contacts != null && contacts.Length > 0;
+            var stopped = any && contacts[contacts.Length - 1].Impact?.Outcome ==
+                          BabtTransferModel.Outcome.Stop;
+            return new PendingBabtInjury
+            {
+                Applies = true,
+                HasLoad = false,
+                ReplacesProjectileWound = stopped,
+                DamageHp = 0f,
+                BodyWorkJ = 0,
+                ContactAreaM2 = 0,
+                BluntCriterion = 0,
+                Severity = 0,
+                ShotIdentity = any ? contacts[0].ShotIdentity : "",
+                Outcome = stopped ? "stop/refused" : "pierce/refused",
+                Snapshot = "no mechanical response",
+                Provenance = diagnostic ?? "",
+            };
+        }
+
+        // --- Refusals per raid, by reason: a zero has to be visible, not silent ---
+
+        private static readonly Dictionary<string, int> _babtRefusals =
+            new Dictionary<string, int>(StringComparer.Ordinal);
+
+        private static void CountBabtRefusal(string diagnostic)
+        {
+            var key = string.IsNullOrWhiteSpace(diagnostic) ? "unspecified" : diagnostic;
+            var cut = key.IndexOf(';');
+            if (cut > 0)
+            {
+                key = key.Substring(0, cut);
+            }
+
+            key = key.Trim();
+            if (key.Length > 90)
+            {
+                key = key.Substring(0, 90);
+            }
+
+            _babtRefusals.TryGetValue(key, out var n);
+            _babtRefusals[key] = n + 1;
+        }
+
+        public static IEnumerable<string> BabtRefusalReport()
+        {
+            var total = 0;
+            foreach (var pair in _babtRefusals)
+            {
+                total += pair.Value;
+            }
+
+            var reasons = new List<string>(_babtRefusals.Count);
+            foreach (var pair in _babtRefusals)
+            {
+                reasons.Add($"{pair.Key}: {pair.Value}");
+            }
+
+            reasons.Sort(StringComparer.Ordinal);
+            yield return $"-- BABT refused: {total}" +
+                         (reasons.Count > 0 ? " (" + string.Join("; ", reasons) + ")" : "");
+        }
+
+        public static void ResetBabtRefusalTally()
+        {
+            _babtRefusals.Clear();
         }
 
         private static bool TryEvaluateBabt(Player victim,
             EBodyPartColliderType colliderType, EArmorPlateCollider armorPlateCollider,
-            BabtHitContext.ArmorContactResult[] contacts,
+            BabtHitContext.ArmorContactResult[] contacts, DamageInfo damageInfo,
             out PendingBabtInjury injury, out string diagnostic)
         {
             injury = null;
@@ -2215,8 +3232,70 @@ namespace PLATE.Client.Patches
                 return false;
             }
 
+            // where on the plate, what is behind it, through what (MODEL.md, BABT: the
+            // impact spot). Resolved before the coupling so the modal factor is the
+            // spot's, and before the body so the body is the one behind the spot
+            var spot = ResolveImpactSpot(contacts[0], damageInfo, victim, supports);
+            if (spot.Coupling <= 0f)
+            {
+                // the bulge pushes air: the lower edge of a back plate below the pelvis,
+                // a side plate past the flank. Nothing to work on — a complete answer,
+                // not a refusal
+                var stoppedShort = contacts[contacts.Length - 1].Impact?.Outcome ==
+                                   BabtTransferModel.Outcome.Stop;
+                injury = new PendingBabtInjury
+                {
+                    Applies = true,
+                    HasLoad = false,
+                    ReplacesProjectileWound = stoppedShort,
+                    DamageHp = 0f,
+                    ShotIdentity = contacts[0].ShotIdentity,
+                    Outcome = stoppedShort ? "stop/no body behind the spot" : "pierce/no body behind the spot",
+                    Snapshot = spot.Note,
+                    Provenance = "no flesh along the plate normal at the impact footprint; the impulse goes into the plate's own motion",
+                };
+                diagnostic = "complete: no body behind the impact spot";
+                return true;
+            }
+
+            // a panel met from inside: the round has crossed the part behind the spot and
+            // leaves the body through the panel, which it pushes away from the body. The
+            // panel pays its durability (the engine's decision stands); it loads nothing.
+            // A complete answer, not a refusal (Hitbox anatomy, rule 5)
+            var shot = _shotCtx.Frame == Time.frameCount && ReferenceEquals(_shotCtx.Victim, victim)
+                ? _shotCtx.Shot
+                : null;
+            if (spot.HasPart && shot != null &&
+                ProjectileState.IsContinuationOf(shot, victim.ProfileId, (int)spot.Part))
+            {
+                var stoppedInside = contacts[contacts.Length - 1].Impact?.Outcome ==
+                                    BabtTransferModel.Outcome.Stop;
+                injury = new PendingBabtInjury
+                {
+                    Applies = true,
+                    HasLoad = false,
+                    ReplacesProjectileWound = stoppedInside,
+                    DamageHp = 0f,
+                    ShotIdentity = contacts[0].ShotIdentity,
+                    Outcome = stoppedInside ? "stop/struck from inside" : "pierce/struck from inside",
+                    Snapshot = spot.Note + $" leaving {spot.Part}",
+                    Provenance = "the panel was met by a round leaving the part behind it; it recedes from the body and loads nothing",
+                };
+                diagnostic = "complete: panel struck from inside the body";
+                return true;
+            }
+
+            // the bulge zone on the panel's rear is the local zone of the reduction; the
+            // body-contact area is κ of it, but the zone moves whether or not flesh is
+            // behind. A woven package's cone widens with depth at the pad spread angle
+            var bulgeZoneM2 = Mathf.PI * spot.FootprintRadiusM * spot.FootprintRadiusM;
+            var coneSpread = Mathf.Tan(PlateClientConfig.BabtPadSpreadDeg.Value * Mathf.Deg2Rad);
+            // a woven package's cone starts at the round itself, not at a plate's bulge
+            var roundRadius = contacts[0].IncomingDiameterM / 2.0;
+            var roundFootprintM2 = Math.PI * roundRadius * roundRadius;
             if (!AmmoDataCache.TryResolveBabtCoupling(rootTemplateId, supports,
-                    rootDamage, out var coupling, out var couplingDiagnostic))
+                    rootDamage, bulgeZoneM2, coneSpread, roundFootprintM2,
+                    out var coupling, out var couplingDiagnostic))
             {
                 diagnostic = "construction/coupling: " + couplingDiagnostic;
                 return false;
@@ -2233,6 +3312,10 @@ namespace PLATE.Client.Patches
                 impacts[i] = contacts[i].Impact;
             }
 
+            // the modal factor is the retained shape's value at the hit, not a centre
+            coupling.ImpactModeFactor = spot.Phi;
+            coupling.Provenance += $"; impact mode factor {spot.Phi:0.###} at u={spot.U:0.##} v={spot.V:0.##}";
+
             var transfer = BabtTransferModel.EvaluateAggregate(impacts, coupling);
             if (!transfer.IsValid || transfer.Status != BabtTransferModel.EvaluationStatus.Complete ||
                 transfer.Readiness < BabtModel.Readiness.Provisional)
@@ -2241,7 +3324,10 @@ namespace PLATE.Client.Patches
                 return false;
             }
 
-            var region = BabtBodyRegion(colliderType);
+            // the body is whatever the bulge meets along the plate's normal, not the
+            // part the plate collider is filed under: a back plate over the pelvis
+            // loads the abdomen
+            var region = spot.Region ?? BabtBodyRegion(colliderType);
             if (region != "Thorax" && region != "Abdomen")
             {
                 diagnostic = $"no regional transferred-BABT body profile is applied to {region}";
@@ -2249,13 +3335,42 @@ namespace PLATE.Client.Patches
             }
 
             var construction = coupling.PostImpactConstruction;
-            var contactArea = construction.WidthM * construction.HeightM;
-            var participatingDepthM = PlateClientConfig.BabtWallCm.Value / 100.0;
-            if (!AmmoDataCache.TryResolveBabtBody(region, contactArea,
-                    participatingDepthM, out var body, out var bodyDiagnostic))
+            var contactArea = spot.AreaM2;
+            var thorax = region == "Thorax";
+
+            // the body follows the width of the load (MODEL.md, BABT: two bodies). A plate
+            // pushes with its whole face: the pendulum chain and its criteria. A woven
+            // panel's cone is a few centimetres wide: the chain's skin is a face's worth of
+            // stiffness and its criteria read a chest wall, so the cone is read against the
+            // witness of the soft-armour standard and its backface signature
+            var cone = transfer.Kinematics == BabtModel.Kinematics.Cone;
+            BabtModel.BodyProfile body;
+            string padNote;
+            string bodyDiagnostic;
+            if (cone)
             {
-                diagnostic = "body/contact: " + bodyDiagnostic;
-                return false;
+                if (!AmmoDataCache.TryResolveBabtWitness(contactArea, out body, out bodyDiagnostic))
+                {
+                    diagnostic = "witness: " + bodyDiagnostic;
+                    return false;
+                }
+                padNote = "pad=none (witness)";
+            }
+            else
+            {
+                if (!AmmoDataCache.TryResolveBabtBody(region, contactArea,
+                        out body, out bodyDiagnostic))
+                {
+                    diagnostic = "body/contact: " + bodyDiagnostic;
+                    return false;
+                }
+
+                // the depth the compression and the Viscous Criterion are normalised by is the
+                // region's, from the config: the body profile knows its stiffness, not its size
+                body.DepthM = (thorax
+                    ? PlateClientConfig.BabtChestDepthCm.Value
+                    : PlateClientConfig.BabtAbdomenDepthCm.Value) / CentimetresPerMetre;
+                ApplyPadStack(body, spot.Pads, contactArea, out padNote);
             }
             if (!AmmoDataCache.TryResolveBabtNumerics(out var numerics,
                     out var numericsDiagnostic))
@@ -2281,255 +3396,323 @@ namespace PLATE.Client.Patches
                 return false;
             }
 
-            var wound = AmmoDataCache.Wound;
-            if (!(wound is { Enabled: true }) || wound.EnergyCapPerHp <= 0)
+            // injury from how the wall moved: VC and compression for the chest; VC,
+            // compression and the force on the body for the abdomen — the three Viano
+            // et al. (1989) read their abdominal injuries by. HP from the AIS squares.
+            // Body work stays in the ledger as the energy control, not as the measure of
+            // harm. The force is the force through the skin, what the pendulum's load cell
+            // read, not a solver constant
+            var anchors = new BabtInjuryModel.Anchors
             {
-                diagnostic = "the existing contact-bruise EnergyCapPerHp scale is unavailable";
-                return false;
-            }
-            var mapped = BabtInjuryModel.Evaluate(response.BodyNetWorkJ,
-                response.EffectiveContactAreaM2,
-                PlateClientConfig.BabtBodyMassKg.Value,
-                PlateClientConfig.BabtWallCm.Value,
-                wound.EnergyCapPerHp,
-                PlateClientConfig.BabtBc1.Value,
-                PlateClientConfig.BabtBc2.Value);
+                ThoraxVcAis4 = PlateClientConfig.BabtVcAis4.Value,
+                ThoraxCompressionAis4 = PlateClientConfig.BabtCompressionAis4.Value,
+                AbdomenVcAis4 = PlateClientConfig.BabtAbdomenVcAis4.Value,
+                AbdomenCompressionAis4 = PlateClientConfig.BabtAbdomenCompressionAis4.Value,
+                AbdomenForceAis4N = PlateClientConfig.BabtAbdomenForceAis4Kn.Value * NewtonsPerKilonewton,
+            };
+            var mapped = cone
+                ? BabtInjuryModel.Backface(response.BackfaceSignatureMm / MillimetresPerMetre,
+                    PlateClientConfig.BabtWitnessBfsAis1Mm.Value / MillimetresPerMetre,
+                    PlateClientConfig.BabtWitnessBfsAis4Mm.Value / MillimetresPerMetre,
+                    PlateClientConfig.BabtHpPerAisSquare.Value,
+                    PlateClientConfig.BabtAisCap.Value)
+                : BabtInjuryModel.Deformation(thorax,
+                    response.ViscousCriterionMps, response.BodyCompressionFraction,
+                    response.PeakBodyForceN, anchors,
+                    PlateClientConfig.BabtHpPerAisSquare.Value,
+                    PlateClientConfig.BabtAisCap.Value);
             if (!mapped.IsValid || mapped.DamageHp > float.MaxValue)
             {
                 diagnostic = "injury mapping: " + mapped.Diagnostic;
                 return false;
             }
 
+            // the effects band (internal bleed, winded) is still read in BC units: the
+            // severity is laid across it, so the band's own thresholds keep their meaning
+            var bc1 = PlateClientConfig.BabtBc1.Value;
+            var bc2 = PlateClientConfig.BabtBc2.Value;
+            var bandPosition = bc1 + mapped.Severity * (bc2 - bc1);
+
             var finalOutcome = impacts[impacts.Length - 1].Outcome;
+            var spotSummary = spot.Note + $" {padNote} {response.Kinematics} " +
+                              $"M={construction.ParticipatingMassKg:0.###}kg m_zone={transfer.LocalZoneMassKg:0.####}->" +
+                              $"{response.LocalZoneFinalMassKg:0.####}kg VC={response.ViscousCriterionMps:0.###}m/s " +
+                              $"C={response.BodyCompressionFraction:0.###} " +
+                              $"F={response.PeakBodyForceN:0}N Waccr={response.AccretionDissipationJ:0.###}J " +
+                              $"BFS={response.BackfaceSignatureMm:0.#}mm Wwit={response.WitnessDissipationJ:0.###}J " +
+                              $"Wpad={response.PadDissipationJ:0.###}J crush={response.PadCrushMaxMm:0.##}mm " +
+                              $"AIS={mapped.Ais:0.##} by {mapped.Criterion}";
             injury = new PendingBabtInjury
             {
                 Applies = true,
                 HasLoad = mapped.HasLoad,
                 ReplacesProjectileWound = finalOutcome == BabtTransferModel.Outcome.Stop,
                 DamageHp = (float)mapped.DamageHp,
-                BodyWorkJ = mapped.BodyWorkJ,
+                BodyWorkJ = response.BodyNetWorkJ,
                 ContactAreaM2 = response.EffectiveContactAreaM2,
-                BluntCriterion = mapped.BluntCriterion,
+                BluntCriterion = bandPosition,
                 Severity = mapped.Severity,
                 ShotIdentity = contacts[0].ShotIdentity,
                 Outcome = finalOutcome == BabtTransferModel.Outcome.Stop ? "stop" : "pierce",
-                Snapshot = BabtSnapshot(contacts, transfer, response, closed),
+                Snapshot = spotSummary + "; " + BabtSnapshot(contacts, transfer, response, closed),
                 Provenance = couplingDiagnostic + "; " + bodyDiagnostic + "; " +
                              numericsDiagnostic + "; " + mapped.Diagnostic + "; " +
                              response.ProvenanceSummary,
             };
-            diagnostic = "complete transferred mechanical response and injury mapping";
+            diagnostic = "complete transferred mechanical response and deformation injury";
             return true;
         }
 
-        private static bool TryCreateExactLegacyStoppedFallback(
-            BabtHitContext.ArmorContactResult[] contacts,
-            out PendingBabtInjury injury, out string diagnostic)
+        private const double NewtonsPerKilonewton = 1000.0;
+        private const double CentimetresPerMetre = 100.0;
+
+        // --- The impact spot: where on the plate, what is behind it, through what ---
+
+        private struct PadLayer
         {
-            injury = null;
-            if (contacts == null || contacts.Length == 0)
-            {
-                diagnostic = "legacy stopped fallback has no exact contact";
-                return false;
-            }
+            public float ThicknessMm;
+            public float ModulusMPa;
+            public float PlateauMPa;
+            public float DensificationStrain;
+            public string Material;
+        }
 
-            var contact = contacts[contacts.Length - 1];
-            if (contact.Impact == null || contact.Impact.Outcome !=
-                BabtTransferModel.Outcome.Stop)
-            {
-                diagnostic = "legacy behavior has no additive injury for a piercing outcome";
-                return false;
-            }
+        private struct ImpactSpot
+        {
+            public float Phi;
+            public float U;
+            public float V;
+            public float Coupling;
+            public int Hits;
+            public string Region;
 
-            var incoming = contact.Impact.Incoming;
-            var incomingEnergy = 0.5 * incoming.MassKg * incoming.SpeedMps *
-                                 incoming.SpeedMps;
-            var transferred = incomingEnergy * contact.BluntThroughput *
-                              PlateClientConfig.BabtEnergyScale.Value;
-            var armor = contact.Armor as ArmorComponent;
-            var spreadCm = armor != null && PlateClientConfig.Materials.TryGetValue(
-                armor.Template.ArmorMaterial, out var material)
-                ? material.SpreadCm.Value
-                : 4f;
-            var diameterCm = Math.Max(contact.IncomingDiameterM * 100.0, spreadCm);
-            var denominator = Math.Pow(PlateClientConfig.BabtBodyMassKg.Value, 1.0 / 3.0) *
-                              PlateClientConfig.BabtWallCm.Value * diameterCm;
-            if (!(transferred > 0) || !(denominator > 0))
-            {
-                diagnostic = "legacy stopped fallback has no positive exact load";
-                return false;
-            }
+            /// <summary>The part of the flesh behind the spot (the centre ray's, else any ray's).</summary>
+            public EBodyPart Part;
+            public bool HasPart;
+            public float FootprintRadiusM;
+            public float AreaM2;
+            public float StackMm;
+            public List<PadLayer> Pads;
+            public string Note;
+        }
 
-            var bc = Math.Log(Math.Max(transferred, 1.0) / denominator);
-            var bc1 = PlateClientConfig.BabtBc1.Value;
-            var bc2 = PlateClientConfig.BabtBc2.Value;
-            double damage;
-            if (bc < bc1)
-            {
-                damage = PlateClientConfig.BabtPlateauDamage.Value;
-            }
-            else
-            {
-                var t = Math.Max(0.0, Math.Min(1.0,
-                    (bc - bc1) / Math.Max(bc2 - bc1, 0.01)));
-                damage = PlateClientConfig.BabtPlateauDamage.Value +
-                         (PlateClientConfig.BabtMaxDamage.Value -
-                          PlateClientConfig.BabtPlateauDamage.Value) * t;
-            }
-            if (damage < 0 || damage > float.MaxValue || double.IsNaN(damage) ||
-                double.IsInfinity(damage))
-            {
-                diagnostic = "legacy stopped fallback produced an invalid damage value";
-                return false;
-            }
+        /// <summary>How far behind a plate flesh is looked for along its normal, m: deeper than any torso, shorter than a leg below it.</summary>
+        private const float BodyBehindSearchM = 0.35f;
 
-            injury = new PendingBabtInjury
+        private static readonly Vector3[] _spotSamples = new Vector3[BabtImpactSpot.SampleCount];
+
+        private static ImpactSpot ResolveImpactSpot(BabtHitContext.ArmorContactResult root,
+            DamageInfo damageInfo, Player victim,
+            List<BabtConstructionResolver.SupportingComponent> supports)
+        {
+            var spot = new ImpactSpot
             {
-                Applies = true,
-                HasLoad = true,
-                ReplacesProjectileWound = true,
-                DamageHp = (float)damage,
-                BodyWorkJ = transferred,
-                ContactAreaM2 = Math.PI * diameterCm * diameterCm / 40000.0,
-                BluntCriterion = bc,
-                Severity = Math.Max(0.0, Math.Min(1.0,
-                    (bc - bc1) / Math.Max(bc2 - bc1, 0.01))),
-                ShotIdentity = contact.ShotIdentity,
-                Outcome = "stop/exact legacy fallback",
-                Snapshot = $"Ein={incomingEnergy:0.###}J assumedLegacyTransfer=" +
-                           $"{transferred:0.###}J Dspread={diameterCm:0.###}cm " +
-                           $"bt={contact.BluntThroughput:0.###}",
-                Provenance = "exact shot/contact energy and armor identity; previous " +
-                             "BluntThroughput/Sturdivan plateau-cap gameplay model retained " +
-                             "because transferred mechanics and continuous contact mapping were unsupported",
+                Phi = 1f,
+                Coupling = 1f,
+                Hits = BabtImpactSpot.SampleCount,
+                Pads = CollectPads(supports, out var stackMm),
+                StackMm = stackMm,
             };
-            diagnostic = "BABT Transfer used the exact shot-scoped legacy stopped-round fallback";
-            return true;
+
+            // the bulge footprint on the body: the plate's rear bulge widened through
+            // whatever lies between the plate and the body
+            spot.FootprintRadiusM = BabtImpactSpot.FootprintRadiusM(
+                (float)(root.IncomingDiameterM * MillimetresPerMetre),
+                PlateClientConfig.BabtBulgeRadiusCalibres.Value, stackMm,
+                PlateClientConfig.BabtPadSpreadDeg.Value);
+            var footprint = Mathf.PI * spot.FootprintRadiusM * spot.FootprintRadiusM;
+
+            var plate = root.HitBodyCollider as ArmorPlateCollider;
+            if (plate == null)
+            {
+                // soft armour struck on its own flesh collider (a helmet, a vest panel with
+                // no plate): it lies on the body, the whole footprint is coupled, and the
+                // retained mode has no plate edge to be measured against
+                spot.Region = null;
+                if (root.HitBodyCollider is BodyPartCollider flesh)
+                {
+                    spot.Part = flesh.BodyPartType;
+                    spot.HasPart = true;
+                }
+                spot.AreaM2 = footprint;
+                spot.Note = $"spot: on flesh, phi=1 kappa=1 A={footprint * SquareCentimetresPerSquareMetre:0.#}cm2";
+                return spot;
+            }
+
+            // where on the plate: the collider's own frame, its box's in-plane extents
+            if (plate.Collider is BoxCollider box)
+            {
+                var scale = box.transform.lossyScale;
+                var half = new Vector3(Mathf.Abs(box.size.x * scale.x), Mathf.Abs(box.size.y * scale.y),
+                    Mathf.Abs(box.size.z * scale.z)) * 0.5f;
+                var local = new Vector3((float)root.LocalX, (float)root.LocalY, (float)root.LocalZ) -
+                            box.center;
+                var resolved = BabtImpactSpot.Resolve(local, half);
+                spot.Phi = resolved.Phi;
+                spot.U = resolved.U;
+                spot.V = resolved.V;
+            }
+
+            // what is behind it: rays along the plate's inward normal from the footprint's
+            // centre and rim, against the body's flesh colliders
+            var outward = damageInfo.HitNormal;
+            var colliders = GetVictimColliders(victim);
+            if (outward.sqrMagnitude <= NormalMagnitudeEpsilon || colliders == null)
+            {
+                spot.AreaM2 = footprint;
+                spot.Note = $"spot: phi={spot.Phi:0.###} (u={spot.U:0.##} v={spot.V:0.##}) " +
+                            $"kappa=1 (no normal to cast along) A={footprint * SquareCentimetresPerSquareMetre:0.#}cm2";
+                return spot;
+            }
+
+            var inward = -outward.normalized;
+            BabtImpactSpot.PlaneBasis(inward, out var right, out var up);
+            var samples = BabtImpactSpot.SamplePoints(damageInfo.HitPoint, right, up,
+                spot.FootprintRadiusM, _spotSamples);
+            var hits = 0;
+            string centreRegion = null;
+            string anyRegion = null;
+            BodyPartCollider centreFlesh = null;
+            BodyPartCollider anyFlesh = null;
+            for (var s = 0; s < samples; s++)
+            {
+                var ray = new Ray(_spotSamples[s], inward);
+                var nearest = float.MaxValue;
+                BodyPartCollider found = null;
+                for (var i = 0; i < colliders.Length; i++)
+                {
+                    var flesh = colliders[i];
+                    if (flesh == null || flesh is ArmorPlateCollider || flesh.Collider == null ||
+                        !flesh.gameObject.activeInHierarchy)
+                    {
+                        continue;
+                    }
+
+                    if (flesh.Collider.Raycast(ray, out var hit, BodyBehindSearchM) &&
+                        hit.distance < nearest)
+                    {
+                        nearest = hit.distance;
+                        found = flesh;
+                    }
+                }
+
+                if (found == null)
+                {
+                    continue;
+                }
+
+                hits++;
+                var region = BabtBodyRegion(found.BodyPartColliderType);
+                if (s == 0)
+                {
+                    centreRegion = region;
+                    centreFlesh = found;
+                }
+
+                anyRegion = anyRegion ?? region;
+                anyFlesh = anyFlesh ?? found;
+            }
+
+            spot.Hits = hits;
+            spot.Coupling = BabtImpactSpot.Coupling(hits, samples);
+            spot.Region = centreRegion ?? anyRegion;
+            var behind = centreFlesh ?? anyFlesh;
+            if (behind != null)
+            {
+                spot.Part = behind.BodyPartType;
+                spot.HasPart = true;
+            }
+            spot.AreaM2 = spot.Coupling * footprint;
+            spot.Note = $"spot: phi={spot.Phi:0.###} (u={spot.U:0.##} v={spot.V:0.##}) " +
+                        $"kappa={spot.Coupling:0.##} ({hits}/{samples} rays into {spot.Region ?? "nothing"}) " +
+                        $"r={spot.FootprintRadiusM * MillimetresPerMetre:0.#}mm A={spot.AreaM2 * SquareCentimetresPerSquareMetre:0.#}cm2";
+            return spot;
         }
 
-        private static bool TryEvaluateBabtEstimateFallback(
-            EBodyPartColliderType colliderType,
-            BabtHitContext.ArmorContactResult[] contacts,
-            out PendingBabtInjury injury, out string diagnostic)
+        private const double SquareCentimetresPerSquareMetre = 10000.0;
+
+        /// <summary>
+        /// The soft panels between the plate and the body, as pads: every supporting
+        /// component whose construction is a woven pack of a material with a crush law.
+        /// A plate's own bonded backing is a stiffness layer of the assembly already and
+        /// is not counted again as a pad.
+        /// </summary>
+        private static List<PadLayer> CollectPads(
+            List<BabtConstructionResolver.SupportingComponent> supports, out float stackMm)
         {
-            injury = null;
-            var region = BabtBodyRegion(colliderType);
-            if (region != "Thorax" && region != "Abdomen")
+            stackMm = 0f;
+            var pads = new List<PadLayer>(2);
+            if (supports == null)
             {
-                diagnostic = $"TRANSFER_ESTIMATE_FALLBACK is limited to torso profiles; {region} retains legacy behavior";
-                return false;
-            }
-            if (contacts == null || contacts.Length == 0)
-            {
-                diagnostic = "resolved armor contacts are missing";
-                return false;
+                return pads;
             }
 
-            var inputs = new BabtTransferEstimate.ContactInput[contacts.Length];
-            var unresolvedReserve = 0.0;
-            for (var i = 0; i < contacts.Length; i++)
+            for (var i = 0; i < supports.Count; i++)
             {
-                var contact = contacts[i];
-                var armor = contact.Armor as ArmorComponent;
-                if (armor == null || contact.Impact == null)
+                var support = supports[i];
+                if (support == null ||
+                    !AmmoDataCache.TryGetConstruction(support.ArmorTemplateId, out var geometry) ||
+                    geometry.BabtForm != "SoftWoven" || geometry.T <= 0 ||
+                    !Enum.TryParse(geometry.M, true, out EArmorMaterial material) ||
+                    !PlateClientConfig.Materials.TryGetValue(material, out var profile) ||
+                    profile.PadModulusMPa.Value <= 0f || profile.PadPlateauMPa.Value <= 0f)
                 {
-                    diagnostic = $"contact {i} lacks its exact ArmorComponent or resolved energy state";
-                    return false;
+                    continue;
                 }
 
-                var secondaryEnergy = 0.0;
-                for (var s = 0; s < contact.Impact.OutgoingSecondaries.Length; s++)
+                var layer = new PadLayer
                 {
-                    var secondary = contact.Impact.OutgoingSecondaries[s];
-                    var energy = 0.5 * secondary.MassKg * secondary.SpeedMps *
-                                 secondary.SpeedMps;
-                    if (secondary.Disposition ==
-                        BabtTransferModel.AggregateDisposition.Unknown)
-                    {
-                        secondaryEnergy += energy;
-                        unresolvedReserve += energy;
-                    }
-                    else if (secondary.Disposition ==
-                             BabtTransferModel.AggregateDisposition.LeavesAggregateSystem)
-                    {
-                        secondaryEnergy += energy;
-                    }
-                }
-
-                var spreadCm = PlateClientConfig.Materials.TryGetValue(
-                    armor.Template.ArmorMaterial, out var material)
-                    ? material.SpreadCm.Value
-                    : 4f;
-                inputs[i] = new BabtTransferEstimate.ContactInput
-                {
-                    IncomingEnergyJ = 0.5 * contact.Impact.Incoming.MassKg *
-                                      contact.Impact.Incoming.SpeedMps *
-                                      contact.Impact.Incoming.SpeedMps,
-                    OutgoingPrimaryEnergyJ = 0.5 *
-                                             contact.Impact.OutgoingPrimary.MassKg *
-                                             contact.Impact.OutgoingPrimary.SpeedMps *
-                                             contact.Impact.OutgoingPrimary.SpeedMps,
-                    ReservedOrLeavingSecondaryEnergyJ = secondaryEnergy,
-                    BluntThroughput = contact.BluntThroughput,
-                    ProjectileDiameterM = Math.Max(contact.IncomingDiameterM,
-                        contact.OutgoingDiameterM),
-                    SpreadDiameterM = Math.Max(0.0, spreadCm / 100.0),
+                    ThicknessMm = (float)geometry.T,
+                    ModulusMPa = profile.PadModulusMPa.Value,
+                    PlateauMPa = profile.PadPlateauMPa.Value,
+                    DensificationStrain = profile.PadDensificationStrain.Value,
+                    Material = geometry.M,
                 };
+                pads.Add(layer);
+                stackMm += layer.ThicknessMm;
             }
 
-            var estimate = BabtTransferEstimate.Evaluate(inputs,
-                PlateClientConfig.BabtEnergyScale.Value);
-            if (!estimate.IsValid)
+            return pads;
+        }
+
+        private const double PascalsPerMegapascal = 1e6;
+
+        /// <summary>
+        /// One equivalent pad for the stack: thicknesses add, the moduli combine in series,
+        /// the weakest plateau governs, the earliest densification governs.
+        /// </summary>
+        private static void ApplyPadStack(BabtModel.BodyProfile body, List<PadLayer> pads,
+            double areaM2, out string note)
+        {
+            if (pads == null || pads.Count == 0 || !(areaM2 > 0))
             {
-                diagnostic = estimate.Diagnostic;
-                return false;
+                note = "pad=none";
+                return;
             }
 
-            var wound = AmmoDataCache.Wound;
-            if (!(wound is { Enabled: true }) || wound.EnergyCapPerHp <= 0)
+            var thicknessM = 0.0;
+            var compliance = 0.0;
+            var plateauPa = double.MaxValue;
+            var strain = double.MaxValue;
+            var names = new List<string>(pads.Count);
+            foreach (var pad in pads)
             {
-                diagnostic = "the existing contact-bruise EnergyCapPerHp scale is unavailable";
-                return false;
-            }
-            var mapped = BabtInjuryModel.Evaluate(estimate.BodyWorkEstimateJ,
-                estimate.EffectiveContactAreaM2,
-                PlateClientConfig.BabtBodyMassKg.Value,
-                PlateClientConfig.BabtWallCm.Value,
-                wound.EnergyCapPerHp,
-                PlateClientConfig.BabtBc1.Value,
-                PlateClientConfig.BabtBc2.Value);
-            if (!mapped.IsValid || mapped.DamageHp > float.MaxValue)
-            {
-                diagnostic = "fallback injury mapping: " + mapped.Diagnostic;
-                return false;
+                var h = pad.ThicknessMm / MillimetresPerMetre;
+                thicknessM += h;
+                compliance += h / (pad.ModulusMPa * PascalsPerMegapascal);
+                plateauPa = Math.Min(plateauPa, pad.PlateauMPa * PascalsPerMegapascal);
+                strain = Math.Min(strain, pad.DensificationStrain);
+                names.Add($"{pad.Material} {pad.ThicknessMm:0.#}mm");
             }
 
-            var finalOutcome = contacts[contacts.Length - 1].Impact.Outcome;
-            injury = new PendingBabtInjury
-            {
-                Applies = true,
-                HasLoad = mapped.HasLoad,
-                ReplacesProjectileWound = finalOutcome == BabtTransferModel.Outcome.Stop,
-                DamageHp = (float)mapped.DamageHp,
-                BodyWorkJ = mapped.BodyWorkJ,
-                ContactAreaM2 = estimate.EffectiveContactAreaM2,
-                BluntCriterion = mapped.BluntCriterion,
-                Severity = mapped.Severity,
-                ShotIdentity = contacts[0].ShotIdentity,
-                Outcome = finalOutcome == BabtTransferModel.Outcome.Stop
-                    ? "stop/TRANSFER_ESTIMATE_FALLBACK"
-                    : "pierce/TRANSFER_ESTIMATE_FALLBACK",
-                Snapshot = $"dKEavailable={estimate.AvailableEnergyLossJ:0.###}J " +
-                           $"UnresolvedOutgoingReserve={unresolvedReserve:0.###}J " +
-                           $"assumedBodyWork={estimate.BodyWorkEstimateJ:0.###}J " +
-                           $"Dspread={estimate.EffectiveDiameterM * 100.0:0.###}cm",
-                Provenance = estimate.Diagnostic + "; " + mapped.Diagnostic +
-                             "; unresolved armor/projectile reservoirs are not claimed as body work",
-            };
-            diagnostic = $"TRANSFER_ESTIMATE_FALLBACK bodyWork={mapped.BodyWorkJ:0.###}J, " +
-                         $"damage={mapped.DamageHp:0.###}HP, " +
-                         $"UnresolvedOutgoingReserve={unresolvedReserve:0.###}J";
-            return true;
+            var modulusPa = thicknessM / compliance;
+            body.PadThicknessM = thicknessM;
+            body.PadStiffnessNPerM = modulusPa * areaM2 / thicknessM;
+            body.PadPlateauForceN = plateauPa * areaM2;
+            body.PadDensificationStrain = strain;
+            body.Provenance += "; pad stack: " + string.Join(" + ", names) +
+                               " as one elastic/plateau/densification crush law over the contact footprint (engineering estimate)";
+            note = $"pad={string.Join("+", names)} k={body.PadStiffnessNPerM / 1000.0:0.#}kN/m Fp={body.PadPlateauForceN:0}N";
         }
 
         private static string BabtSnapshot(BabtHitContext.ArmorContactResult[] contacts,
@@ -2571,8 +3754,8 @@ namespace PLATE.Client.Patches
                    $"Jbody={response.BodyImpulseNs:0.###}Ns " +
                    $"WbodyNet={response.BodyNetWorkJ:0.###}J " +
                    $"EbodyRetained={response.BodyRetainedMechanicalEnergyJ:0.###}J " +
-                   $"dissIF/foundation/struct/plastic/brittle=" +
-                   $"{response.InterfaceDissipationJ:0.###}/" +
+                   $"dissAccr/stage/struct/plastic/brittle=" +
+                   $"{response.AccretionDissipationJ:0.###}/" +
                    $"{response.BodyFoundationDissipationJ:0.###}/" +
                    $"{response.StructuralDissipationJ:0.###}/" +
                    $"{response.PlasticDissipationJ:0.###}/" +
@@ -2723,7 +3906,7 @@ namespace PLATE.Client.Patches
                         (float)injury.BluntCriterion,
                         PlateClientConfig.BabtBc1.Value,
                         PlateClientConfig.BabtBc2.Value,
-                        deduplicateLegacyVolley: false);
+                        deduplicateLegacyVolley: false, part: bodyPartType);
                 }
 
                 SafeBabtLog(__instance,
@@ -2771,7 +3954,7 @@ namespace PLATE.Client.Patches
         }
 
         private static void ApplyShotBabtPrefix(Player __instance,
-            DamageInfo damageInfo, out ApplyShotBabtState __state)
+            DamageInfo damageInfo, out ApplyShotBabtState __state, ref EBodyPart bodyPartType)
         {
             __state = new ApplyShotBabtState
             {
@@ -2780,6 +3963,8 @@ namespace PLATE.Client.Patches
                 PreviousDelivery = _activeApplyShotBabtDelivery,
             };
             _activeApplyShotBabtDelivery = null;
+            FlushSelfDecidedLosses(damageInfo.HittedBallisticCollider);
+            RedirectPool(__instance, damageInfo, ref bodyPartType);
             try
             {
                 if (_pendingBabtDeliveries == null || !damageInfo.IsForwardHit)
@@ -3014,6 +4199,32 @@ namespace PLATE.Client.Patches
         /// which EFT does not ask to decide penetration are mechanical support only and
         /// never receive a second projectile debit.
         /// </summary>
+        /// <summary>
+        /// Whether this component is in the resolved chain as a panel decided against the
+        /// flesh collider it is named on — a soft panel behind a pierced plate, met by the
+        /// model at the flesh entry rather than by the engine on the plate mask.
+        /// </summary>
+        private static bool DecidedOnItsOwnFlesh(ArmorComponent component,
+            BabtHitContext.ArmorContactResult[] contacts)
+        {
+            for (var i = 0; i < contacts.Length; i++)
+            {
+                var contact = contacts[i];
+                // a contact of this component on a flesh collider is the model's own
+                // decision — behind a plate on the flesh the ray enters, or on the face
+                // entered — and the component is in the chain by construction, whatever
+                // type it is named on
+                if (ReferenceEquals(contact.Armor, component) &&
+                    contact.HitBodyCollider is BodyPartCollider flesh &&
+                    !(flesh is ArmorPlateCollider))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static bool TryResolveBabtAssembly(Player victim,
             EBodyPartColliderType colliderType, EArmorPlateCollider plateCollider,
             BabtHitContext.ArmorContactResult[] contacts,
@@ -3037,7 +4248,17 @@ namespace PLATE.Client.Patches
             for (var i = 0; i < worn.Count; i++)
             {
                 var component = worn[i];
-                if (component != null && component.ShotMatches(colliderType, plateCollider))
+                if (component == null)
+                {
+                    continue;
+                }
+
+                // the components the engine itself iterates for this collider — less the
+                // ones the round did not meet, not being on the face entered (rule 7) —
+                // and the panels the model decided on flesh itself: behind a plate (rule
+                // 6) or on the face entered (rule 7), which the engine's match does not name
+                if ((component.ShotMatches(colliderType, plateCollider) && !IsNotMet(component)) ||
+                    DecidedOnItsOwnFlesh(component, contacts))
                 {
                     matching.Add(component);
                 }
@@ -3203,15 +4424,18 @@ namespace PLATE.Client.Patches
                 case EBodyPartColliderType.Jaw:
                     return "Head";
 
+                // by what the boxes are anatomically (MODEL.md, Hitbox anatomy), not by
+                // their names: the "lower ribcage" and the "side chest" boxes are the
+                // abdomen's front skin and its two halves, filed under Stomach
                 case EBodyPartColliderType.RibcageUp:
-                case EBodyPartColliderType.RibcageLow:
                 case EBodyPartColliderType.RightSideChestUp:
                 case EBodyPartColliderType.LeftSideChestUp:
-                case EBodyPartColliderType.RightSideChestDown:
-                case EBodyPartColliderType.LeftSideChestDown:
                 case EBodyPartColliderType.SpineTop:
                     return "Thorax";
 
+                case EBodyPartColliderType.RibcageLow:
+                case EBodyPartColliderType.RightSideChestDown:
+                case EBodyPartColliderType.LeftSideChestDown:
                 case EBodyPartColliderType.Pelvis:
                 case EBodyPartColliderType.PelvisBack:
                 case EBodyPartColliderType.SpineDown:
@@ -3235,6 +4459,63 @@ namespace PLATE.Client.Patches
                     return "Unknown";
             }
         }
+        // --- Simple BABT: the layers of this collision, for one averaged response ---
+        //
+        // A plate pierced and a panel behind it stopping the round are two layers of one
+        // hit. Simple used to price the blunt load from the energy the hit was created
+        // with and the blocker's throughput — and could be asked twice. One response per
+        // hit now, the mean of the per-layer estimates, each layer priced from the energy
+        // it actually met the round with (MODEL.md, BABT, Simple).
+
+        private static int _simpleLayersFrame = -1;
+        private static readonly List<KeyValuePair<ArmorComponent, float>> _simpleLayers =
+            new List<KeyValuePair<ArmorComponent, float>>(4);
+
+        private static void RecordSimpleLayer(ArmorComponent armor, float energyJ)
+        {
+            if (_simpleLayersFrame != Time.frameCount)
+            {
+                _simpleLayers.Clear();
+                _simpleLayersFrame = Time.frameCount;
+            }
+
+            _simpleLayers.Add(new KeyValuePair<ArmorComponent, float>(armor, energyJ));
+        }
+
+        private static int _simpleAppliedFrame = -1;
+        private static Player _simpleAppliedVictim;
+
+        /// <summary>The established Sturdivan estimate of one layer: throughput share of the energy it met, Blunt Criterion, plateau-to-max band.</summary>
+        private static float SimpleBabtHp(float energyJ, ArmorComponent armor, out float bfd,
+            out float bc, out float dCm)
+        {
+            // energy that reached the body through the armor panel
+            bfd = energyJ * (float)armor.BluntThroughput * PlateClientConfig.BabtEnergyScale.Value;
+
+            // effective diameter = the material's spread area (steel distributes the
+            // load across the whole plate + trauma pad, aramid deflects at a point),
+            // but never below the caliber
+            var spreadCm = PlateClientConfig.Materials.TryGetValue(
+                armor.Template.ArmorMaterial, out var profile)
+                ? profile.SpreadCm.Value
+                : 4f;
+            dCm = Mathf.Max(_shotCtx.DiameterMm / 10f, spreadCm);
+            var denom = Mathf.Pow(PlateClientConfig.BabtBodyMassKg.Value, 1f / 3f) *
+                        PlateClientConfig.BabtWallCm.Value * dCm;
+            bc = Mathf.Log(Mathf.Max(bfd, 1f) / denom);
+
+            var bc1 = PlateClientConfig.BabtBc1.Value;
+            var bc2 = PlateClientConfig.BabtBc2.Value;
+            if (bc < bc1)
+            {
+                return PlateClientConfig.BabtPlateauDamage.Value; // plateau: a bruise under the plate
+            }
+
+            var t = Mathf.Clamp01((bc - bc1) / Mathf.Max(bc2 - bc1, 0.01f));
+            return Mathf.Lerp(PlateClientConfig.BabtPlateauDamage.Value,
+                PlateClientConfig.BabtMaxDamage.Value, t);
+        }
+
         private static void ApplyBabt(ArmorComponent armor, ref DamageInfo damageInfo)
         {
             if (!PlateClientConfig.BabtEnabled.Value)
@@ -3247,35 +4528,46 @@ namespace PLATE.Client.Patches
                 return; // no shot context (not a bullet path) — leave it alone
             }
 
-            // energy that reached the body through the armor panel
-            var bfd = _shotCtx.EnergyJ * (float)armor.BluntThroughput *
-                      PlateClientConfig.BabtEnergyScale.Value;
-
-            // effective diameter = the material's spread area (steel distributes the
-            // load across the whole plate + trauma pad, aramid deflects at a point),
-            // but never below the caliber
-            var spreadCm = PlateClientConfig.Materials.TryGetValue(
-                armor.Template.ArmorMaterial, out var profile)
-                ? profile.SpreadCm.Value
-                : 4f;
-            var dCm = Mathf.Max(_shotCtx.DiameterMm / 10f, spreadCm);
-            var denom = Mathf.Pow(PlateClientConfig.BabtBodyMassKg.Value, 1f / 3f) *
-                        PlateClientConfig.BabtWallCm.Value * dCm;
-            var bc = Mathf.Log(Mathf.Max(bfd, 1f) / denom);
-
-            var bc1 = PlateClientConfig.BabtBc1.Value;
-            var bc2 = PlateClientConfig.BabtBc2.Value;
-
-            float dmg;
-            if (bc < bc1)
+            // one blunt response per hit, however many armour calls the engine makes
+            if (_simpleAppliedFrame == Time.frameCount &&
+                ReferenceEquals(_simpleAppliedVictim, _shotCtx.Victim))
             {
-                dmg = PlateClientConfig.BabtPlateauDamage.Value; // plateau: a bruise under the plate
+                return;
+            }
+
+            _simpleAppliedFrame = Time.frameCount;
+            _simpleAppliedVictim = _shotCtx.Victim;
+
+            float dmg, bfd, bc, dCm;
+            string label;
+            var layers = _simpleLayersFrame == Time.frameCount && _simpleLayers.Count > 0
+                ? _simpleLayers
+                : null;
+            if (layers != null && layers.Count >= 2)
+            {
+                dmg = 0f;
+                bfd = 0f;
+                bc = 0f;
+                dCm = 0f;
+                foreach (var layer in layers)
+                {
+                    dmg += SimpleBabtHp(layer.Value, layer.Key, out var layerBfd, out var layerBc,
+                        out var layerD);
+                    bfd += layerBfd;
+                    bc += layerBc;
+                    dCm = layerD;
+                }
+
+                dmg /= layers.Count;
+                bfd /= layers.Count;
+                bc /= layers.Count;
+                label = $"mean of {layers.Count} layers";
             }
             else
             {
-                var t = Mathf.Clamp01((bc - bc1) / Mathf.Max(bc2 - bc1, 0.01f));
-                dmg = Mathf.Lerp(PlateClientConfig.BabtPlateauDamage.Value,
-                    PlateClientConfig.BabtMaxDamage.Value, t);
+                var energy = layers != null ? layers[0].Value : _shotCtx.EnergyJ;
+                dmg = SimpleBabtHp(energy, armor, out bfd, out bc, out dCm);
+                label = armor.Template.ArmorMaterial.ToString();
             }
 
             damageInfo.Damage = dmg;
@@ -3289,9 +4581,11 @@ namespace PLATE.Client.Patches
                     bfd, damageInfo.HitPoint);
             }
 
-            ApplyBabtEffects(_shotCtx.Victim, damageInfo.BodyPartColliderType, bc, bc1, bc2);
+            ApplyBabtEffects(_shotCtx.Victim, damageInfo.BodyPartColliderType, bc,
+                PlateClientConfig.BabtBc1.Value, PlateClientConfig.BabtBc2.Value,
+                part: (damageInfo.HittedBallisticCollider as BodyPartCollider)?.BodyPartType);
             Overlay.HitFeed.PushHit(_shotCtx.Victim,
-                $"BABT {armor.Template.ArmorMaterial} bc={bc:0.00} bfd={bfd:0}J " +
+                $"BABT {label} bc={bc:0.00} bfd={bfd:0}J " +
                 $"D={dCm:0.#}cm bt={armor.BluntThroughput:0.###} -> dmg {dmg:0.#}");
         }
 
@@ -3324,7 +4618,8 @@ namespace PLATE.Client.Patches
         }
 
         private static void ApplyBabtEffects(Player victim, EBodyPartColliderType collider,
-            float bc, float bc1, float bc2, bool deduplicateLegacyVolley = true)
+            float bc, float bc1, float bc2, bool deduplicateLegacyVolley = true,
+            EBodyPart? part = null)
         {
             var ahc = victim?.ActiveHealthController;
             if (ahc == null)
@@ -3375,7 +4670,7 @@ namespace PLATE.Client.Patches
             {
                 Blood.PlateBloodManager.AddInternal(victim,
                     PlateClientConfig.BabtInternalBleedRate.Value,
-                    Blood.EInternalBleedSource.Babt, collider: collider);
+                    Blood.EInternalBleedSource.Babt, part, collider);
             }
 
             // severe BABT: lung contusion — winded for a long time
@@ -3460,12 +4755,22 @@ namespace PLATE.Client.Patches
                 var v = parent._currentVelocity.magnitude;
                 var x = EffectiveX(parent);
                 var spread = ShotSpread.For(parent, parentDia, wound);
-                var chord = ChordMm(bpc, parent._hit.point, parent._currentVelocity, parentDia);
+
+                // a plate collider stands in front of the body: the child it spawns is
+                // in the gap, with the flesh still ahead of it. It leaves with what the
+                // armour left — the body is crossed, and its exit speed drawn, on the
+                // flesh collider's own collision (MODEL.md, Path through the body)
+                var throughPlate = bpc is ArmorPlateCollider;
+                var chord = throughPlate
+                    ? 0f
+                    : ChordMm(bpc, parent._hit.point, parent._currentVelocity, parentDia);
 
                 if (!fragmenting)
                 {
-                    speedMs = BodyExit.LaunchSpeed(parentMass, parentDia, v, x, chord,
-                        spread.TissueScale, 0f, wound);
+                    speedMs = throughPlate
+                        ? v
+                        : BodyExit.LaunchSpeed(parentMass, parentDia, v, x, chord,
+                            spread.TissueScale, 0f, wound);
                     return true;
                 }
 
@@ -3624,17 +4929,35 @@ namespace PLATE.Client.Patches
                         return;
                     }
 
-                    var t = ChordMm(bpc, __instance._hit.point,
+                    // the path this hit was measured on: for a plate, the flesh behind it
+                    // — which the child has not crossed yet, so nothing comes off its
+                    // neck here and the part it continues into is the flesh's, not the
+                    // plate's (the back plate hangs over the pelvis)
+                    var path = ResolvePath(bpc, __instance._hit.point,
                         __instance._currentVelocity, dia);
+                    var throughPlate = bpc is ArmorPlateCollider;
+                    var t = throughPlate ? 0f : path.ChordMm;
 
                     // same shot, same body, and a projectile does not un-turn: what it
                     // has already crossed comes off its neck
                     ShotSpread.Inherit(__instance, child, t);
 
+                    // and the tissue of this part was charged in full at this entry (the
+                    // chord ran to the farthest exit): a hit on another collider of the
+                    // same part — the skin of the back, the overlapping pelvis — is the
+                    // same wound, and the child says so (docs/MODEL.md, rule 5)
+                    ProjectileState.SetContinuation(child, bpc.Player?.ProfileId,
+                        (int)path.Part);
+
+                    // and the panels decided in this collision stay decided for it
+                    ProjectileState.InheritPanelsPaid(__instance, child);
+
                     // the speed the child was actually born with, not a second opinion
                     // about it — Speed is the argument the trajectory was built from
                     Overlay.HitFeed.PushHit(bpc.Player as Player,
-                        $"v_out {child.Speed:0} m/s after {bpc.BodyPartType}");
+                        throughPlate
+                            ? $"v_out {child.Speed:0} m/s after the plate, into {path.Part}"
+                            : $"v_out {child.Speed:0} m/s after {bpc.BodyPartType}");
                     return;
                 }
 

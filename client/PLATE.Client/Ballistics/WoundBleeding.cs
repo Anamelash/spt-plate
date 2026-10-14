@@ -69,10 +69,12 @@ namespace PLATE.Client.Ballistics
         {
             switch (collider)
             {
+                // NeckBack and PelvisBack are not here on purpose: the back of the neck is
+                // muscle and column, the back of the pelvis is the buttocks — the great
+                // vessels run in the front of the neck and through the groin
+                // (docs/MODEL.md, "Hitbox anatomy")
                 case EBodyPartColliderType.NeckFront:
-                case EBodyPartColliderType.NeckBack:
                 case EBodyPartColliderType.Pelvis:
-                case EBodyPartColliderType.PelvisBack:
                 case EBodyPartColliderType.LeftThigh:
                 case EBodyPartColliderType.RightThigh:
                 case EBodyPartColliderType.LeftUpperArm:

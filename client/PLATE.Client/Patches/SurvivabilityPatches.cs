@@ -1,25 +1,31 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
+using System.Text;
+using Comfort.Common;
 using EFT;
 using EFT.Ballistics;
 using EFT.HealthSystem;
 using HarmonyLib;
+using PLATE.Client.Blood;
 using UnityEngine;
 
 namespace PLATE.Client.Patches
 {
     /// <summary>
-    /// The survivability overrides (config section 7). Everything here deliberately
-    /// contradicts the model: it exists because a player may want to be harder to kill
-    /// than the physics says, and that is a choice the mod should let them make in the
-    /// open rather than by editing wound constants until the numbers feel nice.
+    /// The survivability overrides (config section 7) and the damage overflow rule
+    /// (section 3). Everything in section 7 deliberately contradicts the model: it exists
+    /// because a player may want to be harder to kill than the physics says, and that is
+    /// a choice the mod should let them make in the open rather than by editing wound
+    /// constants until the numbers feel nice.
     ///
     /// Both hooks sit on ActiveHealthController.ChangeHealth, which is where every HP
     /// change of a body part ends up. Inside vanilla ApplyDamage it is called twice for
     /// two different jobs: once with the damage for the part that was hit, and then once
-    /// per surviving part when the hit destroyed that part and the excess spills over the
-    /// rest of the body. Both are negative deltas, and telling them apart is just a
-    /// matter of which part is being changed while we are inside whose ApplyDamage.
+    /// per surviving part when the hit went past what that part had and the excess spills
+    /// over the rest of the body. Both are negative deltas, and telling them apart is just
+    /// a matter of which part is being changed while we are inside whose ApplyDamage.
     ///
     /// Nothing here touches death from blood loss: that drains volume and calls Kill
     /// directly, never passing through HP, and it has its own per-category switches in
@@ -39,37 +45,110 @@ namespace PLATE.Client.Patches
                 prefix: nameof(ChangeHealthPrefix), finalizer: null);
         }
 
-        // --- The limb-spill window (option: "Limb hits can kill", everyone) ---
+        // --- The overflow window (option: "Damage overflow", everyone) ---
 
         /// <summary>
-        /// The limb whose ApplyDamage we are currently inside, when the spill from it is
-        /// to be dropped. Null the rest of the time. Saved and restored around every
-        /// ApplyDamage rather than simply cleared, because ApplyDamage re-enters itself:
-        /// the organ model's central wound applies its own Chest damage from a postfix,
-        /// and that inner call must not be judged by the outer call's window.
+        /// One ApplyDamage as ChangeHealth sees it. Vanilla computes the excess as the
+        /// damage after its own multipliers minus what the part had, so both are read off
+        /// the hit's own change, the first one in the window, before anything moves.
         /// </summary>
-        private static EBodyPart? _spillFrom;
-
-        private static bool IsLimb(EBodyPart part)
+        internal sealed class SpillWindow
         {
-            return part == EBodyPart.LeftArm || part == EBodyPart.RightArm ||
-                   part == EBodyPart.LeftLeg || part == EBodyPart.RightLeg;
+            public ActiveHealthController Owner;
+            public EBodyPart Source;
+            public DamageOverflowMode Mode;
+            public DamageOverflow.Shares Shares;
+
+            /// <summary>The hit's own change has been seen: a later change of another part
+            /// in this window is the spill.</summary>
+            public bool Measured;
+            public float Excess;
+
+            /// <summary>Read with the excess, before spreading destroys anything — a route
+            /// that changed halfway through the spread would charge the thorax as well.</summary>
+            public bool StomachDestroyed;
+
+            /// <summary>Weight of every surviving part but the source, taken at the first
+            /// spill for the same reason; vanilla sums its own before the loop.</summary>
+            public bool Weighed;
+            public float TotalWeight;
+
+            public float Dropped;
+            public StringBuilder Landed;
+
+            /// <summary>Every share that reached another part, routed or vanilla's own, for
+            /// the hit ledger — the health system's overflow never passes ApplyDamage.</summary>
+            public List<LandedShare> Landings;
         }
 
-        private static void ApplyDamagePrefix(EBodyPart bodyPart, out EBodyPart? __state)
+        internal struct LandedShare
+        {
+            public EBodyPart Part;
+            public float Hp;
+        }
+
+        /// <summary>
+        /// The overflow shares of the ApplyDamage currently open on this controller, in the
+        /// order they landed; false outside a window (FullVanilla has none) or when nothing
+        /// spilled. Read by the ledger recorder from its ApplyDamage postfix, before the
+        /// finalizer closes the window.
+        /// </summary>
+        internal static bool TryLandedShares(ActiveHealthController ahc, out List<LandedShare> shares)
+        {
+            var window = _window;
+            shares = window != null && ReferenceEquals(window.Owner, ahc) ? window.Landings : null;
+            return shares != null && shares.Count > 0;
+        }
+
+        private static void Land(SpillWindow window, EBodyPart part, float hp)
+        {
+            if (!(hp > 0f))
+            {
+                return;
+            }
+
+            window.Landings = window.Landings ?? new List<LandedShare>(2);
+            window.Landings.Add(new LandedShare { Part = part, Hp = hp });
+        }
+
+        /// <summary>
+        /// The window of the ApplyDamage we are currently inside, or null (outside one, or
+        /// FullVanilla). Saved and restored around every ApplyDamage rather than simply
+        /// cleared, because ApplyDamage re-enters itself: the organ model's central wound
+        /// applies its own Chest damage from a postfix, and that inner call must not be
+        /// judged by the outer call's window.
+        /// </summary>
+        private static SpillWindow _window;
+
+        private static void ApplyDamagePrefix(ActiveHealthController __instance,
+            EBodyPart bodyPart, out SpillWindow __state)
         {
             PatchStats.Hit(nameof(ApplyDamagePrefix));
-            __state = _spillFrom;
-            _spillFrom = !PlateClientConfig.LimbHitsCanKill.Value && IsLimb(bodyPart)
-                ? bodyPart
-                : (EBodyPart?)null;
+            __state = _window;
+
+            // read once per hit, so an F12 change never splits one spill between two modes
+            var mode = PlateClientConfig.OverflowMode.Value;
+            _window = mode == DamageOverflowMode.FullVanilla
+                ? null
+                : new SpillWindow
+                {
+                    Owner = __instance,
+                    Source = bodyPart,
+                    Mode = mode,
+                    Shares = DamageOverflow.Shares.FromPercent(
+                        PlateClientConfig.OverflowArmsPct.Value,
+                        PlateClientConfig.OverflowLegsPct.Value,
+                        PlateClientConfig.OverflowStomachPct.Value),
+                };
         }
 
         // a finalizer rather than a postfix: the window has to close even if the original
-        // throws, otherwise one exception silently makes the whole body immune
-        private static void ApplyDamageFinalizer(EBodyPart? __state)
+        // throws, otherwise one exception silently reroutes every later change
+        private static void ApplyDamageFinalizer(SpillWindow __state)
         {
-            _spillFrom = __state;
+            var closing = _window;
+            _window = __state;
+            Journal(closing);
         }
 
         // --- The one hook both options act through ---
@@ -80,12 +159,9 @@ namespace PLATE.Client.Patches
             PatchStats.Hit(nameof(ChangeHealthPrefix));
             try
             {
-                // A limb is being damaged with the spill switched off, and this change is
-                // for some other part: that is the excess crossing over from the limb, and
-                // it is exactly what "limbs are not a route to death" has to stop. The
-                // limb's own damage lands normally — it still blacks out, still bleeds,
-                // still cripples.
-                if (_spillFrom.HasValue && bodyPart != _spillFrom.Value)
+                var window = _window;
+                if (window != null && ReferenceEquals(window.Owner, __instance) &&
+                    !Reroute(window, __instance, bodyPart, ref value))
                 {
                     return false;
                 }
@@ -97,6 +173,141 @@ namespace PLATE.Client.Patches
                 Plugin.Log.LogError($"[PLATE] Survivability: ChangeHealthPrefix failed: {ex}");
                 return true; // never let an override swallow the game's own damage
             }
+        }
+
+        /// <summary>
+        /// Measures the hit on its own change and routes every spill change after it.
+        /// The part itself always takes its damage — it still blacks out, still bleeds,
+        /// still cripples; only what crosses over to other parts is decided here. Returns
+        /// false when the change is to be skipped.
+        /// </summary>
+        private static bool Reroute(SpillWindow window, ActiveHealthController ahc,
+            EBodyPart bodyPart, ref float value)
+        {
+            if (bodyPart == window.Source)
+            {
+                if (!window.Measured)
+                {
+                    window.Measured = true;
+                    window.Excess = Mathf.Max(0f,
+                        -value - ahc.GetBodyPartHealth(bodyPart).Current);
+                    window.StomachDestroyed = ahc.IsBodyPartDestroyed(EBodyPart.Stomach);
+                }
+
+                return true;
+            }
+
+            if (!window.Measured || value >= 0f)
+            {
+                return true; // not the spill
+            }
+
+            var route = DamageOverflow.Decide(window.Mode, window.Source, bodyPart,
+                window.StomachDestroyed, window.Shares);
+            switch (route.Action)
+            {
+                case DamageOverflow.Action.Vanilla:
+                    Land(window, bodyPart, -value); // the game's own share, on record all the same
+                    return true;
+
+                case DamageOverflow.Action.Drop:
+                    window.Dropped -= value;
+                    return false;
+
+                case DamageOverflow.Action.Spread:
+                    if (!window.Weighed)
+                    {
+                        window.Weighed = true;
+                        window.TotalWeight = TotalWeight(ahc, window.Source);
+                    }
+
+                    value = -DamageOverflow.SpreadLoss(window.Excess, route.Share,
+                        Weight(ahc, bodyPart), window.TotalWeight);
+                    break;
+
+                default:
+                    value = -DamageOverflow.DirectLoss(window.Excess, route.Share);
+                    break;
+            }
+
+            if (window.Landed == null)
+            {
+                window.Landed = new StringBuilder();
+            }
+            else
+            {
+                window.Landed.Append(", ");
+            }
+
+            window.Landed.Append(bodyPart).Append(' ')
+                .Append((-value).ToString("0.#", CultureInfo.InvariantCulture));
+            Land(window, bodyPart, -value);
+            return true;
+        }
+
+        /// <summary>A receiver's share of vanilla's spread: its maximum times the
+        /// multiplier the game applies to whatever spills into it.</summary>
+        private static float Weight(ActiveHealthController ahc, EBodyPart part)
+        {
+            return ahc.GetBodyPartHealth(part).Maximum * Received(part);
+        }
+
+        private static float TotalWeight(ActiveHealthController ahc, EBodyPart source)
+        {
+            var total = 0f;
+            foreach (var part in ahc.BodyState.Keys)
+            {
+                if (part != source && !ahc.IsBodyPartDestroyed(part))
+                {
+                    total += Weight(ahc, part);
+                }
+            }
+
+            return total;
+        }
+
+        /// <summary>
+        /// The game's OverDamageReceivedMultiplier (0.7 on every part in vanilla). Without
+        /// the settings every part counts as 1 — the spread is normalised, so a uniform
+        /// multiplier cancels and only the proportions to the maxima remain.
+        /// </summary>
+        private static float Received(EBodyPart part)
+        {
+            var parts = Singleton<GlobalConfiguration>.Instantiated
+                ? Singleton<GlobalConfiguration>.Instance.Health?.ProfileHealthSettings
+                    ?.BodyPartsSettings
+                : null;
+            return parts != null && parts.TryGetValue(part, out var data)
+                ? data.OverDamageReceivedMultiplier
+                : 1f;
+        }
+
+        /// <summary>One line per routed spill into the hit journal: what the hit left
+        /// over and where it went — the HP line after the hit shows the rest.</summary>
+        private static void Journal(SpillWindow window)
+        {
+            if (window == null || !(window.Excess > 0f) ||
+                (window.Landed == null && !(window.Dropped > 0f)))
+            {
+                return;
+            }
+
+            var player = window.Owner?.Player;
+            if (player == null)
+            {
+                return;
+            }
+
+            var line = $"overflow {window.Mode}: {window.Source} excess " +
+                       window.Excess.ToString("0.#", CultureInfo.InvariantCulture) +
+                       " -> " + (window.Landed?.ToString() ?? "nothing");
+            if (window.Dropped > 0f)
+            {
+                line += " | dropped " +
+                        window.Dropped.ToString("0.#", CultureInfo.InvariantCulture);
+            }
+
+            Overlay.HitFeed.PushHit(player, line);
         }
 
         /// <summary>

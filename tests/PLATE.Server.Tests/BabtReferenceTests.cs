@@ -38,16 +38,31 @@ public class BabtReferenceTests
         var book = ReferenceBookTests.ShippedBook();
         Assert.Empty(book.BabtConstructions);
         Assert.Empty(book.BabtImpactProfiles);
-        Assert.Equal("Estimated", book.BabtBodyProfiles["Thorax"].EffectiveMassKg.Status);
-        Assert.Equal(0.45, book.BabtBodyProfiles["Thorax"].EffectiveMassKg.Value);
-        Assert.Equal(525, book.BabtBodyProfiles["Thorax"].FoundationDampingNsPerM.Value);
-        Assert.Equal("TissueSlab", book.BabtBodyProfiles["Abdomen"].MassModel);
+        var thorax = book.BabtBodyProfiles["Thorax"];
+        Assert.Equal("Estimated", thorax.WallMassKg.Status);
+        Assert.Equal(0.45, thorax.WallMassKg.Value);
+        Assert.Equal(281000, thorax.SkinStiffnessNPerM.Value);
+        Assert.Equal(26300, thorax.StageStiffnessNPerM.Value);
+        Assert.Equal(525, thorax.StageCompressionDampingNsPerM.Value);
+        Assert.Equal(919, thorax.StageExtensionDampingNsPerM.Value);
+        Assert.Equal(27.2, thorax.TorsoMassKg.Value);
+        var abdomen = book.BabtBodyProfiles["Abdomen"];
+        Assert.Equal(1.0, abdomen.WallMassKg.Value);
+        Assert.Equal(309, abdomen.StageCompressionDampingNsPerM.Value);
+        Assert.Equal(0, abdomen.ViscoelasticStiffnessNPerM.Value);
         Assert.Equal(2e-5, book.BabtNumerics.TimeStepS.Value);
         Assert.Equal(100000, book.BabtNumerics.MaximumIntegrationSteps.Value);
         Assert.Equal(160, book.BabtNumerics.MinimumStepsPerPeriod.Value);
         Assert.Equal("Estimated", book.BabtNumerics.MaximumRelativeEnergyError.Status);
         Assert.Contains("integration", book.BabtNumerics.Source.ToLowerInvariant());
-        AssertMissing(book.BabtBodyProfiles["Head"].EffectiveMassKg, "thorax");
+        AssertMissing(book.BabtBodyProfiles["Head"].WallMassKg, "thorax");
+        // the witness is the standard's calibration drop, nothing more
+        Assert.Equal(1.0, book.BabtWitness.DropMassKg.Value);
+        Assert.Equal(44.5, book.BabtWitness.SphereDiameterMm.Value);
+        Assert.Equal(2.0, book.BabtWitness.DropHeightM.Value);
+        Assert.Equal(19.0, book.BabtWitness.IndentationMm.Value);
+        Assert.Contains("0101.06", book.BabtWitness.IndentationMm.Source);
+        Assert.Contains("witness, not a body", book.BabtWitness.Source);
 
         static void AssertMissing(ReferenceBook.BabtParameterRef parameter, string reasonPart)
         {

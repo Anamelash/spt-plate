@@ -17,6 +17,20 @@ namespace PLATE.Client.Overlay
     }
 
     /// <summary>
+    /// Who reads the per-hit facts the instruments collect (the projectile on arrival,
+    /// the armour durability a hit cost). Each reader takes a fact once; one reader taking
+    /// it does not take it from another. A single shared "consume" made the two readers
+    /// race: whichever postfix Harmony happened to run first got the numbers, and the
+    /// other recorded a hit with none.
+    /// </summary>
+    [Flags]
+    internal enum HitReader
+    {
+        Overlay = 1,
+        Ledger = 2,
+    }
+
+    /// <summary>
     /// Central overlay event feed: patches and subscriptions write here,
     /// OverlayHud reads from here. Everything on the Unity main thread.
     /// The file log is buffered and flushed once a second (OverlayHud.Update)
@@ -93,7 +107,9 @@ namespace PLATE.Client.Overlay
             public string ChainId; // shot chain id + fragment index, for stitching events together
             public string Flags;   // AVOID / DELAY — diagnostic bullet flags
             public string Tag;     // "", "OVERPEN k=0.82", "FRAG x3"
+            public HitRole Role;   // which projectile of the shot, for the ledger
             public float Time;
+            public HitReader ReadBy; // who has already taken it
         }
 
         public static void RememberImpact(string victimProfileId, BulletImpact impact)
@@ -104,6 +120,7 @@ namespace PLATE.Client.Overlay
             }
 
             impact.Time = UnityEngine.Time.time;
+            impact.ReadBy = 0;
             LastImpactByVictim[victimProfileId] = impact;
         }
 
@@ -118,17 +135,25 @@ namespace PLATE.Client.Overlay
             LastImpactByVictim[victimProfileId] = imp;
         }
 
-        /// <summary>Take the victim's last impact if it is fresh (within the same second).</summary>
-        public static bool TryConsumeImpact(string victimProfileId, out BulletImpact impact)
+        /// <summary>
+        /// Take the victim's last impact if it is fresh (within the same second) and this
+        /// reader has not taken it yet. Taking it does not remove it for the other reader;
+        /// the next impact on the victim replaces it, and staleness retires it otherwise.
+        /// </summary>
+        public static bool TryConsumeImpact(string victimProfileId, HitReader reader,
+            out BulletImpact impact)
         {
             impact = default;
             if (victimProfileId == null ||
-                !LastImpactByVictim.TryGetValue(victimProfileId, out impact))
+                !LastImpactByVictim.TryGetValue(victimProfileId, out impact) ||
+                (impact.ReadBy & reader) != 0)
             {
                 return false;
             }
 
-            LastImpactByVictim.Remove(victimProfileId);
+            var taken = impact;
+            taken.ReadBy |= reader;
+            LastImpactByVictim[victimProfileId] = taken;
             return UnityEngine.Time.time - impact.Time < 1.0f;
         }
 
@@ -242,6 +267,7 @@ namespace PLATE.Client.Overlay
             All.Buffer.AddRange(Ballistics.OrganZones.Report());
             All.Buffer.AddRange(Patches.BloodPatches.FractureReport());
             All.Buffer.AddRange(Blood.CrippleSystem.FallReport());
+            All.Buffer.AddRange(Patches.BallisticsPatches.BabtRefusalReport());
             All.Buffer.AddRange(Blood.PlateBloodManager.Report());
             FlushLog();
 
@@ -249,6 +275,7 @@ namespace PLATE.Client.Overlay
             Ballistics.OrganZones.ResetTally();
             Patches.BloodPatches.ResetFractureTally();
             Blood.CrippleSystem.ResetFallTally();
+            Patches.BallisticsPatches.ResetBabtRefusalTally();
             Blood.PlateBloodManager.ResetTally();
         }
 

@@ -38,6 +38,33 @@ namespace PLATE.Client
         Extended,
     }
 
+    /// <summary>
+    /// Where the excess of a hit goes once it has emptied the part it struck. Public
+    /// because BepInEx binds it. The routes themselves are <see cref="Blood.DamageOverflow"/>.
+    /// </summary>
+    public enum DamageOverflowMode
+    {
+        /// <summary>The game's spill, untouched.</summary>
+        FullVanilla,
+
+        /// <summary>The game's distribution, our share per source.</summary>
+        FullCustom,
+
+        /// <summary>Only into the part the source is attached to; a leg stops at a
+        /// destroyed stomach.</summary>
+        Nearest,
+
+        /// <summary>As Nearest, but a leg passes on through a destroyed stomach to the
+        /// thorax.</summary>
+        NearestCascade,
+
+        /// <summary>Only from the stomach into the thorax.</summary>
+        Torso,
+
+        /// <summary>No spill at all.</summary>
+        None,
+    }
+
     internal sealed class ConfigurationManagerAttributes
     {
         public bool? IsAdvanced;
@@ -76,6 +103,21 @@ namespace PLATE.Client
         public static ConfigEntry<float> BabtWallCm;
         public static ConfigEntry<float> BabtEnergyScale;
         public static ConfigEntry<float> BabtInternalBleedRate;
+
+        // impact spot, pad and deformation criteria of the Extended BABT (MODEL.md, BABT)
+        public static ConfigEntry<float> BabtBulgeRadiusCalibres;
+        public static ConfigEntry<float> BabtPadSpreadDeg;
+        public static ConfigEntry<float> BabtChestDepthCm;
+        public static ConfigEntry<float> BabtVcAis4;
+        public static ConfigEntry<float> BabtCompressionAis4;
+        public static ConfigEntry<float> BabtAbdomenDepthCm;
+        public static ConfigEntry<float> BabtAbdomenVcAis4;
+        public static ConfigEntry<float> BabtAbdomenCompressionAis4;
+        public static ConfigEntry<float> BabtAbdomenForceAis4Kn;
+        public static ConfigEntry<float> BabtHpPerAisSquare;
+        public static ConfigEntry<float> BabtAisCap;
+        public static ConfigEntry<float> BabtWitnessBfsAis1Mm;
+        public static ConfigEntry<float> BabtWitnessBfsAis4Mm;
         public static ConfigEntry<bool> FragRescale;
         public static ConfigEntry<bool> PhysDamageModel;
         public static ConfigEntry<bool> PhysArmorModel;
@@ -101,9 +143,16 @@ namespace PLATE.Client
         public static ConfigEntry<float> YawSpreadSigma;
         public static ConfigEntry<float> TissueSpread;
         public static ConfigEntry<float> ZoneShiftMm;
-        public static ConfigEntry<float> VitalBrainMult;
-        public static ConfigEntry<float> VitalJawMult;
-        public static ConfigEntry<float> VitalNeckMult;
+        // Replaced by the organ zones of the head and neck (v24); read once by the migration.
+        public static ConfigEntry<float> LegacyVitalBrainMult;
+        public static ConfigEntry<float> LegacyVitalJawMult;
+        public static ConfigEntry<float> LegacyVitalNeckMult;
+        public static ConfigEntry<float> OrganKBrain;
+        public static ConfigEntry<float> OrganBrainLethalMm;
+        public static ConfigEntry<float> OrganSkullShell;
+        public static ConfigEntry<float> OrganNeckShell;
+        public static ConfigEntry<float> OrganSpineStrip;
+        public static ConfigEntry<float> OrganLiverHeightShare;
         public static ConfigEntry<float> FragEnergyShare;
         public static ConfigEntry<float> GrenadeFragmentRange;
         public static ConfigEntry<bool> FragmentsStoppedByArmor;
@@ -129,7 +178,10 @@ namespace PLATE.Client
         public static ConfigEntry<float> StomachDestroyedBleed;
         // "Leg/Arm destroyed bleed" retired: a destroyed limb now opens a heavy external
         // bleed, whose rate comes from BleedHeavyLeg/BleedHeavyArm (or the femoral branch)
-        public static ConfigEntry<bool> LimbHitsCanKill;
+        public static ConfigEntry<DamageOverflowMode> OverflowMode;
+        public static ConfigEntry<float> OverflowArmsPct;
+        public static ConfigEntry<float> OverflowLegsPct;
+        public static ConfigEntry<float> OverflowStomachPct;
         public static ConfigEntry<bool> CrippleEnabled;
         public static ConfigEntry<float> CrippleStaminaCoeff;
         public static ConfigEntry<float> CrippleSpeedLimit;
@@ -198,6 +250,10 @@ namespace PLATE.Client
         public static ConfigEntry<float> MarkerRayScale;
         public static ConfigEntry<float> MarkerTextScale;
         public static ConfigEntry<Overlay.LabelProjection> MarkerLabelProjection;
+        public static ConfigEntry<bool> CorpseHealthTab;
+        public static ConfigEntry<bool> LedgerDetails;
+        public static ConfigEntry<int> LedgerMaxHits;
+        public static ConfigEntry<bool> CorpseTabDiagnostics;
 
         // --- Player survivability (section 7) ---
         // The overrides that depart from the model on purpose; the ": Player" halves of
@@ -234,6 +290,9 @@ namespace PLATE.Client
         // Retired with the section-8 move; read once by the v6 migration.
         public static ConfigEntry<bool> LegacyBloodHudVisible;
 
+        // Replaced by "Damage overflow"; read once by the v23 migration.
+        public static ConfigEntry<bool> LegacyLimbHitsCanKill;
+
         // --- Debug ---
         public static ConfigEntry<ObstacleLogMode> ObstacleLog;
         public static ConfigEntry<bool> ObstacleLogMineOnly;
@@ -243,6 +302,7 @@ namespace PLATE.Client
         public static ConfigEntry<bool> SelfTestOnLoad;
         public static ConfigEntry<bool> VerboseLog;
         public static ConfigEntry<bool> AnatomyDebug;
+        public static ConfigEntry<Overlay.HitboxLayoutLogMode> HitboxLayoutLog;
         public static ConfigEntry<bool> PerfTrace;
         public static ConfigEntry<int> ConfigVersion;
 
@@ -258,10 +318,10 @@ namespace PLATE.Client
         ///
         /// 12 to 22 were the migrations of a recoil module that was developed here and
         /// moved to a mod of its own before it was ever released. The number stays: a
-        /// config that already reached 22 must not run 2 to 11 again, and the next
-        /// migration here is 23.
+        /// config that already reached 22 must not run 2 to 11 again, so the first
+        /// migration after them is 23.
         /// </summary>
-        private const int CurrentConfigVersion = 22;
+        private const int CurrentConfigVersion = 24;
 
         /// <summary>Shown on a key that only exists to be read once by a migration.</summary>
         private const string RetiredNote =
@@ -274,6 +334,14 @@ namespace PLATE.Client
             public ConfigEntry<float> DuraBlockMult;
             public ConfigEntry<float> DuraPenMult;
             public ConfigEntry<float> SpreadCm;
+
+            /// <summary>Through-thickness crush law of a soft panel of this material standing
+            /// between a plate and the body (Extended BABT pad); a zero modulus means the
+            /// material is no pad.</summary>
+            public ConfigEntry<float> PadModulusMPa;
+
+            public ConfigEntry<float> PadPlateauMPa;
+            public ConfigEntry<float> PadDensificationStrain;
         }
 
         public static readonly Dictionary<EArmorMaterial, MaterialProfile> Materials =
@@ -357,7 +425,8 @@ namespace PLATE.Client
                 "Simple: the established stopped-round BABT model with its 2 HP plateau and " +
                 "40 HP maximum at default settings. Extended: estimated armor/body mechanics " +
                 "for the chest and abdomen, including additional blunt trauma on penetration; " +
-                "no fixed 2/40 HP limits. Unsupported constructions use a fallback.");
+                "no fixed 2/40 HP limits. What the mechanics cannot compute delivers no blunt " +
+                "injury, with the reason in the journal.");
             FragRescale = Bind(sBal, "Fragment energy budget", true,
                 "Bullet fragments split a real share of the energy (total damage never " +
                 "exceeds the bullet's budget) instead of vanilla's bonus damage out of thin air.");
@@ -415,16 +484,41 @@ namespace PLATE.Client
                 "Broken armor does not protect.");
 
             // ===== 2. Ballistics (advanced) =====
-            VitalBrainMult = Bind(sBal, "Vital multiplier: brain", 3.0f,
-                "Damage multiplier for brain zones (skull/face/temple/eyes): the volumetric " +
-                "model is calibrated on torso muscle; the brain is more sensitive per mm³ destroyed.",
+            // v24: the flat head and neck multipliers became zones of the body (brain and
+            // cervical cord as cores of the head and neck colliders); the old keys stay
+            // bound so the migration can carry a changed brain value over.
+            LegacyVitalBrainMult = BindRetired(sBal, "Vital multiplier: brain", 3.0f,
+                new AcceptableValueRange<float>(1f, 10f));
+            LegacyVitalJawMult = BindRetired(sBal, "Vital multiplier: jaw", 1.5f,
+                new AcceptableValueRange<float>(1f, 10f));
+            LegacyVitalNeckMult = BindRetired(sBal, "Vital multiplier: neck", 2.0f,
+                new AcceptableValueRange<float>(1f, 10f));
+            OrganKBrain = Bind(sBal, "Organ: brain severity", 3.0f,
+                "Damage multiplier for a channel or a cavity into the brain's core that " +
+                "stopped short of the lethal depth, at full involvement. The face, the " +
+                "jaw and the ears are ordinary tissue.",
                 new AcceptableValueRange<float>(1f, 10f), true);
-            VitalJawMult = Bind(sBal, "Vital multiplier: jaw", 1.5f,
-                "Jaw zone multiplier (grievous, but it is not the brain).",
-                new AcceptableValueRange<float>(1f, 10f), true);
-            VitalNeckMult = Bind(sBal, "Vital multiplier: neck", 2.0f,
-                "Neck multiplier (major vessels; the blood loss itself comes from the blood system).",
-                new AcceptableValueRange<float>(1f, 10f), true);
+            OrganBrainLethalMm = Bind(sBal, "Organ: brain lethal depth, mm", 20f,
+                "Channel inside the brain's core — past the skull and scalp shell — that " +
+                "is death. A bullet that defeated a helmet and stopped in the bone is " +
+                "not there yet.",
+                new AcceptableValueRange<float>(1f, 150f), true);
+            OrganSkullShell = Bind(sBal, "Organ: skull shell fraction", 0.10f,
+                "Outer share of the skull colliders' (ParietalHead, BackHead) radius that " +
+                "is bone and scalp; the rest is brain.",
+                new AcceptableValueRange<float>(0f, 0.9f), true);
+            OrganNeckShell = Bind(sBal, "Organ: neck shell fraction", 0.30f,
+                "Outer share of the neck colliders' (BackHead, NeckBack) radius that is " +
+                "muscle and skin; the rest is the cervical column with the cord in it.",
+                new AcceptableValueRange<float>(0f, 0.9f), true);
+            OrganSpineStrip = Bind(sBal, "Organ: spine strip width share", 0.15f,
+                "Share of the back colliders' width (SpineTop, SpineDown, PelvisBack) that " +
+                "is the spinal column, centred. The rest of those thin boxes is the back.",
+                new AcceptableValueRange<float>(0.02f, 1f), true);
+            OrganLiverHeightShare = Bind(sBal, "Organ: liver height share", 0.667f,
+                "Share of the right abdomen box (RightSideChestDown) the liver takes, from " +
+                "the top down — under the diaphragm; the bottom is bowel.",
+                new AcceptableValueRange<float>(0.1f, 1f), true);
             OrganTissueStrengthMPa = Bind(sBal, "Organ: tissue radial strength, MPa", 1.0f,
                 "The one constant behind the temporary cavity radius: dE/dx = pi r^2 sigma. " +
                 "At the default, 7.62x51 makes a cavity of about 60 mm radius, 9x19 about " +
@@ -538,7 +632,7 @@ namespace PLATE.Client
             BabtBodyMassKg = Bind(sBal, "BABT body mass, kg", 80f,
                 "W in the Sturdivan formula.", new AcceptableValueRange<float>(50f, 120f), true);
             BabtWallCm = Bind(sBal, "BABT body wall, cm", 3.5f,
-                "Estimated body-wall depth for BC effects and the Extended abdomen tissue mass.",
+                "Estimated body-wall depth for BC effects (Simple mode).",
                 new AcceptableValueRange<float>(1f, 6f), true);
             BabtEnergyScale = Bind(sBal, "BABT energy scale", 1f,
                 "Throughput energy multiplier for legacy injury and estimated Extended fallback. " +
@@ -547,6 +641,59 @@ namespace PLATE.Client
             BabtInternalBleedRate = Bind(sBal, "BABT internal bleed, ml per s", 2.5f,
                 "Internal bleed rate from BABT; probability grows from BC1 to BC2.",
                 new AcceptableValueRange<float>(0f, 20f), true);
+            BabtBulgeRadiusCalibres = Bind(sBal, "BABT: bulge radius, calibres", 2.5f,
+                "Radius of the back-face bulge on the plate's rear, in projectile calibres. " +
+                "The body-contact footprint grows from it through the pad (Extended).",
+                new AcceptableValueRange<float>(0.5f, 10f), true);
+            BabtPadSpreadDeg = Bind(sBal, "BABT: pad spread angle, deg", 45f,
+                "Half-angle at which the bulge footprint widens through each millimetre of " +
+                "pad and panel between the plate and the body (Extended).",
+                new AcceptableValueRange<float>(0f, 80f), true);
+            BabtChestDepthCm = Bind(sBal, "BABT: chest depth, cm", 23f,
+                "Anteroposterior chest depth the compression fraction and the Viscous " +
+                "Criterion are normalised by (Kroell et al.).",
+                new AcceptableValueRange<float>(15f, 35f), true);
+            BabtVcAis4 = Bind(sBal, "BABT: VC at AIS 4, m/s", 1.0f,
+                "Thoracic Viscous Criterion (max of compression velocity times compression " +
+                "fraction) read as AIS 4 — Viano & Lau: 1.0 m/s is a 25% chance of AIS 4+.",
+                new AcceptableValueRange<float>(0.3f, 3f), true);
+            BabtCompressionAis4 = Bind(sBal, "BABT: chest compression at AIS 4", 0.40f,
+                "Thoracic compression fraction read as AIS 4 (Kroell: 30-35% is AIS 3+).",
+                new AcceptableValueRange<float>(0.1f, 0.8f), true);
+            BabtAbdomenDepthCm = Bind(sBal, "BABT: abdomen depth, cm", 25f,
+                "Anteroposterior abdomen depth the abdominal compression fraction and Viscous " +
+                "Criterion are normalised by (estimate for a mid-size male).",
+                new AcceptableValueRange<float>(15f, 40f), true);
+            BabtAbdomenVcAis4 = Bind(sBal, "BABT: abdomen VC at AIS 4, m/s", 1.98f,
+                "Abdominal Viscous Criterion read as AIS 4 — Viano et al. 1989: 1.98 m/s is a " +
+                "25% chance of AIS 4+ in lateral pendulum impacts.",
+                new AcceptableValueRange<float>(0.3f, 5f), true);
+            BabtAbdomenCompressionAis4 = Bind(sBal, "BABT: abdomen compression at AIS 4", 0.437f,
+                "Abdominal compression fraction read as AIS 4 — Viano et al. 1989: 43.7% is a " +
+                "25% chance of AIS 4+.",
+                new AcceptableValueRange<float>(0.1f, 0.9f), true);
+            BabtAbdomenForceAis4Kn = Bind(sBal, "BABT: abdomen force at AIS 4, kN", 6.73f,
+                "Peak force on the abdomen read as AIS 4 — Viano et al. 1989: 6.73 kN is a 25% " +
+                "chance of AIS 4+, and force was the best correlate of abdominal injury there.",
+                new AcceptableValueRange<float>(1f, 30f), true);
+            BabtHpPerAisSquare = Bind(sBal, "BABT: HP per AIS squared", 5.3f,
+                "Blunt injury HP = this times the estimated AIS squared — the same squares " +
+                "the organ zones are scored on. 5.3 puts AIS 4 at a full chest.",
+                new AcceptableValueRange<float>(0.5f, 20f), true);
+            BabtAisCap = Bind(sBal, "BABT: AIS cap", 5f,
+                "Ceiling of the estimated blunt AIS; the criteria extrapolate linearly above " +
+                "their AIS 4 anchors up to it.",
+                new AcceptableValueRange<float>(3f, 6f), true);
+            BabtWitnessBfsAis1Mm = Bind(sBal, "BABT: witness BFS at AIS 1, mm", 29.2f,
+                "Backface signature a woven panel's cone leaves in the standard's witness that " +
+                "reads as AIS 1 — the mean depth of the recreated field cases that bruised and " +
+                "no more (Behind Armor Blunt Trauma: Recreation of Field Cases, 30th ISB 2017).",
+                new AcceptableValueRange<float>(5f, 60f), true);
+            BabtWitnessBfsAis4Mm = Bind(sBal, "BABT: witness BFS at AIS 4, mm", 43.6f,
+                "Backface signature that reads as AIS 4 — the mean depth of the recreated field " +
+                "cases with more than a bruise, and the 44 mm the standard limits: Prather's goats " +
+                "put a few per cent of lethality there (Hanlon & Gillich 2012).",
+                new AcceptableValueRange<float>(10f, 100f), true);
             FragEnergyShare = Bind(sBal, "Fragment share", 0.4f,
                 "Bullet fragmentation: with the physical model — the share of MASS that " +
                 "goes into fragments (split evenly; fragment damage/penetration are " +
@@ -644,14 +791,44 @@ namespace PLATE.Client
             DisorientRetreatM = Bind(sBlood, "Disorientation retreat, m", 6f,
                 "How far away from the shooter the disoriented bot tries to fall back.",
                 new AcceptableValueRange<float>(0f, 20f), true);
-            // not a player switch — it changes how a destroyed limb behaves for everyone,
-            // which is why it sits with the rest of the trauma rules rather than in 7
-            LimbHitsCanKill = Bind(sBlood, "Limb hits can kill", true,
-                "Vanilla behaviour, and it applies to everyone — you and bots alike. " +
-                "Destroying an arm or a leg spills the excess damage over the surviving " +
-                "parts, which is how shot-off legs kill. Turn off and arms and legs stop " +
-                "being a route to death: they still take damage, black out, bleed and " +
-                "cripple, but nothing carries over from them into the torso or the head.");
+            // not a player switch — it changes how a destroyed part behaves for everyone,
+            // which is why it sits with the rest of the trauma rules rather than in 7.
+            // The share defaults are vanilla's own numbers (globals HandsOverdamage 0.7,
+            // LegsOverdamage 1.0, StomachOverdamage 1.5, times the 0.7 every receiving
+            // part takes), so Full (custom) changes nothing until a slider moves.
+            OverflowMode = Bind(sBlood, "Damage overflow", DamageOverflowMode.FullVanilla,
+                "Where the rest of a hit goes once it has emptied an arm, a leg or the " +
+                "stomach. Applies to everyone — you and bots alike. The part itself still " +
+                "takes its damage, blacks out, bleeds and cripples in every mode.\n" +
+                "FullVanilla — the game's spill: the excess is spread over every surviving " +
+                "part, head included. This is how shot-off legs kill, and how a black " +
+                "stomach passes every later hit on to the whole body.\n" +
+                "FullCustom — the same spread, but the share that lands is set by the three " +
+                "'Overflow from' sliders below.\n" +
+                "Nearest — only into the part the source is attached to: an arm into the " +
+                "thorax, a leg into the stomach, the stomach into the thorax. Shares from " +
+                "the sliders. Once the stomach is black a leg's excess stops there: damage " +
+                "to a leg never reaches the thorax.\n" +
+                "NearestCascade — as Nearest, but a leg's excess passes on through a black " +
+                "stomach to the thorax at both shares (legs × stomach), as a hit on the " +
+                "black stomach itself would.\n" +
+                "Torso — only from the stomach into the thorax, at the stomach's share; " +
+                "arms and legs spill nothing.\n" +
+                "None — no spill at all.\n" +
+                "The head and the thorax kill when destroyed; their excess exists only " +
+                "under Prevent death, and only the two Full modes pass it on.");
+            OverflowArmsPct = Bind(sBlood, "Overflow from arms, %", 49f,
+                "Share of the excess from a black arm that lands on other parts, in total. " +
+                "Used by FullCustom and both Nearest modes. 49 = vanilla (0.7 × 0.7).",
+                new AcceptableValueRange<float>(0f, 200f));
+            OverflowLegsPct = Bind(sBlood, "Overflow from legs, %", 70f,
+                "Share of the excess from a black leg that lands on other parts, in total. " +
+                "Used by FullCustom and both Nearest modes. 70 = vanilla (1.0 × 0.7).",
+                new AcceptableValueRange<float>(0f, 200f));
+            OverflowStomachPct = Bind(sBlood, "Overflow from stomach, %", 105f,
+                "Share of the excess from a black stomach that lands on other parts, in " +
+                "total. Used by every mode but FullVanilla and None. 105 = vanilla (1.5 × 0.7).",
+                new AcceptableValueRange<float>(0f, 200f));
             CrippleEnabled = Bind(sBlood, "Cripple on destroyed part", true,
                 "A destroyed body part = sprint ban, Endurance/Strength bonus rollback " +
                 "and a speed limit — until surgery.");
@@ -847,6 +1024,29 @@ namespace PLATE.Client
                 "scaled from the viewport, immune to the pixel rect. MainCamera = " +
                 "Camera.main instead of EFT's own. Switch until the text sits on the " +
                 "cross; the Verbose log prints where it lands.", null, true);
+            // Not behind Advanced, unlike the rest of the section: it is an instrument
+            // like them (it changes nothing in the game), but it is the one a player who
+            // never opens a debug panel would want, and it lives here rather than in a
+            // section of its own because what it shows is the overlay's numbers.
+            CorpseHealthTab = Bind(sOverlay, "Corpse health tab", false,
+                "Hit and blood ledger. Searching a body adds a HEALTH tab next to LOOT: " +
+                "the dead bot's silhouette, HP, effects and hit icons, every hit's numbers " +
+                "in the icon tooltip (HP lost, raw damage, wound/BABT split, armor " +
+                "durability, energy and speed), and the blood it had left, lost per body " +
+                "part. The same ledger extends your own Health tab in raid. Observation " +
+                "only — nothing in the game changes. Takes effect at once; hits from before " +
+                "it was switched on are not in the record.");
+            LedgerDetails = Bind(sOverlay, "Ledger details", false,
+                "Hit tooltips open in the detailed view: every number in columns — HP lost, " +
+                "wound and blunt trauma, armour durability by slot, stamina, energy and " +
+                "speed on arrival. Off, they open in the short one: what hit, how and how " +
+                "much. Holding Shift over an icon shows the other view; the DETAILS checkbox " +
+                "in the top-left corner of the health screen flips this setting. Takes " +
+                "effect at once.");
+            LedgerMaxHits = Bind(sOverlay, "Corpse ledger: max hits per victim", 64,
+                "How many hits are kept per victim; the oldest are dropped first and the " +
+                "summary says how many. A bound on memory in a long raid, not a filter.",
+                new AcceptableValueRange<int>(8, 512), true);
 
             // ===== 6. Debug (all advanced, off by default) =====
             // The journal is deliberately NOT under the overlay section: it used to be,
@@ -883,6 +1083,14 @@ namespace PLATE.Client
                 new AcceptableValueRange<float>(0.2f, 10f), true);
             TrackSelfHits = Bind(sDebug, "Track hits on you", false,
                 "Instrument hits ON YOU (noisy during development).", null, true);
+            CorpseTabDiagnostics = Bind(sDebug, "Corpse tab diagnostics", false,
+                "Instruments the hit ledger and its screens: ledger-diag.log next to the " +
+                "plugin (every recorded hit, a blood audit at every death, the layout, " +
+                "on-screen rectangles and click probes of the corpse tab and the Health " +
+                "tab, each tooltip rewrite, a raid summary) and screenshots in " +
+                "ledger-diag/ (both tabs and a hit tooltip for the first two bodies you " +
+                "search, your own Health tab once a raid). The second tab of a body is " +
+                "photographed when you switch to it yourself.", null, true);
             SelfTestOnLoad = Bind(sDebug, "Patch targets self-test on load", true,
                 "Resolve all patch targets on startup and log the result " +
                 "(catches name drift after an SPT update — a single log line).", null, true);
@@ -893,6 +1101,13 @@ namespace PLATE.Client
                 "axes resolved against the character, and where in it the bullet entered " +
                 "(signed fractions, +width being the target's own right). Turn on to check " +
                 "the organ zones sit where the anatomy says; noisy otherwise.", null, true);
+            HitboxLayoutLog = Bind(sDebug, "Log hitbox layout", Overlay.HitboxLayoutLogMode.Off,
+                "Writes hitbox-layout.log next to the plugin a second after a character " +
+                "spawns: every hitbox's real shape (box sides, capsule radius and length, " +
+                "sphere radius — not the bounding box), its centre, extent and orientation " +
+                "in the character's own frame, and how it meets the others — overlap depth " +
+                "or gap, and in which direction. YouAndFirstBot = you and one bot per raid; " +
+                "EveryCharacter = everyone. Takes effect at once.", null, true);
             PerfTrace = Bind(sDebug, "Perf trace", false,
                 "Profile PLATE subsystems: [PLATE-PERF] lines every 5 s.", null, true);
             ConfigVersion = Bind(sDebug, "Config version (internal)", 1,
@@ -1042,6 +1257,12 @@ namespace PLATE.Client
             // ": Player" moves above — bind the old pair so the migration can read it.
             LegacyBloodHudVisible = BindRetired(sBlood, "Blood HUD", true);
 
+            // "Limb hits can kill" (on/off for arms and legs) became "Damage overflow" in
+            // v23. Same section, so the old pair is bound under its own name for the read.
+            LegacyLimbHitsCanKill = BindRetired(sBlood, "Limb hits can kill", true,
+                desc: "Replaced by \"Damage overflow\". Read once on update to carry your " +
+                      "value across; editing it now does nothing.");
+
             MigrateDefaults();
         }
 
@@ -1067,8 +1288,18 @@ namespace PLATE.Client
                 [EArmorMaterial.Glass] = (1.80f, 1f, 3f, "cracks"),
             };
 
+            // the through-thickness crush of a woven pack: an engineering estimate of a
+            // transverse compression curve (initial modulus, crush plateau, densification
+            // strain), to be replaced by a measured one. Hard materials are no pad.
+            var padDefaults = new Dictionary<EArmorMaterial, (float E, float Plateau, float Strain)>
+            {
+                [EArmorMaterial.Aramid] = (5f, 2f, 0.5f),
+                [EArmorMaterial.UHMWPE] = (8f, 3f, 0.4f),
+            };
+
             foreach (var kv in defaults)
             {
+                padDefaults.TryGetValue(kv.Key, out var pad);
                 Materials[kv.Key] = new MaterialProfile
                 {
                     DuraBlockMult = Bind(section, $"{kv.Key} durability mult on block",
@@ -1082,6 +1313,19 @@ namespace PLATE.Client
                         kv.Value.Spread,
                         "Effective behind-armor energy distribution diameter (D in the Sturdivan formula).",
                         new AcceptableValueRange<float>(1f, 20f), true),
+                    PadModulusMPa = Bind(section, $"{kv.Key} pad modulus, MPa", pad.E,
+                        "Through-thickness elastic modulus of a soft panel of this material " +
+                        "acting as the pad behind a plate (Extended BABT). 0 = not a pad.",
+                        new AcceptableValueRange<float>(0f, 200f), true),
+                    PadPlateauMPa = Bind(section, $"{kv.Key} pad plateau stress, MPa", pad.Plateau,
+                        "Crush plateau stress of that pad: the body sees no more than this over " +
+                        "the contact footprint until the pad densifies.",
+                        new AcceptableValueRange<float>(0f, 100f), true),
+                    PadDensificationStrain = Bind(section, $"{kv.Key} pad densification strain",
+                        pad.Strain,
+                        "Compression fraction at which that pad is crushed solid and the load " +
+                        "passes straight through.",
+                        new AcceptableValueRange<float>(0.05f, 0.95f), true),
                 };
             }
         }
@@ -1228,6 +1472,30 @@ namespace PLATE.Client
             if (ConfigVersion.Value < 11)
             {
                 Migrate(ArmorResistPerClass, 10f, 12f);
+            }
+
+            // v23: "Limb hits can kill" became "Damage overflow". The old switch off meant
+            // "arms and legs spill nothing, the stomach spills as in vanilla" — exactly
+            // FullCustom with the two limb shares at zero and the stomach's left at its
+            // vanilla default, so that is what it carries over to. On (the default) is
+            // FullVanilla, which is already the new default. Written out because Migrate
+            // needs IEquatable, which an enum is not (see v10).
+            if (ConfigVersion.Value < 23 && !LegacyLimbHitsCanKill.Value &&
+                OverflowMode.Value == DamageOverflowMode.FullVanilla)
+            {
+                OverflowMode.Value = DamageOverflowMode.FullCustom;
+                OverflowArmsPct.Value = 0f;
+                OverflowLegsPct.Value = 0f;
+            }
+
+            // v24: the flat "Vital multiplier: brain" became the brain zone's severity. A
+            // value the player had changed carries over to the new key; the jaw and neck
+            // multipliers have no successor (the face is ordinary tissue, the neck's
+            // vessels are the bleeding model's) and are retired. Its own block, like v8.
+            if (ConfigVersion.Value < 24 &&
+                System.Math.Abs(LegacyVitalBrainMult.Value - 3.0f) > 1e-4f)
+            {
+                OrganKBrain.Value = LegacyVitalBrainMult.Value;
             }
 
             ConfigVersion.Value = CurrentConfigVersion;
