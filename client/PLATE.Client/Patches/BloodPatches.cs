@@ -186,44 +186,29 @@ namespace PLATE.Client.Patches
             }
 
             var part = effect.BodyPart;
+
+            // the femoral or an iliac artery: the wound channel that opened this bleed
+            // crossed the vessel's zone (OrganZones) — geometry decided it, there is no roll
+            if (state.ArteryOpenedAt.TryGetValue(part, out var openedAt) &&
+                Time.time - openedAt < ArteryWindowSec)
+            {
+                var name = part == EBodyPart.Stomach ? "ILIAC ARTERY" : "FEMORAL ARTERY";
+                Overlay.HitFeed.PushPanel(
+                    $"{Overlay.OverlayHud.NameOf(player)} {name} " +
+                    $"— {PlateClientConfig.FemoralBleedMlSec.Value:0} ml/s");
+                Overlay.HitFeed.PushFloat(player.ProfileId,
+                    player.Position + UnityEngine.Vector3.up * 1.75f,
+                    name, new UnityEngine.Color(1f, 0.1f, 0.1f));
+                return PlateClientConfig.FemoralBleedMlSec.Value;
+            }
+
             switch (part)
             {
                 case EBodyPart.LeftLeg:
                 case EBodyPart.RightLeg:
-                    // femoral artery: only if the wound landed in the thigh/pelvis
-                    // (Thigh/Pelvis hitboxes; the calf gets a regular arterial bleed),
-                    // and only with a chance: the artery occupies a small share of the
-                    // thigh's cross-section
-                    if (state.LastHitCollider.TryGetValue(part, out var hit) &&
-                        Time.time - hit.Time < 3f &&
-                        IsFemoralZone(hit.Collider) &&
-                        UnityEngine.Random.value < PlateClientConfig.FemoralChance.Value)
-                    {
-                        Overlay.HitFeed.PushPanel(
-                            $"{Overlay.OverlayHud.NameOf(player)} FEMORAL ARTERY " +
-                            $"({hit.Collider}) — {PlateClientConfig.FemoralBleedMlSec.Value:0} ml/s");
-                        Overlay.HitFeed.PushFloat(player.ProfileId,
-                            player.Position + UnityEngine.Vector3.up * 1.75f,
-                            "FEMORAL ARTERY", new UnityEngine.Color(1f, 0.1f, 0.1f));
-                        return PlateClientConfig.FemoralBleedMlSec.Value;
-                    }
-
                     return PlateClientConfig.BleedHeavyLeg.Value;
 
                 case EBodyPart.Stomach:
-                    // groin: the Pelvis collider maps to Stomach — iliac vessels,
-                    // same lethality as the femoral artery
-                    if (state.LastHitCollider.TryGetValue(part, out var pelvisHit) &&
-                        Time.time - pelvisHit.Time < 3f &&
-                        IsFemoralZone(pelvisHit.Collider) &&
-                        UnityEngine.Random.value < PlateClientConfig.FemoralChance.Value)
-                    {
-                        Overlay.HitFeed.PushPanel(
-                            $"{Overlay.OverlayHud.NameOf(player)} ILIAC ARTERY " +
-                            $"({pelvisHit.Collider}) — {PlateClientConfig.FemoralBleedMlSec.Value:0} ml/s");
-                        return PlateClientConfig.FemoralBleedMlSec.Value;
-                    }
-
                     return PlateClientConfig.BleedHeavyTorso.Value;
 
                 case EBodyPart.LeftArm:
@@ -254,13 +239,12 @@ namespace PLATE.Client.Patches
             }
         }
 
-        private static bool IsFemoralZone(EBodyPartColliderType collider)
-        {
-            return collider == EBodyPartColliderType.LeftThigh ||
-                   collider == EBodyPartColliderType.RightThigh ||
-                   collider == EBodyPartColliderType.Pelvis ||
-                   collider == EBodyPartColliderType.PelvisBack;
-        }
+        /// <summary>
+        /// How long after the hit a heavy bleed in the same part is still that hit's: the
+        /// game adds the effect within the same damage event, the slack covers a frame or
+        /// two of reordering and nothing more.
+        /// </summary>
+        private const float ArteryWindowSec = 3f;
 
         // --- 2. Guaranteed light bleeding on a penetrating wound ---
 
@@ -304,8 +288,8 @@ namespace PLATE.Client.Patches
                     return;
                 }
 
-                // remember the wound collider — it decides femoral/iliac artery once
-                // vanilla applies HeavyBleeding to this part
+                // remember the wound collider — it decides the region of the bleed this
+                // hit opens
                 state.LastHitCollider[bodyPart] = (damageInfo.BodyPartColliderType, Time.time);
 
                 // push: the damage may have destroyed the part — recalculate cripples on the next tick

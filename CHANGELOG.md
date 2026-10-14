@@ -125,9 +125,12 @@ chest hit is the same chest hit, and how badly a wound bleeds is a number
 attached to the cartridge — the same round bleeds identically through a thigh and
 through the middle of a chest.
 
-**PLATE:** the hitboxes the game already has are read as anatomy. The middle third
-of the upper ribcage is the heart and the great vessels behind it; the right third
-of the lower ribcage is the liver; the thin spine collider is the cord. Which way
+**PLATE:** the hitboxes the game already has are read as anatomy, and the organs
+sit inside them where an anatomy atlas puts them: the heart behind the sternum and
+left of the midline, the aorta down the front of the spine, the liver under the
+right ribs with its left lobe across the midline, the spleen high at the back of
+the left flank, the iliac arteries low in the front of the pelvis, the femoral
+artery down the inside of each thigh, the cord in the middle of the back. Which way
 round a hitbox is gets worked out at the moment of the hit, so the liver stays on
 the target's own right whichever way they are facing. Consequences you will feel:
 
@@ -139,10 +142,14 @@ the target's own right whichever way they are facing. Consequences you will feel
   organ the bullet itself missed, which raises the damage and can stop a heart or
   tear a liver loose. A pistol practically never does either — it has no cavity
   worth the name.
-- **Some wounds cannot be bandaged.** An opened liver or a torn great vessel
-  bleeds internally, and no bandage, tourniquet or hemostatic reaches it. That is
-  a death in tens of seconds rather than instantly, which is where the casualty
-  data puts most of it.
+- **Some wounds cannot be bandaged.** An opened liver, spleen or aorta bleeds
+  internally, and no bandage, tourniquet or hemostatic reaches it. That is a death
+  in tens of seconds rather than instantly, which is where the casualty data puts
+  most of it — the aorta fastest, the spleen over a few minutes.
+- **The femoral artery is where it is.** A round through the inside of the upper
+  thigh, or low through the front of the pelvis, opens the artery and the heavy
+  bleed that follows is arterial; a round through the outside of the thigh does
+  not. This used to be a 40% roll on any heavy bleed from the thigh or the pelvis.
 - **Bleeding is decided by what was cut.** How much of a plane the channel swept
   and what vessels run where it swept it, instead of a per-cartridge number. A
   clipped forearm and a crossed torso are no longer the same wound.
@@ -777,6 +784,15 @@ cartridges as `ChargeG`. PLATE itself does not use either.
   the skull colliders with 20 mm into it lethal; the cervical cord the inner 70%
   of the neck colliders. The flat head and neck damage multipliers are gone — the
   face, the jaw and the ears are ordinary tissue; the front of the neck bleeds.
+- **Organs placed by anatomy.** The heart is no longer the whole middle third of
+  the chest front to back but a block of about a litre behind the sternum, left of
+  the midline. New zones: the spleen, the aorta (chest, abdomen and pelvis) and the
+  femoral and iliac arteries. The aorta and the spleen bleed internally — the aorta
+  at the full organ rate, the spleen at a share — and kill by blood loss, not on the
+  spot; a spleen torn at its hilum bleeds at the full rate. A channel across the
+  femoral or an iliac artery makes that wound's heavy bleed certain and arterial,
+  replacing the old 40% roll; the *Femoral artery chance* setting is retired. Each
+  zone's geometry is a line in the config.
 - **The soft panel behind a pierced plate is the second layer.** A plate
   carrier's panel (Slick, Tactec, AVS, CPC and the like) always was: the game
   iterates it in the plate's own collision and the model decided it with the

@@ -276,7 +276,7 @@ the box.
 
 | Collider | Shape | Stands for | Rule |
 |---|---|---|---|
-| `RibcageUp` | box 233 × 194 × 310 | The ribcage. | — |
+| `RibcageUp` | box 233 × 194 × 310 | The ribcage. | The heart and the descending thoracic aorta (see [the zones](#the-zones)); the rest is lung. |
 | `SpineTop` | box 226 × 17 × 325 | A thin plate over the back of `RibcageUp`. **Not the spine.** | A central strip of 15% of the width is the spinal column. |
 | `LeftSideChestUp`, `RightSideChestUp` | box 89 × 190 × 11 | Thin plates on the sides of the ribcage, marking the armpits. | — |
 
@@ -291,18 +291,18 @@ the box.
 
 | Collider | Shape | Stands for | Rule |
 |---|---|---|---|
-| `LeftSideChestDown`, `RightSideChestDown` | box 223 × 184 × 154 | The left and the right half of the abdomen. | — |
+| `LeftSideChestDown`, `RightSideChestDown` | box 223 × 184 × 154 | The left and the right half of the abdomen. | Right: the liver in its upper two thirds. Left: the liver's left lobe, the spleen and the abdominal aorta. |
 | `RibcageLow` | box 213 × 28 × 325 | A thin plate in front of the two abdomen boxes. | Its role in the model is undecided. |
-| `Pelvis` | box 200 × 200 × 280 | The pelvis and the lower abdomen. | Interpenetrates the two abdomen boxes by about half their height, so a through shot crosses the same tissue twice: the chord of the first crossing has to be accounted for, or the wound is scored twice. |
+| `Pelvis` | box 200 × 200 × 280 | The pelvis and the lower abdomen. | Interpenetrates the two abdomen boxes by about half their height, so a through shot crosses the same tissue twice: the chord of the first crossing has to be accounted for, or the wound is scored twice. The aorta down to its bifurcation in the upper half, the iliac arteries in the lower front. |
 | `PelvisBack` | box 200 × 50 × 280 | A thin plate over the back of `Pelvis`: the buttocks and the lower spine. **Not the cord.** | A central strip of 15% of the width is the lumbar and sacral spine. A hit there must never be an instant death: the cord ends above it, and what a lumbar wound costs is mobility, not life. |
 | `SpineDown` | box 220 × 13 × 325 | A thin plate over the back of the abdomen boxes, between `SpineTop` and `PelvisBack`. **Not the spine.** | The same as `SpineTop`: a central strip of 15% of the width is the spinal column. |
 
 ### Legs (body parts LeftLeg, RightLeg)
 
-| Collider | Shape | Stands for |
-|---|---|---|
-| `LeftThigh`, `RightThigh` | capsule r 100, length 480–492 | The thigh, above the knee. |
-| `LeftCalf`, `RightCalf` | capsule r 86–97, length 476–507 | The lower leg, below the knee. |
+| Collider | Shape | Stands for | Rule |
+|---|---|---|---|
+| `LeftThigh`, `RightThigh` | capsule r 100, length 480–492 | The thigh, above the knee. | The femoral artery: a core running from front-medial at the hip to back-medial at the knee. |
+| `LeftCalf`, `RightCalf` | capsule r 86–97, length 476–507 | The lower leg, below the knee. | — |
 
 ### Armour plate colliders
 
@@ -375,12 +375,9 @@ The rules the implementation follows, numbered so code and tests can cite them.
    and for its length within the part's flesh (the chord of rule 3; past it the
    round is in another part, whose zones its own hit there tests — a channel run
    on past an arm's 25 mm found the spine 300 mm further along the line), is
-   tested against every zone of the body: the heart
-   (middle third of `RibcageUp`), the liver (upper two thirds of
-   `RightSideChestDown`), the cord (a central strip of 15% of the width of
-   `SpineTop` and `SpineDown`), the lumbar spine (the same strip of `PelvisBack`),
-   the brain (the inner 90% of `ParietalHead` and `BackHead`) and the cervical cord
-   (the inner 70% of `BackHead` and `NeckBack`). Nearest first, so the first lethal
+   tested against every zone of the body ([the zones](#the-zones): heart, liver,
+   spleen, aorta, femoral and iliac arteries, the cord, the lumbar spine, the brain,
+   the cervical cord). Nearest first, so the first lethal
    one is the one that killed. A lethal zone floors the damage of the pool the
    wound lands in and, outside the head and chest, continues to the chest as a
    central wound; a severity multiplier is taken only from zones of that same
@@ -452,16 +449,51 @@ The rules the implementation follows, numbered so code and tests can cite them.
 
 There is no heart among BSG's hitboxes, but there are shapes in the right places,
 and an organ is a share of one. Which collider stands for what is fixed in
-[Hitbox anatomy](#hitbox-anatomy). The middle third of `RibcageUp` is the heart
-and the mediastinum behind it; the upper two thirds of `RightSideChestDown` are
-the liver; a central strip, 15% of the width, of `SpineTop` and `SpineDown` is
-the cord and the same strip of `PelvisBack` the lumbar spine; the inner 90% of
-the skull capsules (`ParietalHead`, `BackHead`) is the brain, the outer 10% being
-bone and scalp; the inner 70% of `BackHead` and of the `NeckBack` sphere is the
-cervical cord, the outer 30% being muscle and skin. Lungs get no zone of their
-own, because nearly the whole ribcage is lung and a multiplier on everything is a
-multiplier on nothing — in the AIS table one lobe of lung *is* the reference the
-other zones are scored against, so it is already there at 1.0.
+[Hitbox anatomy](#hitbox-anatomy); where in it each organ lies is the table below.
+Lungs get no zone of their own, because nearly the whole ribcage is lung and a
+multiplier on everything is a multiplier on nothing — in the AIS table one lobe of
+lung *is* the reference the other zones are scored against, so it is already there
+at 1.0.
+
+### The zones
+
+A box zone is a share of a flesh box along its three axes, written the way the
+config writes it: **w** from the character's own left (0) to their right (1), **h**
+from the top of the box, **d** from its front face. Sizes are the rig's flesh boxes
+(`hitbox-layout.log`, 2026-10-14): `RibcageUp` 310 × 233 × 194 (width × height ×
+depth), each abdomen half 154 × 223 × 184 side by side with the seam on the midline,
+`Pelvis` 280 × 200 × 200, `PelvisBack` 280 × 200 × 50, the back skins 325 wide and
+13–17 thick, the thighs capsules r 100. Placement follows the surface projections
+of the organs in Gray's Anatomy (41st ed., "Thorax", "Abdomen", "Lower limb") and
+Netter's atlas.
+
+| Zone | Where | Geometry | Anatomy it stands on | Class |
+|---|---|---|---|---|
+| heart | `RibcageUp` | w 0.27..0.59, h 0.35..0.80, d 0.10..0.60 → ~99 × 105 × 97 mm, 1.0 l | middle mediastinum: 2nd costal cartilage to 5th intercostal space, two thirds left of the midline, from ~2 to ~11 cm behind the sternum; the heart itself is ~12 × 9 × 6 cm | cardiac |
+| aorta | `RibcageUp` | w 0.43..0.51, h 0.30..1.00, d 0.72..0.88 | descending thoracic aorta, left-anterior to the bodies of T4–T12, 2–2.5 cm across | vessel |
+| liver | `RightSideChestDown` | upper two thirds, whole width and depth (`Organ: liver height share`) | right upper quadrant under ribs 5–10, the dome under the diaphragm | organ |
+| liver (left lobe) | `LeftSideChestDown` | w 0.65..1.00, h 0.00..0.50, d 0.00..0.60 | the left lobe reaches the left midclavicular line | organ |
+| spleen | `LeftSideChestDown` | w 0.00..0.45, h 0.00..0.40, d 0.45..1.00 → ~69 × 89 × 101 mm | left upper quadrant under ribs 9–11, posterolateral; 12 × 7 × 4 cm | organ |
+| aorta | `LeftSideChestDown` | w 0.88..1.00, h 0.00..1.00, d 0.70..1.00 | abdominal aorta, left-anterior to L1–L4 | vessel |
+| aorta | `Pelvis` | w 0.43..0.51, h 0.00..0.50, d 0.70..0.85 | down to the bifurcation at L4 | vessel |
+| iliac | `Pelvis` | w 0.42..0.58, h 0.50..1.00, d 0.00..0.50 | common and external iliac arteries either side of the midline, towards the inguinal ligament | vessel |
+| femoral | `Left/RightThigh` | a core of r 15 mm: the capsule's segment with its hip end 0.65 r off the axis front-medially and its knee end 0.5 r back-medially | the femoral triangle in front and medial below the inguinal ligament, the adductor canal in the middle third, the adductor hiatus into the popliteal fossa | vessel |
+| spine | `SpineTop`, `SpineDown` | a central strip of 15% of the width | vertebral bodies ~4.5 cm and the canal ~1.5 cm: 15% of 325 is 49 mm | cns |
+| lumbar | `PelvisBack` | the same strip | below the conus medullaris (L1–L2): the cauda equina | mobility |
+| brain | `ParietalHead`, `BackHead` | the inner 90% of the radius | skull 7–8 mm plus scalp | cns |
+| cord | `BackHead`, `NeckBack` | the inner 70% of the radius | the cervical canal under the occiput | cns |
+
+"Medial" and "front" on a thigh are the limb's own, not the character's: lateral
+is the character's right with the thigh's long axis taken out of it, front the
+third direction, so a seated thigh — running forward — has its front facing up,
+as it does.
+
+What a zone costs follows from its **class**, not from its name: **cns** — through
+is death; **cardiac** — death by depth, and traumatic arrest from a cavity beside
+it; **vessel** — a channel across any of the zone (the vessel and its sheath) has
+opened it, and it bleeds rather than kills; **organ** — it bleeds by how much of it
+was involved, takes its severity, and can be avulsed; **mobility** — the lumbar
+spine, whose cost is the legs.
 
 The zones belong to the body, not to the collider that was entered. They are
 built from the body's flesh colliders at the moment of a hit (plate colliders
@@ -530,7 +562,31 @@ can be torn off its ligaments; neither is certain, and both need rifle velocitie
 a pistol practically never does either. One organ is several collider boxes, so
 the draw is made once per shot per organ and re-tested against each meeting: that
 comes out at the best chance the shot ever had, rather than at two rolls or at
-whichever box came first.
+whichever box came first. The spleen is avulsed on the same roll against its own
+size (half its span, 60 mm) — but a spleen torn at its hilum opens the splenic
+artery and vein where they leave the trunk, which is a bleed at the full organ rate,
+not a death on the spot.
+
+**Bleeding from a zone.** An opened liver bleeds internally at the organ rate
+(`Organ: internal bleed`, 80 ml/s — the retrohepatic vena cava runs through it), the
+mediastinum behind the heart the same, scaled by how much of the organ was
+involved. The aorta bleeds at the full organ rate too (`Organ: aorta bleed share`
+1.0): an opened aorta is the cardiac output with nothing to stop it, and the cap on
+total loss by cardiac output is what bounds it. From the default volume that is
+class IV shock (ATLS) in about half a minute — death in tens of seconds, not on the
+spot, which is why the aorta is a vessel and not a lethal zone. The spleen bleeds at
+a share (0.15, ~12 ml/s): the splenic artery carries about 5% of the cardiac output,
+and opened it runs at a few times that. Femoral and iliac arteries are external: a
+channel across one makes the heavy bleed of that wound certain and sets it at the
+femoral rate (`Femoral bleed`, 75 ml/s); a tourniquet still reaches the femoral,
+nothing reaches the iliac. Only the channel opens an artery — a temporary cavity
+stretches an elastic vessel and rarely transects it. This replaced a 40% roll on
+any heavy bleed from a thigh or the pelvis, which could not tell the inside of the
+thigh from the outside.
+
+The rules live in one place (`CriticalZoneDecision`), a pure function of the zones
+the channel met, the shot's memory and the switches; the patch only carries out
+what it decided.
 
 ## Spread
 
@@ -2401,7 +2457,7 @@ A destroyed leg is the textbook indication for a tourniquet, and a junctional or
 awkward one is what a hemostatic is carried for — both are in the game, so that
 wound is a heavy external bleed. Making it permanent instead put a limb wound
 beyond the reach of the exact items that exist to treat it, and double-counted
-the femoral artery, which the rate table already covers on its own.
+the femoral artery, which its own zone already covers ([Organs](#the-zones)).
 
 Internal bleeds are stored one entry per causing hit, with the zone that opened
 them, rather than summed into a single figure — the journal has to be able to
@@ -2494,9 +2550,11 @@ rifle round across a chest lands about where the old per-cartridge chance was.
 The great vessels are deliberately absent from that term. The aorta and the vena
 cava are in the mediastinum, and the retrohepatic vena cava runs *through* the
 liver — which is why those wounds kill and why there is nothing to press on. They
-open an internal bleed instead, scaled by how much of the organ was involved, and
-no bandage, tourniquet or hemostatic reaches it. Counting them in both places
-would have been the same vessels twice, once in a form a field kit closes.
+are zones of their own ([Organs](#the-zones)) and open an internal bleed, scaled by
+how much of the organ was involved, that no bandage, tourniquet or hemostatic
+reaches. The femoral and iliac arteries are zones too, and what they open is
+certain rather than a density's chance. Counting them in both places would have
+been the same vessels twice, once in a form a field kit closes.
 
 ### Winded
 
@@ -2982,13 +3040,21 @@ third, separate knob.
   velocity modifier that the item database does not identify as a barrel, a
   device, or anything else — it is left alone and reported rather than clamped on
   a guess.
-- **Organ shape.** The zones are shares of BSG's colliders, not anatomy: a third
-  of a box, a strip of a skin, the core of a capsule — no ellipsoids, no per-organ
-  geometry. They are the body's and are met in order along the channel, so which
-  collider the bullet entered no longer decides which organ it finds, but the
-  organs themselves are only as true as the boxes they are cut from: the heart is
-  a slab the full depth of the chest, the liver a block the full depth of the
-  abdomen, the spine a straight strip.
+- **Organ shape.** The zones are shares of BSG's colliders: boxes cut along the
+  three axes of a box, a strip of a skin, the core of a capsule — no ellipsoids, no
+  curved organ surfaces. They sit where the surface anatomy puts them (Organs, the
+  zones), but an organ is only as true as a box can make it: the heart is a
+  rectangular block of about a litre, the aorta a straight bar, the spleen a brick.
+- **The kidneys.** Retroperitoneal at T12–L3, in the back 30% of the abdomen beside
+  the spine. Not a zone: what a kidney wound costs in a firefight is the bleeding,
+  and the regional vessel density of the torso already carries it.
+- **The carotid arteries.** The front of the neck is already junctional in the
+  bleeding term, which gives it a high chance of an arterial bleed; a carotid zone
+  (two cores beside the trachea) waits for raid evidence that the neck bleeds too
+  rarely.
+- **Inner organs that are not on the table.** The pancreas, the bowel,
+  the great veins outside the liver and the mediastinum are ordinary tissue to the
+  zones: they bleed by the regional term and wound by the channel, no more.
 - **A panel's own surface.** A panel decided behind a plate (Hitbox anatomy,
   rule 6) is read at the plate's angle of incidence — the panel is taken to lie
   against the plate — and its wear spots are recorded on the flesh collider it is

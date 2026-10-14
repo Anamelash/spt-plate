@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using BepInEx.Configuration;
 using EFT.InventoryLogic;
+using PLATE.Client.Ballistics;
 using PLATE.Client.Blood;
 using UnityEngine;
 
@@ -153,6 +154,20 @@ namespace PLATE.Client
         public static ConfigEntry<float> OrganNeckShell;
         public static ConfigEntry<float> OrganSpineStrip;
         public static ConfigEntry<float> OrganLiverHeightShare;
+        public static ConfigEntry<string> OrganGeoHeart;
+        public static ConfigEntry<string> OrganGeoLiverLeftLobe;
+        public static ConfigEntry<string> OrganGeoSpleen;
+        public static ConfigEntry<string> OrganGeoAortaChest;
+        public static ConfigEntry<string> OrganGeoAortaAbdomen;
+        public static ConfigEntry<string> OrganGeoAortaPelvis;
+        public static ConfigEntry<string> OrganGeoIliac;
+        public static ConfigEntry<float> OrganFemoralTopOffset;
+        public static ConfigEntry<float> OrganFemoralBottomOffset;
+        public static ConfigEntry<float> OrganFemoralRadiusMm;
+        public static ConfigEntry<float> OrganKSpleen;
+        public static ConfigEntry<float> OrganSpleenRadiusMm;
+        public static ConfigEntry<float> OrganSpleenBleedShare;
+        public static ConfigEntry<float> OrganAortaBleedShare;
         public static ConfigEntry<float> FragEnergyShare;
         public static ConfigEntry<float> GrenadeFragmentRange;
         public static ConfigEntry<bool> FragmentsStoppedByArmor;
@@ -172,7 +187,7 @@ namespace PLATE.Client
         public static ConfigEntry<float> BleedHeavyArm;
         public static ConfigEntry<float> BleedLight;
         public static ConfigEntry<float> SelfLimitBeta;
-        public static ConfigEntry<float> FemoralChance;
+        public static ConfigEntry<float> LegacyFemoralChance;
         public static ConfigEntry<float> FemoralBleedMlSec;
         public static ConfigEntry<float> CardiacOutputMlSec;
         public static ConfigEntry<float> StomachDestroyedBleed;
@@ -519,6 +534,54 @@ namespace PLATE.Client
                 "Share of the right abdomen box (RightSideChestDown) the liver takes, from " +
                 "the top down — under the diaphragm; the bottom is bowel.",
                 new AcceptableValueRange<float>(0.1f, 1f), true);
+            // Box zones as shares of their flesh box, written the way docs/MODEL.md's
+            // anatomy table writes them: width from the character's left to right, height
+            // from the top, depth from the front. A value that does not parse falls back to
+            // the shipped one (BodyZoneSet.Defaults) and says so in the log.
+            const string geoNote = " Written \"w a..b, h a..b, d a..b\": width from the " +
+                                   "character's own left (0) to right (1), height from the " +
+                                   "top of the box, depth from its front face.";
+            OrganGeoHeart = Bind(sBal, "Organ geometry: heart",
+                BodyZoneSet.Defaults.Heart.ToString(),
+                "The heart in the chest box (RibcageUp): second costal cartilage to fifth " +
+                "intercostal space, two thirds left of the midline, behind the sternum." +
+                geoNote, null, true);
+            OrganGeoLiverLeftLobe = Bind(sBal, "Organ geometry: liver left lobe",
+                BodyZoneSet.Defaults.LiverLeftLobe.ToString(),
+                "The liver's left lobe in the left abdomen box (LeftSideChestDown) — it " +
+                "reaches the left midclavicular line." + geoNote, null, true);
+            OrganGeoSpleen = Bind(sBal, "Organ geometry: spleen",
+                BodyZoneSet.Defaults.Spleen.ToString(),
+                "The spleen in the left abdomen box: under ribs 9-11, at the back and the " +
+                "side." + geoNote, null, true);
+            OrganGeoAortaChest = Bind(sBal, "Organ geometry: aorta, chest",
+                BodyZoneSet.Defaults.AortaChest.ToString(),
+                "The descending thoracic aorta in the chest box: left of the midline, " +
+                "against the vertebral bodies." + geoNote, null, true);
+            OrganGeoAortaAbdomen = Bind(sBal, "Organ geometry: aorta, abdomen",
+                BodyZoneSet.Defaults.AortaAbdomen.ToString(),
+                "The abdominal aorta in the left abdomen box: its medial back." + geoNote,
+                null, true);
+            OrganGeoAortaPelvis = Bind(sBal, "Organ geometry: aorta, pelvis",
+                BodyZoneSet.Defaults.AortaPelvis.ToString(),
+                "The abdominal aorta in the pelvis box, down to its bifurcation at L4." +
+                geoNote, null, true);
+            OrganGeoIliac = Bind(sBal, "Organ geometry: iliac arteries",
+                BodyZoneSet.Defaults.Iliac.ToString(),
+                "The iliac arteries in the pelvis box: either side of the midline, lower " +
+                "front." + geoNote, null, true);
+            OrganFemoralTopOffset = Bind(sBal, "Organ: femoral artery hip offset, radii", 0.65f,
+                "How far off the thigh's axis the femoral artery runs at the hip, towards " +
+                "the front and the other leg (the femoral triangle), in thigh radii.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            OrganFemoralBottomOffset = Bind(sBal, "Organ: femoral artery knee offset, radii", 0.50f,
+                "The same at the knee, towards the back and the other leg (the adductor " +
+                "hiatus into the popliteal fossa).",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            OrganFemoralRadiusMm = Bind(sBal, "Organ: femoral artery radius, mm", 15f,
+                "Radius of the femoral and its sheath. A wound channel that crosses it " +
+                "opens the artery: a heavy bleed at the femoral rate, no roll.",
+                new AcceptableValueRange<float>(1f, 50f), true);
             OrganTissueStrengthMPa = Bind(sBal, "Organ: tissue radial strength, MPa", 1.0f,
                 "The one constant behind the temporary cavity radius: dE/dx = pi r^2 sigma. " +
                 "At the default, 7.62x51 makes a cavity of about 60 mm radius, 9x19 about " +
@@ -551,6 +614,27 @@ namespace PLATE.Client
                 "Half the liver's span. A cavity this wide can tear the whole organ off its " +
                 "ligaments; a narrower one is scaled down in proportion.",
                 new AcceptableValueRange<float>(10f, 200f), true);
+            OrganKSpleen = Bind(sBal, "Organ: spleen severity", 1.8f,
+                "Damage multiplier for the spleen, as for the liver: in full for a channel " +
+                "through it, by overlap for a cavity that reached it. AIS 3-4, the same " +
+                "rung as the liver.",
+                new AcceptableValueRange<float>(1f, 10f), true);
+            OrganSpleenRadiusMm = Bind(sBal, "Organ: spleen radius, mm", 60f,
+                "Half the spleen's span (12 cm). A cavity this wide can tear it at the " +
+                "hilum — the same roll as the liver's avulsion, but what it opens is a bleed " +
+                "at the full organ rate, not a death on the spot.",
+                new AcceptableValueRange<float>(10f, 200f), true);
+            OrganSpleenBleedShare = Bind(sBal, "Organ: spleen bleed share", 0.15f,
+                "Bleed rate of an opened spleen as a share of the organ rate. The splenic " +
+                "artery carries about 5% of the cardiac output; opened, it runs at a few " +
+                "times that.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            OrganAortaBleedShare = Bind(sBal, "Organ: aorta bleed share", 1.0f,
+                "Bleed rate of an opened aorta as a share of the organ rate — the whole " +
+                "of it: an opened aorta is the cardiac output with nothing to stop it, " +
+                "class IV shock in about half a minute. Internal; no field treatment " +
+                "reaches it.",
+                new AcceptableValueRange<float>(0f, 2f), true);
             OrganBleedMlSec = Bind(sBal, "Organ: internal bleed, ml per s", 80f,
                 "Bleed rate from an opened liver — the same rate a destroyed abdomen gets, " +
                 "and for the same reason: the vena cava. Internal, so no bandage, tourniquet " +
@@ -877,10 +961,11 @@ namespace PLATE.Client
             SelfLimitBeta = Bind(sBlood, "Self-limiting beta", 1.5f,
                 "Flow self-limiting via hypotension: Q = Q0*(V/Vmax)^beta.",
                 new AcceptableValueRange<float>(0f, 4f), true);
-            FemoralChance = Bind(sBlood, "Femoral artery chance", 0.4f,
-                "Chance of femoral/iliac artery involvement when an arterial bleed comes " +
-                "from a thigh or pelvis hit (Thigh/Pelvis hitboxes).",
-                new AcceptableValueRange<float>(0f, 1f), true);
+            // retired: the femoral and iliac arteries are zones now (section 2,
+            // "Organ: femoral artery …", "Organ geometry: iliac arteries") — a channel that
+            // crosses one opens it, no roll. Bound so an old file keeps its line quietly.
+            LegacyFemoralChance = BindRetired(sBlood, "Femoral artery chance", 0.4f,
+                new AcceptableValueRange<float>(0f, 1f));
             FemoralBleedMlSec = Bind(sBlood, "Femoral bleed, ml per s", 75f,
                 "Flow rate of a transected femoral artery (unconsciousness in 30-60 s IRL).",
                 new AcceptableValueRange<float>(20f, 150f), true);

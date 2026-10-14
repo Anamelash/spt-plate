@@ -24,7 +24,7 @@ namespace PLATE.Client.Ballistics
     /// ballistic limit, and mixing the two would leave the certification tests meaning
     /// nothing.
     /// </summary>
-    internal class ShotSpread
+    internal class ShotSpread : IZoneMemory
     {
         /// <summary>Travel before the projectile goes broadside, mm.</summary>
         public float NeckMm;
@@ -64,7 +64,8 @@ namespace PLATE.Client.Ballistics
         }
 
         // one slot per zone kind, and a second bank above them for what a zone does
-        // besides wounding (the lumbar spine's cripple), so neither can shadow the other
+        // besides wounding (the lumbar spine's cripple, an artery opened), so neither can
+        // shadow the other
         private ZoneMemory[] _zones = new ZoneMemory[OrganZones.Count * 2];
 
         private bool Valid(int zone) => zone > 0 && zone < _zones.Length;

@@ -37,6 +37,24 @@ namespace PLATE.Tests
             Assert.True(missing.Length == 0, "ru lacks: " + string.Join(", ", missing));
         }
 
+        /// <summary>
+        /// The ledger names the organ by <c>organ.</c> + the zone's lower-case name; a
+        /// zone added without its word would print the key in the tooltip.
+        /// </summary>
+        [Fact]
+        public void Every_organ_zone_has_a_word()
+        {
+            var en = LedgerLocale.Tables[LedgerLocale.Fallback];
+            foreach (OrganZone zone in System.Enum.GetValues(typeof(OrganZone)))
+            {
+                if (zone != OrganZone.None)
+                {
+                    Assert.True(en.ContainsKey("organ." + zone.ToString().ToLowerInvariant()),
+                        zone.ToString());
+                }
+            }
+        }
+
         [Fact]
         public void A_language_without_a_table_reads_english_and_an_unknown_key_reads_itself()
         {

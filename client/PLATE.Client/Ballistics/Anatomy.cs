@@ -664,6 +664,40 @@ namespace PLATE.Client.Ballistics
             }
         }
 
+        /// <summary>
+        /// The anatomical axes of a limb segment from its own long axis. Lateral is the
+        /// character's right with the long axis taken out of it; anterior is the third
+        /// direction, oriented the way forward is on a standing body (forward = right ×
+        /// up). Built from the segment rather than from the character's forward so it
+        /// stays right on a thigh that is not vertical: seated, the long axis runs
+        /// forward and the front of the thigh faces up — which is what this returns.
+        /// False when the segment is too short to have an axis or lies along the right.
+        /// </summary>
+        /// <param name="top">The segment's upper end (hip), any units.</param>
+        /// <param name="bottom">Its lower end (knee).</param>
+        /// <param name="bodyRight">The character's own right.</param>
+        public static bool LimbAxes(Vector3 top, Vector3 bottom, Vector3 bodyRight,
+            out Vector3 lateral, out Vector3 anterior)
+        {
+            lateral = anterior = Vector3.zero;
+            var up = top - bottom;
+            if (up.sqrMagnitude < 1e-10f)
+            {
+                return false;
+            }
+
+            up.Normalize();
+            var r = bodyRight - up * Vector3.Dot(bodyRight, up);
+            if (r.sqrMagnitude < 1e-8f)
+            {
+                return false;
+            }
+
+            lateral = r.normalized;
+            anterior = Vector3.Cross(lateral, up).normalized;
+            return true;
+        }
+
         /// <summary>One line for the journal: the box in the resolved order, and which local axis went where.</summary>
         public static string Describe(in Box box)
         {

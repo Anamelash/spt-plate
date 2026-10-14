@@ -21,6 +21,43 @@ namespace PLATE.Client.Ballistics
 
         /// <summary>The cervical cord — the core of BackHead and NeckBack.</summary>
         Cord,
+
+        /// <summary>The spleen — the upper lateral back of the left abdomen. Bleeds; never lethal by itself.</summary>
+        Spleen,
+
+        /// <summary>The aorta — a strip along the back of the chest, the left abdomen and the upper pelvis. Bleeds; never lethal outright.</summary>
+        Aorta,
+
+        /// <summary>The femoral artery — a core running down the thigh from front-medial to back-medial.</summary>
+        Femoral,
+
+        /// <summary>The iliac arteries — the lower front of the pelvis either side of the midline.</summary>
+        Iliac,
+    }
+
+    /// <summary>
+    /// What crossing a zone costs, by kind of tissue. The rules are written per class,
+    /// not per organ, so a new zone is a row in <see cref="OrganZones.ClassOf"/> rather
+    /// than a new branch in the decision.
+    /// </summary>
+    internal enum ZoneClass
+    {
+        None = 0,
+
+        /// <summary>Brain, cervical and thoracic cord: through is death.</summary>
+        Cns,
+
+        /// <summary>The heart: death by depth, and traumatic arrest from a cavity beside it.</summary>
+        Cardiac,
+
+        /// <summary>A great vessel: opened by any channel across it, it bleeds — it does not kill on the spot.</summary>
+        Vessel,
+
+        /// <summary>A solid organ: bleeds by how much of it was involved, and can be avulsed.</summary>
+        Organ,
+
+        /// <summary>The lumbar spine: crossing it costs mobility, not life.</summary>
+        Mobility,
     }
 
     /// <summary>
@@ -45,7 +82,7 @@ namespace PLATE.Client.Ballistics
     internal static class OrganZones
     {
         /// <summary>Number of zone kinds, None included — sizes the per-shot memories.</summary>
-        public const int Count = 7;
+        public const int Count = 11;
 
         /// <summary>A zone in world space: a share of a box, or the core of a capsule.</summary>
         internal struct Zone
@@ -75,6 +112,12 @@ namespace PLATE.Client.Ballistics
             /// <summary>Share of the box height the zone takes up.</summary>
             public float HeightShare;
 
+            /// <summary>Centre offset along the depth axis (+ out of the chest), as a fraction of the box depth.</summary>
+            public float DepthOffset;
+
+            /// <summary>Share of the box depth the zone takes up.</summary>
+            public float DepthShare;
+
             // core zones: the capsule's segment in world metres and its radius in mm
             public Vector3 CoreA;
             public Vector3 CoreB;
@@ -82,7 +125,7 @@ namespace PLATE.Client.Ballistics
 
             public static Zone Box(OrganZone kind, EBodyPart part, in Anatomy.Frame frame,
                 float widthOffset, float widthShare, float heightOffset, float heightShare,
-                string where)
+                string where, float depthOffset = 0f, float depthShare = 1f)
             {
                 return new Zone
                 {
@@ -93,6 +136,8 @@ namespace PLATE.Client.Ballistics
                     WidthShare = widthShare,
                     HeightOffset = heightOffset,
                     HeightShare = heightShare,
+                    DepthOffset = depthOffset,
+                    DepthShare = depthShare,
                     Where = where,
                 };
             }
@@ -125,6 +170,7 @@ namespace PLATE.Client.Ballistics
             public float KLiver;
             public float KSpine;
             public float KBrain;
+            public float KSpleen;
 
             /// <summary>Channel inside the brain's core that is death, mm.</summary>
             public float BrainLethalMm;
@@ -137,6 +183,9 @@ namespace PLATE.Client.Ballistics
 
             /// <summary>Half the liver's span, mm — how big a cavity has to be to tear it off.</summary>
             public float LiverRadiusMm;
+
+            /// <summary>Half the spleen's span, mm — the same for its hilum.</summary>
+            public float SpleenRadiusMm;
 
             /// <summary>Centre of the high-velocity sigmoid, m/s (the wound model's own).</summary>
             public float VelocityCenter;
@@ -250,8 +299,9 @@ namespace PLATE.Client.Ballistics
                 // a probability instead of a step at a box boundary.
                 origin.x -= zone.WidthOffset * frame.WidthMm + zoneShiftMm;
                 origin.y -= zone.HeightOffset * frame.HeightMm;
+                origin.z -= zone.DepthOffset * frame.DepthMm;
                 var half = new Vector3(frame.HalfMm.x * zone.WidthShare,
-                    frame.HalfMm.y * zone.HeightShare, frame.HalfMm.z);
+                    frame.HalfMm.y * zone.HeightShare, frame.HalfMm.z * zone.DepthShare);
 
                 var travelled = Mathf.Max(Mathf.Min(channelMm, Reach(origin, dir, half)), 0f);
                 result.DistanceMm = Anatomy.SegmentToBox(origin, dir, travelled, half);
@@ -260,7 +310,7 @@ namespace PLATE.Client.Ballistics
                 // narrowest way across it. Not the width — a spine strip is 49 mm wide and
                 // 17 mm thick, and it is the 17 that a cavity has to sweep to engulf it.
                 halfSpanMm = Mathf.Max(Mathf.Min(half.x, Mathf.Min(half.y, half.z)), 1f);
-                depthMm = frame.DepthMm;
+                depthMm = 2f * half.z; // the zone's own depth: the heart is not the chest
                 crossed = Anatomy.RayBox(origin, dir, half, out enter, out exit);
             }
 
@@ -295,9 +345,10 @@ namespace PLATE.Client.Ballistics
 
             // The liver's outcome is not death by itself — avulsion is what the autopsy
             // series calls unsurvivable, and that is a roll, not a geometry test. The
-            // lumbar spine ends below the cord: what it costs is mobility.
+            // lumbar spine ends below the cord: what it costs is mobility. A great vessel
+            // opened is a bleed, and the bleed is what kills — in tens of seconds, not now.
             result.Lethal = result.Through && IsLethalKind(zone.Kind);
-            result.Cripples = result.Through && zone.Kind == OrganZone.Lumbar;
+            result.Cripples = result.Through && ClassOf(zone.Kind) == ZoneClass.Mobility;
 
             // A channel that went through the organ has already done the worst the
             // multiplier describes; one that only stretched it gets the share it reached.
@@ -361,8 +412,27 @@ namespace PLATE.Client.Ballistics
 
         private static bool IsLethalKind(OrganZone kind)
         {
-            return kind == OrganZone.Heart || kind == OrganZone.Spine ||
-                   kind == OrganZone.Brain || kind == OrganZone.Cord;
+            var c = ClassOf(kind);
+            return c == ZoneClass.Cns || c == ZoneClass.Cardiac;
+        }
+
+        /// <summary>What crossing this kind of zone costs — see <see cref="ZoneClass"/>.</summary>
+        public static ZoneClass ClassOf(OrganZone kind)
+        {
+            switch (kind)
+            {
+                case OrganZone.Brain:
+                case OrganZone.Cord:
+                case OrganZone.Spine: return ZoneClass.Cns;
+                case OrganZone.Heart: return ZoneClass.Cardiac;
+                case OrganZone.Aorta:
+                case OrganZone.Femoral:
+                case OrganZone.Iliac: return ZoneClass.Vessel;
+                case OrganZone.Liver:
+                case OrganZone.Spleen: return ZoneClass.Organ;
+                case OrganZone.Lumbar: return ZoneClass.Mobility;
+                default: return ZoneClass.None;
+            }
         }
 
         /// <summary>
@@ -405,13 +475,16 @@ namespace PLATE.Client.Ballistics
         /// </summary>
         public static float AvulsionChance(in Result r, float velocity, in Tuning t)
         {
-            if (r.Kind != OrganZone.Liver || !r.Through || t.LiverRadiusMm <= 0f)
+            var radius = r.Kind == OrganZone.Liver ? t.LiverRadiusMm
+                : r.Kind == OrganZone.Spleen ? t.SpleenRadiusMm
+                : 0f;
+            if (!r.Through || radius <= 0f)
             {
                 return 0f;
             }
 
             return t.AvulsionChance * HighVelocity(velocity, t) *
-                   Mathf.Min(1f, r.TcRadiusMm / t.LiverRadiusMm);
+                   Mathf.Min(1f, r.TcRadiusMm / radius);
         }
 
         /// <summary>Fackler's high-velocity boundary: below it tissue absorbs the stretch elastically.</summary>
@@ -431,7 +504,8 @@ namespace PLATE.Client.Ballistics
                 case OrganZone.Lumbar:
                 case OrganZone.Cord: return t.KSpine;
                 case OrganZone.Brain: return t.KBrain;
-                default: return 1f;
+                case OrganZone.Spleen: return t.KSpleen;
+                default: return 1f; // a vessel's cost is the bleed, not a multiplier
             }
         }
 
@@ -453,14 +527,20 @@ namespace PLATE.Client.Ballistics
         }
 
         /// <summary>
-        /// What the channel inside the zone has to beat. Heart and liver: half the box's
+        /// What the channel inside the zone has to beat. Heart and liver: half the zone's
         /// depth. A strip: its full thickness along the ray. The brain: a set depth into
         /// the core — a skull defeated and the bullet into the substance. The cervical
         /// cord: half the span of the core along the ray, which is where the cord itself
-        /// runs.
+        /// runs. A vessel: nothing — its zone is the vessel and its sheath, and a channel
+        /// that crosses any of it has opened the wall.
         /// </summary>
         private static float Criterion(OrganZone kind, float depthMm, float spanMm, in Tuning t)
         {
+            if (ClassOf(kind) == ZoneClass.Vessel)
+            {
+                return 0f;
+            }
+
             switch (kind)
             {
                 case OrganZone.Spine:

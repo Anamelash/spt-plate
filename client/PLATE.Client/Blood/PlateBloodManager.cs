@@ -141,9 +141,16 @@ namespace PLATE.Client.Blood
         public object LowEdgeHandle;
         public readonly Dictionary<EBodyPart, float> LastGuaranteedBleedAt = new Dictionary<EBodyPart, float>();
 
-        /// <summary>Collider of the last bullet wound per body part (for the femoral artery).</summary>
+        /// <summary>Collider of the last bullet wound per body part (the bleed's region).</summary>
         public readonly Dictionary<EBodyPart, (EBodyPartColliderType Collider, float Time)> LastHitCollider =
             new Dictionary<EBodyPart, (EBodyPartColliderType, float)>();
+
+        /// <summary>
+        /// When a wound channel last crossed the femoral or an iliac artery in this part
+        /// (the zone, see OrganZones) — the heavy bleed that hit opens runs at the
+        /// arterial rate.
+        /// </summary>
+        public readonly Dictionary<EBodyPart, float> ArteryOpenedAt = new Dictionary<EBodyPart, float>();
     }
 
     /// <summary>
@@ -348,6 +355,16 @@ namespace PLATE.Client.Blood
             return CategoryOn(p, PlateClientConfig.InternalBleedPlayer.Value,
                 PlateClientConfig.InternalBleedPmc.Value,
                 PlateClientConfig.InternalBleedScav.Value);
+        }
+
+        /// <summary>A wound channel crossed the femoral or an iliac artery in this part, now.</summary>
+        public static void MarkArtery(Player player, EBodyPart part)
+        {
+            var s = GetOrCreate(player);
+            if (s != null && !s.Dead)
+            {
+                s.ArteryOpenedAt[part] = Time.time;
+            }
         }
 
         public static void AddInternal(Player player, float mlSec, EInternalBleedSource source,

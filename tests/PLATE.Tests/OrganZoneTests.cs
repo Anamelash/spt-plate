@@ -27,10 +27,12 @@ namespace PLATE.Tests
                 KLiver = 1.8f,
                 KSpine = 2.3f,
                 KBrain = 3.0f,
+                KSpleen = 1.8f,
                 BrainLethalMm = 20f,
                 ArrestChance = 0.15f,
                 AvulsionChance = 0.35f,
                 LiverRadiusMm = 70f,
+                SpleenRadiusMm = 60f,
                 VelocityCenter = 600f,
                 VelocityWidth = 80f,
             };
@@ -365,8 +367,112 @@ namespace PLATE.Tests
         [Fact]
         public void The_zone_count_sizes_every_per_zone_memory()
         {
-            Assert.Equal(7, OrganZones.Count);
-            Assert.Equal((int)OrganZone.Cord + 1, OrganZones.Count);
+            Assert.Equal(11, OrganZones.Count);
+            Assert.Equal((int)OrganZone.Iliac + 1, OrganZones.Count);
+            Assert.Equal(OrganZones.Count, System.Enum.GetValues(typeof(OrganZone)).Length);
+        }
+
+        // --- Depth shares, classes, the new zones ---
+
+        /// <summary>
+        /// A zone cut along the depth: the heart behind the sternum, not the whole chest
+        /// front to back. Its "half the depth" is half of its own depth.
+        /// </summary>
+        [Fact]
+        public void A_depth_share_narrows_the_zone_and_its_criterion()
+        {
+            var f = Frame(310f, 233f, 194f);
+            // the front half of the box: depth offset +0.25, share 0.5
+            var z = OrganZones.Zone.Box(OrganZone.Heart, EBodyPart.Chest, f, 0f, 1f, 0f, 1f,
+                "front half", 0.25f, 0.5f);
+
+            var hit = Hit(z, FrontFace(z, 0f), Ahead, 400f);
+            Assert.Equal(0f, hit.ToZoneMm, 1);
+            Assert.Equal(97f, hit.PathMm, 0);
+            Assert.Equal(48.5f, hit.NeedMm, 1);
+            Assert.True(hit.Lethal);
+
+            // the back half of the same box: the channel has to cross the front first
+            var back = OrganZones.Zone.Box(OrganZone.Heart, EBodyPart.Chest, f, 0f, 1f, 0f, 1f,
+                "back half", -0.25f, 0.5f);
+            var behind = Hit(back, FrontFace(back, 0f), Ahead, 400f);
+            Assert.Equal(97f, behind.ToZoneMm, 0);
+
+            // and a channel that stops in the front half never reaches it
+            Assert.False(Hit(back, FrontFace(back, 0f), Ahead, 60f).Touched);
+        }
+
+        [Fact]
+        public void Every_zone_has_a_class_and_only_the_cns_and_the_heart_kill()
+        {
+            foreach (OrganZone kind in System.Enum.GetValues(typeof(OrganZone)))
+            {
+                var c = OrganZones.ClassOf(kind);
+                Assert.True(kind == OrganZone.None ? c == ZoneClass.None : c != ZoneClass.None,
+                    kind.ToString());
+            }
+
+            Assert.Equal(ZoneClass.Cns, OrganZones.ClassOf(OrganZone.Spine));
+            Assert.Equal(ZoneClass.Cardiac, OrganZones.ClassOf(OrganZone.Heart));
+            Assert.Equal(ZoneClass.Vessel, OrganZones.ClassOf(OrganZone.Aorta));
+            Assert.Equal(ZoneClass.Vessel, OrganZones.ClassOf(OrganZone.Femoral));
+            Assert.Equal(ZoneClass.Organ, OrganZones.ClassOf(OrganZone.Spleen));
+            Assert.Equal(ZoneClass.Mobility, OrganZones.ClassOf(OrganZone.Lumbar));
+        }
+
+        /// <summary>
+        /// A vessel's zone is the vessel and its sheath: a channel across any of it has
+        /// opened the wall — nothing to be half way through. And it bleeds; it does not
+        /// kill on the spot, and it carries no multiplier.
+        /// </summary>
+        [Fact]
+        public void A_channel_across_a_vessel_opens_it_and_does_not_kill()
+        {
+            var z = OrganZones.Zone.Box(OrganZone.Aorta, EBodyPart.Chest, Frame(310f, 233f, 194f),
+                -0.03f, 0.08f, 0f, 1f, "aorta strip", -0.30f, 0.16f);
+
+            // from the front, through the middle-left of the chest: crosses the strip
+            var through = Hit(z, FrontFace(z, -9f), Ahead, 400f);
+            Assert.Equal(0f, through.NeedMm);
+            Assert.True(through.Through);
+            Assert.False(through.Lethal);
+            Assert.Equal(1f, through.Multiplier, 3);
+            Assert.Equal(1f, through.Involvement, 3);
+
+            // a pistol round that stops before the back of the chest never gets there
+            Assert.False(Hit(z, FrontFace(z, -9f), Ahead, 120f).Touched);
+
+            // a femoral core: a channel through it opens it
+            var femoral = OrganZones.Zone.Core(OrganZone.Femoral, EBodyPart.RightLeg,
+                new Vector3(0f, 0.2f, 0f), new Vector3(0f, -0.2f, 0f), 15f, "femoral");
+            var cross = Hit(femoral, new Vector3(0f, 0f, 0.1f), Ahead, 300f);
+            Assert.True(cross.Through);
+            Assert.Equal(30f, cross.PathMm, 0);
+            Assert.False(cross.Lethal);
+        }
+
+        /// <summary>
+        /// The spleen is a solid organ on the liver's rules: a severity in full for a
+        /// channel through it, avulsion from the cavity against its own size.
+        /// </summary>
+        [Fact]
+        public void The_spleen_takes_the_liver_s_rules_with_its_own_size()
+        {
+            var z = OrganZones.Zone.Box(OrganZone.Spleen, EBodyPart.Stomach,
+                Frame(154f, 223f, 184f), 0f, 1f, 0f, 1f, "spleen");
+            var through = Hit(z, FrontFace(z, 0f), Ahead, 400f, DepositFor(60f));
+
+            Assert.True(through.Through);
+            Assert.False(through.Lethal);
+            Assert.Equal(1.8f, through.Multiplier, 3);
+
+            var t = Tuning();
+            var high = OrganZones.HighVelocity(900f, t);
+            Assert.Equal(0.35f * high, OrganZones.AvulsionChance(through, 900f, t), 3);
+
+            // half the spleen's span in cavity radius is half the ceiling
+            var narrow = Hit(z, FrontFace(z, 0f), Ahead, 400f, DepositFor(30f));
+            Assert.Equal(0.35f * high * 0.5f, OrganZones.AvulsionChance(narrow, 900f, t), 3);
         }
 
         // --- The temporary cavity ---

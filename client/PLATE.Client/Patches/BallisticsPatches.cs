@@ -604,10 +604,10 @@ namespace PLATE.Client.Patches
             // round is in another part, and that part's zones are tested by its own hit
             // (the child the engine spawns there) — a channel run on past an arm's 25 mm
             // used to find the spine 300 mm further along the line
-            ApplyOrganZones(ref __instance, shot, bpc, path, Mathf.Min(d.ChannelMm, chordMm),
-                deposited / alongMm, v, spread);
+            var arteryOpened = ApplyOrganZones(ref __instance, shot, bpc, path,
+                Mathf.Min(d.ChannelMm, chordMm), deposited / alongMm, v, spread);
 
-            ApplyWoundBleeding(ref __instance, shot, bpc, d, alongMm, wound);
+            ApplyWoundBleeding(ref __instance, shot, bpc, d, alongMm, wound, arteryOpened);
 
             // The stretch component of a penetrating wound is the blunt insult the
             // torso feels: a pistol through-and-through barely disturbs breathing
@@ -664,9 +664,11 @@ namespace PLATE.Client.Patches
         /// a projectile does not carry a bleeding rate around with it, it cuts whatever
         /// was in front of it.
         /// </summary>
+        /// <param name="arteryOpened">The channel crossed the femoral or an iliac artery
+        /// (<see cref="ApplyOrganZones"/>): the heavy bleed is certain, not a chance.</param>
         private static void ApplyWoundBleeding(ref DamageInfo info, Shot shot,
             BodyPartCollider bpc, ClientWoundModel.Deposit d, float pathMm,
-            AmmoDataCache.WoundParams wound)
+            AmmoDataCache.WoundParams wound, bool arteryOpened)
         {
             if (!PlateClientConfig.OrganZones.Value || shot.BlockedBy.HasValue || d.Contact)
             {
@@ -678,7 +680,7 @@ namespace PLATE.Client.Patches
             var region = WoundBleeding.Region(bpc.BodyPartColliderType);
 
             var victim = bpc.Player as Player;
-            var chance = WoundBleeding.HeavyChance(region, swept, BleedTuning());
+            var chance = arteryOpened ? 1f : WoundBleeding.HeavyChance(region, swept, BleedTuning());
 
             // section 7: the chance the model worked out, scaled by what the player asked
             // for on themselves. It is already a probability, so this is a plain multiply
@@ -692,6 +694,7 @@ namespace PLATE.Client.Patches
             Overlay.HitFeed.PushHit(victim,
                 $"  bleed {region}: swept {swept:0} mm², " +
                 $"heavy {before * 100f:0.#}% -> {chance * 100f:0.#}%" +
+                (arteryOpened ? " (artery opened)" : "") +
                 (factor < 1f ? $" (x{factor:0.00} yours)" : ""));
         }
 
@@ -718,10 +721,12 @@ namespace PLATE.Client.Patches
                 KLiver = PlateClientConfig.OrganKLiver.Value,
                 KSpine = PlateClientConfig.OrganKSpine.Value,
                 KBrain = PlateClientConfig.OrganKBrain.Value,
+                KSpleen = PlateClientConfig.OrganKSpleen.Value,
                 BrainLethalMm = PlateClientConfig.OrganBrainLethalMm.Value,
                 ArrestChance = PlateClientConfig.OrganArrestChance.Value,
                 AvulsionChance = PlateClientConfig.OrganAvulsionChance.Value,
                 LiverRadiusMm = PlateClientConfig.OrganLiverRadiusMm.Value,
+                SpleenRadiusMm = PlateClientConfig.OrganSpleenRadiusMm.Value,
 
                 // the same boundary the wound model's own TC term uses, from the server:
                 // two velocity sigmoids that disagreed would be two models
@@ -739,18 +744,46 @@ namespace PLATE.Client.Patches
                 NeckShell = PlateClientConfig.OrganNeckShell.Value,
                 SpineStrip = PlateClientConfig.OrganSpineStrip.Value,
                 LiverHeightShare = PlateClientConfig.OrganLiverHeightShare.Value,
+                Heart = Geometry(PlateClientConfig.OrganGeoHeart, BodyZoneSet.Defaults.Heart),
+                LiverLeftLobe = Geometry(PlateClientConfig.OrganGeoLiverLeftLobe,
+                    BodyZoneSet.Defaults.LiverLeftLobe),
+                Spleen = Geometry(PlateClientConfig.OrganGeoSpleen, BodyZoneSet.Defaults.Spleen),
+                AortaChest = Geometry(PlateClientConfig.OrganGeoAortaChest,
+                    BodyZoneSet.Defaults.AortaChest),
+                AortaAbdomen = Geometry(PlateClientConfig.OrganGeoAortaAbdomen,
+                    BodyZoneSet.Defaults.AortaAbdomen),
+                AortaPelvis = Geometry(PlateClientConfig.OrganGeoAortaPelvis,
+                    BodyZoneSet.Defaults.AortaPelvis),
+                Iliac = Geometry(PlateClientConfig.OrganGeoIliac, BodyZoneSet.Defaults.Iliac),
+                FemoralTopOffset = PlateClientConfig.OrganFemoralTopOffset.Value,
+                FemoralBottomOffset = PlateClientConfig.OrganFemoralBottomOffset.Value,
+                FemoralRadiusMm = PlateClientConfig.OrganFemoralRadiusMm.Value,
             };
         }
 
+        private static readonly HashSet<string> GeometryWarned = new HashSet<string>();
+
         /// <summary>
-        /// Runs the channel against every organ zone of the body, from where it entered
-        /// the flesh — not against the zone of the collider it happened to enter. A
-        /// round through the orbit is tested against the brain, a round through a plate
-        /// against the liver behind it, a round into the front of the neck against the
-        /// cord at the back. Nearest zone first, so the first lethal one is the one that
-        /// killed. Armour that stopped the shot ends it here: behind-armour trauma is a
-        /// separate mechanism and nothing reached an organ.
+        /// A zone's box from its config line; a line that does not parse is the shipped
+        /// box, said once in the log — a typo must not leave a zone the size of nothing.
         /// </summary>
+        private static ZoneBox Geometry(BepInEx.Configuration.ConfigEntry<string> entry,
+            ZoneBox fallback)
+        {
+            if (ZoneBox.TryParse(entry.Value, out var box))
+            {
+                return box;
+            }
+
+            if (GeometryWarned.Add(entry.Definition.Key + "|" + entry.Value))
+            {
+                Plugin.Log.LogWarning($"[PLATE] '{entry.Definition.Key}' = '{entry.Value}' " +
+                                      $"does not parse; using '{fallback}'");
+            }
+
+            return fallback;
+        }
+
         // --- Hits with nothing to record: a continuation inside the part, a pierced plate with no flesh behind ---
 
         private static string _silentVictim;
@@ -774,19 +807,28 @@ namespace PLATE.Client.Patches
             return victimId != null && _silentFrame == frame && _silentVictim == victimId;
         }
 
-        private static void ApplyOrganZones(ref DamageInfo info, Shot shot,
+        /// <summary>
+        /// Runs the channel against every organ zone of the body, from where it entered
+        /// the flesh — not against the zone of the collider it happened to enter — and
+        /// does what <see cref="CriticalZoneDecision"/> decided: floors a lethal wound,
+        /// multiplies the wound's pool, opens the bleeds, cripples the lumbar spine.
+        /// Armour that stopped the shot ends it here: behind-armour trauma is a separate
+        /// mechanism and nothing reached an organ.
+        /// </summary>
+        /// <returns>The channel opened the femoral or an iliac artery on this hit.</returns>
+        private static bool ApplyOrganZones(ref DamageInfo info, Shot shot,
             BodyPartCollider bpc, in WoundPath path, float channelMm, float dEdxJPerMm,
             float velocity, ShotSpread spread)
         {
             if (!PlateClientConfig.OrganZones.Value || shot.BlockedBy.HasValue || path.NoFlesh)
             {
-                return;
+                return false;
             }
 
             var wound = AmmoDataCache.Wound;
             if (wound == null)
             {
-                return;
+                return false;
             }
 
             var victim = bpc.Player as Player;
@@ -794,132 +836,77 @@ namespace PLATE.Client.Patches
                 victim?.gameObject.transform, ZoneFractions());
             if (zones.Count == 0)
             {
-                return; // a rig with none of the boxes the zones are cut from
+                return false; // a rig with none of the boxes the zones are cut from
             }
 
             var tuning = ZoneTuning(wound);
             var hits = OrganZones.HitAll(zones, path.Entry, info.Direction, channelMm,
                 dEdxJPerMm, tuning, spread.ZoneShiftMm);
-            var critsOn = OrganCritsAllowed(victim);
 
-            // the severity multiplier is applied once, the largest of the zones that
-            // belong to the pool this wound lands in — a multiplier on another pool's
-            // damage would be a substitute for a mechanism, not one
-            var multiplier = 1f;
-            var multZone = OrganZone.None;
+            var decision = CriticalZoneDecision.Decide(hits, spread, tuning,
+                new CriticalZoneDecision.Options
+                {
+                    CritsOn = OrganCritsAllowed(victim),
+                    BloodOn = PlateClientConfig.BloodEnabled.Value,
+                    Pool = path.Part,
+                    Velocity = velocity,
+                    OrganBleedMlSec = PlateClientConfig.OrganBleedMlSec.Value,
+                    SpleenBleedShare = PlateClientConfig.OrganSpleenBleedShare.Value,
+                    AortaBleedShare = PlateClientConfig.OrganAortaBleedShare.Value,
+                    ToEmptyMl = PlateClientConfig.BloodMaxMl.Value *
+                                (1f - PlateClientConfig.DeathThreshold.Value),
+                });
 
-            foreach (var hit in hits)
+            foreach (var line in decision.Log)
             {
-                if (!hit.Touched)
+                Overlay.HitFeed.PushHit(victim, line);
+            }
+
+            var arteryOpened = false;
+            foreach (var bleed in decision.Bleeds)
+            {
+                if (bleed.External)
                 {
-                    continue; // passed clear of it: eight silent lines a hit is noise
-                }
-
-                // counted per organ rather than per zone: the brain is two cores and the
-                // cord two strips and a core, and one bullet through one brain is one
-                var zone = (int)hit.Kind;
-                OrganZones.Tally(hit.Kind,
-                    touched: spread.FirstTouch(zone),
-                    through: hit.Through && spread.FirstThrough(zone),
-                    lethal: hit.Lethal && spread.FirstLethal(zone));
-
-                var head = $"  ZONE {hit.Name} ({hit.Where}): PC {hit.PathMm:0}/{hit.NeedMm:0} mm" +
-                           (hit.ToZoneMm > 1f ? $" from {hit.ToZoneMm:0} mm in" : "") +
-                           (hit.Through ? " deep" : "");
-
-                // section 7: this target's organs deposit ordinary flesh damage and nothing
-                // more. The zone was still resolved and is still reported, and an opened
-                // organ still bleeds — that is the bleeding chance, not this switch.
-                if (!critsOn)
-                {
-                    Overlay.HitFeed.PushHit(victim, head + " -> crits off for this target");
-                    if (hit.Through)
-                    {
-                        NoteOrgan(victim, hit.Kind); // opened all the same, only not critical
-                    }
-
-                    OpenOrganBleed(victim, bpc, hit, spread);
+                    // the heavy bleed this hit opens runs at the arterial rate
+                    Blood.PlateBloodManager.MarkArtery(victim, bleed.Part);
+                    arteryOpened = true;
                     continue;
                 }
 
-                if (hit.Lethal)
-                {
-                    Overlay.HitFeed.PushHit(victim, head + " -> LETHAL");
-                    NoteOrgan(victim, hit.Kind);
-                    FloorDamageToLethal(ref info, path.Part, victim, hit);
-                    return;
-                }
-
-                Overlay.HitFeed.PushHit(victim, head + (hit.Through ? "" : " -> no") +
-                    $", TC r={hit.TcRadiusMm:0} mm at {hit.DistanceMm:0} mm, " +
-                    $"overlap {hit.Overlap:0.00}");
-
-                // --- the rolls, and either of them can still end it ---
-
-                var arrest = OrganZones.ArrestChance(hit, velocity, tuning);
-                if (arrest > 0f && Roll(spread, victim, hit.Kind, arrest, "arrest"))
-                {
-                    Overlay.HitFeed.PushHit(victim, "    -> LETHAL (traumatic cardiac arrest)");
-                    OrganZones.Tally(hit.Kind, false, false, spread.FirstLethal(zone));
-                    NoteOrgan(victim, hit.Kind);
-                    FloorDamageToLethal(ref info, path.Part, victim, hit);
-                    return;
-                }
-
-                var avulsion = OrganZones.AvulsionChance(hit, velocity, tuning);
-                if (avulsion > 0f && Roll(spread, victim, hit.Kind, avulsion, "avulsion"))
-                {
-                    Overlay.HitFeed.PushHit(victim, "    -> LETHAL (liver avulsed)");
-                    OrganZones.Tally(hit.Kind, false, false, spread.FirstLethal(zone));
-                    NoteOrgan(victim, hit.Kind);
-                    FloorDamageToLethal(ref info, path.Part, victim, hit);
-                    return;
-                }
-
-                if (hit.Through)
-                {
-                    NoteOrgan(victim, hit.Kind);
-                }
-
-                // the lumbar spine: crossed, and what it costs is the legs
-                if (hit.Cripples && spread.FirstThrough(zone + OrganZones.Count))
-                {
-                    BloodPatches.ApplyLumbarInjury(victim?.ActiveHealthController);
-                    Overlay.HitFeed.PushHit(victim,
-                        "    -> lumbar spine crossed: both legs fractured, not lethal");
-                }
-
-                if (hit.Multiplier > 1.001f)
-                {
-                    if (hit.Part == path.Part)
-                    {
-                        if (hit.Multiplier > multiplier)
-                        {
-                            multiplier = hit.Multiplier;
-                            multZone = hit.Kind;
-                        }
-                    }
-                    else
-                    {
-                        Overlay.HitFeed.PushHit(victim,
-                            $"    x{hit.Multiplier:0.00} not applied: a {hit.Part} zone, the wound is {path.Part}'s");
-                    }
-                }
-
-                OpenOrganBleed(victim, bpc, hit, spread);
+                // charged to the pool the organ lives in, not the collider that was
+                // entered: a liver reached through a chest plate still bleeds from the abdomen
+                Blood.PlateBloodManager.AddInternal(victim, bleed.ExtraMlSec,
+                    Blood.EInternalBleedSource.Organ, bleed.Part, bpc.BodyPartColliderType);
             }
 
-            if (multiplier > 1.001f)
+            if (decision.Organ != OrganZone.None)
+            {
+                NoteOrgan(victim, decision.Organ);
+            }
+
+            if (decision.Lethal)
+            {
+                FloorDamageToLethal(ref info, path.Part, victim, decision.LethalHit);
+                return arteryOpened;
+            }
+
+            if (decision.CrippleLumbar)
+            {
+                BloodPatches.ApplyLumbarInjury(victim?.ActiveHealthController);
+            }
+
+            if (decision.Multiplier > 1.001f)
             {
                 var before = info.Damage;
-                info.Damage = before * multiplier;
-                OrganZones.TallyMultiplier(multZone);
-                NoteOrgan(victim, multZone);
+                info.Damage = before * decision.Multiplier;
                 Overlay.HitFeed.PushHit(victim,
-                    $"    x{multiplier:0.00} {multZone.ToString().ToLowerInvariant()} ({before:0.#} -> {info.Damage:0.#})");
+                    $"    x{decision.Multiplier:0.00} " +
+                    $"{decision.MultiplierZone.ToString().ToLowerInvariant()} " +
+                    $"({before:0.#} -> {info.Damage:0.#})");
             }
-        }
 
+            return arteryOpened;
+        }
 
         /// <summary>
         /// The organ goes on the hit ledger's slot: the channel reached it and that changed
@@ -929,77 +916,6 @@ namespace PLATE.Client.Patches
         private static void NoteOrgan(Player victim, OrganZone kind)
         {
             Overlay.LedgerSlots.SetOrgan(victim?.ProfileId, kind, Time.frameCount);
-        }
-
-        /// <summary>
-        /// Internal bleeding from an opened organ or great vessel. A channel through the
-        /// liver opens the full rate — the retrohepatic vena cava runs through the organ,
-        /// which is why these wounds kill and why nothing can be pressed on to stop them.
-        /// The mediastinum is the same argument with the aorta and the vena cava in it,
-        /// and a channel that went all the way through either of those is already dead by
-        /// the time it gets here. The cord has no such vessel of its own.
-        ///
-        /// This is also where the balance the design asks for comes from: the liver stops
-        /// being an instant death and becomes a death in half a minute, which moves it out
-        /// of the 35% killed outright and into the 52% who die over the following minutes.
-        /// </summary>
-        private static void OpenOrganBleed(Player victim, BodyPartCollider bpc,
-            OrganZones.Result hit, ShotSpread spread)
-        {
-            if (!PlateClientConfig.BloodEnabled.Value ||
-                (hit.Kind != OrganZone.Liver && hit.Kind != OrganZone.Heart))
-            {
-                return;
-            }
-
-            var full = PlateClientConfig.OrganBleedMlSec.Value;
-            var rate = full * hit.Involvement;
-
-            // One organ can be met more than once by one shot. Only what this meeting
-            // opens beyond what the shot has already opened, so a graze followed by a
-            // run-through ends at the run-through's rate instead of their sum.
-            var extra = spread.BleedTopUp((int)hit.Kind, rate);
-            if (extra <= 0.5f)
-            {
-                return;
-            }
-
-            // charged to the pool the organ lives in, not the collider that was entered:
-            // a liver reached through a chest plate still bleeds from the abdomen
-            Blood.PlateBloodManager.AddInternal(victim, extra,
-                Blood.EInternalBleedSource.Organ, hit.Part, bpc.BodyPartColliderType);
-
-            var toEmpty = PlateClientConfig.BloodMaxMl.Value *
-                          (1f - PlateClientConfig.DeathThreshold.Value);
-            Overlay.HitFeed.PushHit(victim,
-                $"    + internal bleed {extra:0.#} ml/s" +
-                (extra < rate - 0.05f ? $" (up to {rate:0.#} for this organ)" : "") +
-                $" ({toEmpty:0} ml in {toEmpty / rate:0} s)");
-        }
-
-        /// <summary>
-        /// One draw per organ per shot, tested against every meeting with that organ.
-        ///
-        /// A bullet that walks through both RibcageUp boxes is still one bullet, so it
-        /// does not get two rolls. But it must not be judged on the first meeting either:
-        /// clipping the edge of the heart at 1% and then crossing it at 13% has to come
-        /// out at 13. Keeping the number and re-testing it does exactly that —
-        /// P(u &lt; a) then P(u &lt; b) on one u is P(u &lt; max(a, b)).
-        /// </summary>
-        private static bool Roll(ShotSpread spread, Player victim, OrganZone kind,
-            float chance, string what)
-        {
-            var value = spread.RollFor((int)kind, out var fresh);
-            var fired = value < chance;
-
-            // printed whatever happens: a mechanic with a probability in it cannot be
-            // debugged from the times it fired
-            Overlay.HitFeed.PushHit(victim,
-                $"    {what} {chance * 100f:0.0}% rolled {value:0.00}" +
-                (fresh ? "" : " (this shot's draw)") +
-                " -> " + (fired ? "yes" : "no"));
-            OrganZones.TallyRoll(kind, fired);
-            return fired;
         }
 
         /// <summary>
