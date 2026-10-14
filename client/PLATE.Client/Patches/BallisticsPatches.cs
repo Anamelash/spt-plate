@@ -722,6 +722,7 @@ namespace PLATE.Client.Patches
                 KSpine = PlateClientConfig.OrganKSpine.Value,
                 KBrain = PlateClientConfig.OrganKBrain.Value,
                 KSpleen = PlateClientConfig.OrganKSpleen.Value,
+                KLumbar = PlateClientConfig.OrganKLumbar.Value,
                 BrainLethalMm = PlateClientConfig.OrganBrainLethalMm.Value,
                 ArrestChance = PlateClientConfig.OrganArrestChance.Value,
                 AvulsionChance = PlateClientConfig.OrganAvulsionChance.Value,
@@ -848,6 +849,9 @@ namespace PLATE.Client.Patches
                 {
                     CritsOn = OrganCritsAllowed(victim),
                     BloodOn = PlateClientConfig.BloodEnabled.Value,
+                    // the paralysis lives in the blood module's cripple system
+                    ParalysisOn = PlateClientConfig.BloodEnabled.Value &&
+                                  Blood.CrippleSystem.ParalysisAllowed(victim),
                     Pool = path.Part,
                     Velocity = velocity,
                     OrganBleedMlSec = PlateClientConfig.OrganBleedMlSec.Value,
@@ -890,9 +894,9 @@ namespace PLATE.Client.Patches
                 return arteryOpened;
             }
 
-            if (decision.CrippleLumbar)
+            if (decision.Paralyse && !Blood.CrippleSystem.Paralyse(victim))
             {
-                BloodPatches.ApplyLumbarInjury(victim?.ActiveHealthController);
+                Overlay.HitFeed.PushHit(victim, "    paralysis not applied: effect unavailable");
             }
 
             if (decision.Multiplier > 1.001f)

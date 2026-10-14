@@ -171,6 +171,7 @@ namespace PLATE.Client.Ballistics
             public float KSpine;
             public float KBrain;
             public float KSpleen;
+            public float KLumbar;
 
             /// <summary>Channel inside the brain's core that is death, mm.</summary>
             public float BrainLethalMm;
@@ -501,8 +502,8 @@ namespace PLATE.Client.Ballistics
                 case OrganZone.Heart: return t.KHeart;
                 case OrganZone.Liver: return t.KLiver;
                 case OrganZone.Spine:
-                case OrganZone.Lumbar:
                 case OrganZone.Cord: return t.KSpine;
+                case OrganZone.Lumbar: return t.KLumbar;
                 case OrganZone.Brain: return t.KBrain;
                 case OrganZone.Spleen: return t.KSpleen;
                 default: return 1f; // a vessel's cost is the bleed, not a multiplier

@@ -47,6 +47,7 @@ namespace PLATE.Client.Overlay
                 [LedgerStyle.IconOf(HitEffect.InternalBleeding)] = FilePrefix + "plate_internalbleeding.png",
                 [LedgerStyle.IconOf(HitEffect.Winded)] = FilePrefix + "plate_winded.png",
                 [LedgerStyle.IconOf(HitEffect.PartDestroyed)] = FilePrefix + "plate_partdestroyed.png",
+                [LedgerStyle.IconOf(HitEffect.Paralysis)] = FilePrefix + "plate_paralyzed.png",
                 [LedgerStyle.HeldIcon] = FilePrefix + "plate_held.png",
                 [LedgerStyle.PiercedIcon] = FilePrefix + "plate_pierced.png",
                 [LedgerStyle.OverflowOutIcon] = FilePrefix + "plate_overflowout.png",
@@ -295,7 +296,7 @@ namespace PLATE.Client.Overlay
 
         /// <summary>One of the mod's own tiles from the icons/ folder beside the plugin;
         /// null when the file is missing or is not an image.</summary>
-        private static Texture2D LoadTile(string file, StringBuilder log)
+        internal static Texture2D LoadTile(string file, StringBuilder log)
         {
             try
             {

@@ -29,6 +29,9 @@ namespace PLATE.Client.Overlay
 
         /// <summary>The part the row is on was destroyed by this hit.</summary>
         PartDestroyed = 1 << 8,
+
+        /// <summary>The mod's own effect: the lumbar spine crossed, the legs gone.</summary>
+        Paralysis = 1 << 9,
     }
 
     /// <summary>
@@ -67,8 +70,8 @@ namespace PLATE.Client.Overlay
         internal static readonly HitEffect[] Order =
         {
             HitEffect.HeavyBleeding, HitEffect.LightBleeding, HitEffect.InternalBleeding,
-            HitEffect.Fracture, HitEffect.Winded, HitEffect.Contusion, HitEffect.Tremor,
-            HitEffect.Pain, HitEffect.PartDestroyed,
+            HitEffect.Paralysis, HitEffect.Fracture, HitEffect.Winded, HitEffect.Contusion,
+            HitEffect.Tremor, HitEffect.Pain, HitEffect.PartDestroyed,
         };
 
         /// <summary>The debuff an effect of the game's is, by its class name; None for
@@ -83,6 +86,7 @@ namespace PLATE.Client.Overlay
                 case "Contusion": return HitEffect.Contusion;
                 case "Tremor": return HitEffect.Tremor;
                 case "Pain": return HitEffect.Pain;
+                case "PlateParalysis": return HitEffect.Paralysis;
                 default: return HitEffect.None;
             }
         }

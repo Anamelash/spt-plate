@@ -150,6 +150,12 @@ the target's own right whichever way they are facing. Consequences you will feel
   thigh, or low through the front of the pelvis, opens the artery and the heavy
   bleed that follows is arterial; a round through the outside of the thigh does
   not. This used to be a 40% roll on any heavy bleed from the thigh or the pelvis.
+- **A shot through the lower spine paralyses.** A round across the lumbar spine
+  does not kill — the spinal cord ends above it — but it takes the legs: the target
+  goes down at once and stays down for the rest of the raid, can only crawl, and
+  neither sprints nor jumps. It shows in the health panel as an effect of its own,
+  and nothing in the field lifts it. On for bots, off for you by default (Player
+  Survivability). A paralysed bot lies where he fell and fights from there.
 - **Bleeding is decided by what was cut.** How much of a plane the channel swept
   and what vessels run where it swept it, instead of a per-cartridge number. A
   clipped forearm and a crossed torso are no longer the same wound.
@@ -780,10 +786,17 @@ cartridges as `ChargeG`. PLATE itself does not use either.
   a plate against the liver behind it. The liver moved to the right abdomen
   (upper two thirds of `RightSideChestDown`); the spinal cord is a central strip
   of 15% of the back skins' width, no longer their whole width; the lumbar spine
-  (`PelvisBack`) cripples both legs and never kills; the brain is the inner 90% of
+  (`PelvisBack`) never kills; the brain is the inner 90% of
   the skull colliders with 20 mm into it lethal; the cervical cord the inner 70%
   of the neck colliders. The flat head and neck damage multipliers are gone — the
   face, the jaw and the ears are ordinary tissue; the front of the neck bleeds.
+- **Lumbar paralysis.** A channel through the lumbar spine used to break both legs
+  with the game's own fracture, which a splint then fixed. It now paralyses them: a
+  health effect of the mod's own, with its icon in the health panel, lasting the
+  raid — down at once, no getting up (not even for a bot's grenade), crawling at a
+  limited speed, no sprint, no jump. Fractures come only from hits on the limbs.
+  Settings: *Lumbar paralysis* per side (bots on, you off by default), *Paralysis
+  crawl speed*, *Organ: lumbar severity*.
 - **Organs placed by anatomy.** The heart is no longer the whole middle third of
   the chest front to back but a block of about a litre behind the sternum, left of
   the midline. New zones: the spleen, the aorta (chest, abdomen and pelvis) and the

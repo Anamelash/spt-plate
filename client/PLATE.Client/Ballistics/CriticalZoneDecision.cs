@@ -49,6 +49,9 @@ namespace PLATE.Client.Ballistics
             /// <summary>The internal-bleed side of the blood system is running.</summary>
             public bool BloodOn;
 
+            /// <summary>A lumbar lesion paralyses this target (its category's switch).</summary>
+            public bool ParalysisOn;
+
             /// <summary>The pool this wound lands in — a multiplier on another pool's damage is not one.</summary>
             public EBodyPart Pool;
 
@@ -98,8 +101,12 @@ namespace PLATE.Client.Ballistics
 
         public readonly List<Bleed> Bleeds = new List<Bleed>();
 
-        /// <summary>The lumbar spine was crossed for the first time by this shot.</summary>
-        public bool CrippleLumbar;
+        /// <summary>
+        /// The lumbar spine was crossed for the first time by this shot and this target
+        /// can be paralysed: the legs are gone. Never a fracture — a fracture is a broken
+        /// bone, and the bone broken here is the spine.
+        /// </summary>
+        public bool Paralyse;
 
         /// <summary>
         /// A zone did something to this hit that cannot wait: it killed, a channel went
@@ -213,8 +220,10 @@ namespace PLATE.Client.Ballistics
                 // the lumbar spine: crossed, and what it costs is the legs
                 if (hit.Cripples && memory.FirstThrough(zone + OrganZones.Count))
                 {
-                    d.CrippleLumbar = true;
-                    d.Log.Add("    -> lumbar spine crossed: both legs fractured, not lethal");
+                    d.Paralyse = options.ParalysisOn;
+                    d.Log.Add(options.ParalysisOn
+                        ? "    -> lumbar spine crossed: paralysed"
+                        : "    -> lumbar spine crossed: paralysis off for this target");
                 }
 
                 if (hit.Multiplier > 1.001f)

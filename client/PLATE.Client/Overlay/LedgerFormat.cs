@@ -177,6 +177,7 @@ namespace PLATE.Client.Overlay
                 case HitEffect.Tremor: return "~";
                 case HitEffect.Pain: return "!";
                 case HitEffect.PartDestroyed: return "█";
+                case HitEffect.Paralysis: return "↓";
                 default: return "";
             }
         }
@@ -189,6 +190,7 @@ namespace PLATE.Client.Overlay
                 case HitEffect.LightBleeding:
                 case HitEffect.InternalBleeding:
                 case HitEffect.PartDestroyed:
+                case HitEffect.Paralysis:
                     return EffectRedColor;
                 case HitEffect.Winded:
                     return StaminaColor;

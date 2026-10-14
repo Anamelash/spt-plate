@@ -554,37 +554,6 @@ namespace PLATE.Client.Patches
         /// The argument list mirrors the one vanilla passes — a zero delay and defaults
         /// for the rest — so the two produce the same effect.
         /// </summary>
-        /// <summary>
-        /// A channel through the lumbar spine (docs/MODEL.md, "Hitbox anatomy": the strip
-        /// of PelvisBack): the cord has ended above it, so what it costs is the legs —
-        /// both, as the game's own fracture, which is what the cripple state, the
-        /// surgical kit and the bots' fall logic already understand. Nothing is rolled:
-        /// the geometry already said the column was crossed.
-        /// </summary>
-        internal static void ApplyLumbarInjury(ActiveHealthController ahc)
-        {
-            if (ahc == null || !ahc.IsAlive)
-            {
-                return;
-            }
-
-            foreach (var leg in new[] { EBodyPart.LeftLeg, EBodyPart.RightLeg })
-            {
-                if (Blood.CrippleSystem.HasActiveFracture(ahc, leg))
-                {
-                    continue;
-                }
-
-                var destroyed = ahc.GetBodyPartHealth(leg, false).Current <= 0f;
-                ApplyFracture(ahc, leg, destroyed);
-
-                // decided in the DamageInfo, before the hit ledger's window on the shot
-                // opens — so it is told rather than left to find the effect
-                Overlay.LedgerSlots.AddEffect(ahc.Player?.ProfileId, Overlay.HitEffect.Fracture,
-                    Time.frameCount);
-            }
-        }
-
         private static void ApplyFracture(ActiveHealthController ahc, EBodyPart bodyPart,
             bool destroyed)
         {

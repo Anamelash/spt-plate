@@ -294,7 +294,7 @@ the box.
 | `LeftSideChestDown`, `RightSideChestDown` | box 223 × 184 × 154 | The left and the right half of the abdomen. | Right: the liver in its upper two thirds. Left: the liver's left lobe, the spleen and the abdominal aorta. |
 | `RibcageLow` | box 213 × 28 × 325 | A thin plate in front of the two abdomen boxes. | Its role in the model is undecided. |
 | `Pelvis` | box 200 × 200 × 280 | The pelvis and the lower abdomen. | Interpenetrates the two abdomen boxes by about half their height, so a through shot crosses the same tissue twice: the chord of the first crossing has to be accounted for, or the wound is scored twice. The aorta down to its bifurcation in the upper half, the iliac arteries in the lower front. |
-| `PelvisBack` | box 200 × 50 × 280 | A thin plate over the back of `Pelvis`: the buttocks and the lower spine. **Not the cord.** | A central strip of 15% of the width is the lumbar and sacral spine. A hit there must never be an instant death: the cord ends above it, and what a lumbar wound costs is mobility, not life. |
+| `PelvisBack` | box 200 × 50 × 280 | A thin plate over the back of `Pelvis`: the buttocks and the lower spine. **Not the cord.** | A central strip of 15% of the width is the lumbar and sacral spine. A hit there must never be an instant death: the cord ends above it, and what a lumbar wound costs is mobility, not life — paralysis of the legs ([Organs](#organs)). |
 | `SpineDown` | box 220 × 13 × 325 | A thin plate over the back of the abdomen boxes, between `SpineTop` and `PelvisBack`. **Not the spine.** | The same as `SpineTop`: a central strip of 15% of the width is the spinal column. |
 
 ### Legs (body parts LeftLeg, RightLeg)
@@ -521,8 +521,26 @@ through it. The brain has a depth of its own: a channel 20 mm into the core, pas
 the skull, is death, and one that stops short earns the brain's severity by how
 far in it got. The cervical cord runs down the middle of its core, so the channel
 has to reach past half the core's span. The lumbar strip is crossed the same way
-the cord is and is **never lethal**: the cord has ended above it, and what a
-crossing costs is both legs, dealt as the game's own fracture.
+the cord is and is **never lethal**: the cord has ended above it (the conus
+medullaris, L1–L2), and what is left below is the cauda equina, whose transection
+is paraplegia. Mobility below the lesion is lost — **a game effect of the mod's own,
+never a fracture, never healed in the raid** (`Lumbar paralysis`): the body goes
+down at once and stays down, crawls at a limited speed, neither sprints nor jumps.
+A fracture is a broken limb bone and comes only from a hit on a limb; the bone
+broken here is the spine, and no splint holds it. The effect sits on the stomach
+(the lesion's part), shows in the health panel with its own icon, is critical, and
+is not restorable, so the profile never stores it. Off for the player by default
+(section 7) — it is the end of a raid in all but name — on for bots. Its severity
+is the cord's AIS rung (`Organ: lumbar severity` 2.3).
+
+What keeps the body down is the game's own gate: standing up from prone asks
+whether there is room to stand at the target height (`CanStandAt`), which the game
+already answers "no" to while someone treats themselves lying down. Paralysis
+answers it the same way for every height, so the stand key, a door and a ladder
+all leave the body where it is, and movement while prone — a separate gate — stays
+open. A bot is kept down at the one call every stand-up in the AI passes through
+(`BotLay.GetUp`), with no exception: a broken leg lets a bot rise to throw a
+grenade, a paralysed one does not.
 
 **Cavity reach.** The channel can miss an organ and the stretch still reach it.
 The cavity radius comes from the energy given up per unit length:
@@ -3045,6 +3063,10 @@ third, separate knob.
   curved organ surfaces. They sit where the surface anatomy puts them (Organs, the
   zones), but an organ is only as true as a box can make it: the heart is a
   rectangular block of about a litre, the aorta a straight bar, the spleen a brick.
+- **A paralysed bot crawling.** A paralysed player drags himself along on the arms;
+  a paralysed bot lies where he fell and fights from there. The game's AI has no
+  movement while prone — its prone command begins by stopping the mover — so there
+  is nothing to slow down to a crawl.
 - **The kidneys.** Retroperitoneal at T12–L3, in the back 30% of the abdomen beside
   the spine. Not a zone: what a kidney wound costs in a firefight is the bleeding,
   and the regional vessel density of the torso already carries it.

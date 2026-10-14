@@ -169,6 +169,14 @@ namespace PLATE.Client
         /// runs (ClientPlayerMovementContext overrides only ApplyMotion above it).</summary>
         public static MethodBase Player_DirectApplyMotion => Method(MovementContext, "DirectApplyMotion");
 
+        /// <summary>
+        /// Whether the body has room to stand at a pose height — what the prone setter asks
+        /// before letting a player up, and what the game answers "no" to while they use
+        /// meds lying down. Paralysis answers it the same way.
+        /// </summary>
+        public static MethodBase Movement_CanStandAt =>
+            MovementContext == null ? null : AccessTools.Method(MovementContext, "CanStandAt", new[] { typeof(float) });
+
         // --- Health ---
         public static Type ActiveHealthController => FindType("EFT.HealthSystem.ActiveHealthController");
         public static Type EffectBase => FindType("EFT.HealthSystem.ActiveHealthController+Effect");
@@ -402,6 +410,7 @@ namespace PLATE.Client
             { nameof(Bots_AddEnemy), () => Bots_AddEnemy },
             { nameof(Bots_HearSound), () => Bots_HearSound },
             { nameof(Player_DirectApplyMotion), () => Player_DirectApplyMotion },
+            { nameof(Movement_CanStandAt), () => Movement_CanStandAt },
             { nameof(Health_CanApplyItem), () => Health_CanApplyItem },
             { nameof(Health_ApplyItemOverloads), () =>
                 Health_ApplyItemOverloads.Count > 0 ? Health_ApplyItemOverloads : null },

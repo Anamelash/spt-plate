@@ -46,6 +46,12 @@ namespace PLATE.Client
                 RunPatchTargetsSelfTest();
             }
 
+            // The mod's own health effects (paralysis) in the game's effect registries.
+            // Before anything can add one, and whatever the modules are set to: a
+            // registered effect nothing adds costs nothing.
+            Blood.CustomEffects.Register();
+            Log.LogInfo("[PLATE] " + Blood.CustomEffects.Describe());
+
             // EFT treats armorClass == 0 as "not armour" while constructing items and
             // omits the Armor and Repairable components. In PLATE it is the intentional
             // anti-fragment rung, so restore those components before the item database is
@@ -157,6 +163,7 @@ namespace PLATE.Client
             HitFeed.FlushTick(UnityEngine.Time.time);
             LedgerDiagnostics.FlushTick(UnityEngine.Time.unscaledTime);
             LedgerIcons.DumpOnce();
+            Blood.CustomEffects.EnsureIcon();
 
             // raid end: dump the hook telemetry while the session is still fresh
             var world = Comfort.Common.Singleton<EFT.GameWorld>.Instance;

@@ -8,6 +8,9 @@ namespace PLATE.Client.Patches
     /// <summary>
     /// Sprint ban while a body part is destroyed. Two hooks: the CanSprint getter
     /// (the gate for the player and AI) and EnableSprint (a safeguard against direct enabling).
+    /// Plus the jump ban, the bot kept down on a broken leg, and paralysis: a body held
+    /// prone through <c>MovementContext.CanStandAt</c>, the same gate the game uses to keep
+    /// someone down while they treat themselves.
     /// </summary>
     internal static class CripplePatches
     {
@@ -37,6 +40,20 @@ namespace PLATE.Client.Patches
                     AccessTools.Method(typeof(BotGrenadeController), nameof(BotGrenadeController.DoThrow)),
                     prefix: new HarmonyMethod(typeof(CripplePatches), nameof(ThrowPrefix)),
                     finalizer: new HarmonyMethod(typeof(CripplePatches), nameof(ThrowFinalizer)));
+
+                // paralysis: nothing stands the body up from prone, whoever asks
+                var canStand = PatchTargets.Movement_CanStandAt;
+                if (canStand != null)
+                {
+                    harmony.Patch(canStand,
+                        prefix: new HarmonyMethod(typeof(CripplePatches), nameof(CanStandAtPrefix)));
+                    PatchStats.MarkApplied(canStand, nameof(CanStandAtPrefix));
+                }
+                else
+                {
+                    Plugin.Log.LogError("[PLATE] Paralysis: MovementContext.CanStandAt not found, " +
+                                        "a paralysed player can stand up");
+                }
             }
             catch (Exception ex)
             {
@@ -73,6 +90,26 @@ namespace PLATE.Client.Patches
             return !CrippleSystem.JumpBanned.Contains(__instance);
         }
 
+        /// <summary>
+        /// A paralysed body cannot stand at any height. The prone setter asks this before
+        /// letting a player up (at the current pose, then at a crouch), so answering no at
+        /// every height keeps them on the ground however the request came — the stand key,
+        /// a door, a ladder. Movement while prone is a separate gate and stays open: they
+        /// crawl. Only the prone question is answered: standing taller from a crouch is
+        /// not asked of someone who cannot get into one.
+        /// </summary>
+        private static bool CanStandAtPrefix(MovementContext __instance, ref bool __result)
+        {
+            if (!__instance.IsInPronePose || !CrippleSystem.Paralysed.Contains(__instance))
+            {
+                return true;
+            }
+
+            PatchStats.Hit(nameof(CanStandAtPrefix));
+            __result = false;
+            return false;
+        }
+
         // --- Keeping a bot on a broken leg down ---
 
         /// <summary>
@@ -103,7 +140,8 @@ namespace PLATE.Client.Patches
                 return true;
             }
 
-            if (owner == _mayStandFor)
+            // paralysed: no exception, not even the throw
+            if (owner == _mayStandFor && !CrippleSystem.IsParalysed(owner))
             {
                 CrippleSystem.GetUpsAllowed++;
                 return true;

@@ -28,6 +28,7 @@ namespace PLATE.Tests
                 KSpine = 2.3f,
                 KBrain = 3.0f,
                 KSpleen = 1.8f,
+                KLumbar = 2.3f,
                 BrainLethalMm = 20f,
                 ArrestChance = 0.15f,
                 AvulsionChance = 0.35f,

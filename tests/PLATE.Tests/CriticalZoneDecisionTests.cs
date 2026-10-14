@@ -74,6 +74,7 @@ namespace PLATE.Tests
             KSpine = 2.3f,
             KBrain = 3.0f,
             KSpleen = 1.8f,
+            KLumbar = 2.3f,
             BrainLethalMm = 20f,
             ArrestChance = 0.15f,
             AvulsionChance = 0.35f,
@@ -84,10 +85,12 @@ namespace PLATE.Tests
         };
 
         private static CriticalZoneDecision.Options Options(EBodyPart pool = EBodyPart.Stomach,
-            bool crits = true, bool blood = true, float velocity = 900f) => new CriticalZoneDecision.Options
+            bool crits = true, bool blood = true, float velocity = 900f,
+            bool paralysis = true) => new CriticalZoneDecision.Options
         {
             CritsOn = crits,
             BloodOn = blood,
+            ParalysisOn = paralysis,
             Pool = pool,
             Velocity = velocity,
             OrganBleedMlSec = 80f,
@@ -222,16 +225,39 @@ namespace PLATE.Tests
             Assert.False(missed.NoLag);
         }
 
+        /// <summary>
+        /// The lumbar spine crossed: the legs are paralysed, once per shot, and nothing
+        /// kills. There is no fracture to decide — the decision has no such answer at
+        /// all, because the bone broken here is the spine, and a fracture comes only from
+        /// a hit on a limb (BloodPatches' bone roll, which a torso hit never reaches).
+        /// </summary>
         [Fact]
-        public void The_lumbar_spine_cripples_once_per_shot_and_never_kills()
+        public void The_lumbar_spine_paralyses_once_per_shot_and_never_kills()
         {
             var memory = new Memory();
             var first = Decide(memory, Options(), Through(OrganZone.Lumbar, EBodyPart.Stomach, 2.3f));
             Assert.False(first.Lethal);
-            Assert.True(first.CrippleLumbar);
+            Assert.True(first.Paralyse);
+            Assert.True(first.NoLag);
+            Assert.Equal(2.3f, first.Multiplier, 3);
+            Assert.Contains(first.Log, l => l.EndsWith("lumbar spine crossed: paralysed"));
+            Assert.Empty(first.Bleeds);
 
             var again = Decide(memory, Options(), Through(OrganZone.Lumbar, EBodyPart.Stomach, 2.3f));
-            Assert.False(again.CrippleLumbar);
+            Assert.False(again.Paralyse);
+
+            Assert.Equal(0, typeof(CriticalZoneDecision).GetFields()
+                .Count(f => f.Name.IndexOf("Fracture", System.StringComparison.OrdinalIgnoreCase) >= 0));
+        }
+
+        [Fact]
+        public void With_paralysis_off_the_lumbar_spine_is_only_its_severity()
+        {
+            var d = Decide(new Memory(), Options(paralysis: false),
+                Through(OrganZone.Lumbar, EBodyPart.Stomach, 2.3f));
+            Assert.False(d.Paralyse);
+            Assert.Equal(2.3f, d.Multiplier, 3);
+            Assert.Contains(d.Log, l => l.EndsWith("paralysis off for this target"));
         }
 
         [Fact]

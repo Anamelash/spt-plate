@@ -132,6 +132,7 @@ namespace PLATE.Client
         public static ConfigEntry<float> OrganKHeart;
         public static ConfigEntry<float> OrganKLiver;
         public static ConfigEntry<float> OrganKSpine;
+        public static ConfigEntry<float> OrganKLumbar;
         public static ConfigEntry<float> OrganArrestChance;
         public static ConfigEntry<float> OrganAvulsionChance;
         public static ConfigEntry<float> OrganLiverRadiusMm;
@@ -203,6 +204,10 @@ namespace PLATE.Client
         public static ConfigEntry<bool> FractureCollapsePlayer;
         public static ConfigEntry<bool> FractureCollapsePmc;
         public static ConfigEntry<bool> FractureCollapseScav;
+        public static ConfigEntry<bool> LumbarParalysisPlayer;
+        public static ConfigEntry<bool> LumbarParalysisPmc;
+        public static ConfigEntry<bool> LumbarParalysisScav;
+        public static ConfigEntry<float> ParalysisCrawlSpeed;
         public static ConfigEntry<bool> WindedPlayer;
         public static ConfigEntry<bool> WindedPmc;
         public static ConfigEntry<bool> WindedScav;
@@ -596,6 +601,11 @@ namespace PLATE.Client
                 "Same for the liver. Applies in full to a channel through it that did not " +
                 "avulse it, and by overlap to one that only stretched it.",
                 new AcceptableValueRange<float>(1f, 10f), true);
+            OrganKLumbar = Bind(sBal, "Organ: lumbar severity", 2.3f,
+                "Damage multiplier for a channel through the lumbar spine, or a cavity " +
+                "that reached it — the same AIS rung as the cord above it; what crossing it " +
+                "also costs is the legs (Lumbar paralysis, section 3).",
+                new AcceptableValueRange<float>(1f, 10f), true);
             OrganKSpine = Bind(sBal, "Organ: spinal cord severity", 2.3f,
                 "Same for the cord. Only for a cavity beside it — a channel through the " +
                 "plate severs it.",
@@ -834,6 +844,19 @@ namespace PLATE.Client
                 "Same for PMC bots (USEC/BEAR).");
             FractureCollapseScav = Bind(sBlood, "Fracture collapse: Scav", true,
                 "Same for all Savage-side NPCs.");
+            // the ": Player" half lives in section 7, off by default
+            LumbarParalysisPmc = Bind(sBlood, "Lumbar paralysis: PMC", true,
+                "A wound channel through the lumbar spine (the central strip of the lower " +
+                "back) paralyses the legs: down at once and for the rest of the raid, " +
+                "no standing, no sprint, no jump — crawling only. A health effect of its " +
+                "own; nothing in the field lifts it. Off: crossing the lumbar spine is an " +
+                "ordinary wound of its severity.");
+            LumbarParalysisScav = Bind(sBlood, "Lumbar paralysis: Scav", true,
+                "Same for all Savage-side NPCs.");
+            ParalysisCrawlSpeed = Bind(sBlood, "Paralysis crawl speed", 0.4f,
+                "Movement speed limit of a paralysed body, as a share of full speed. It is " +
+                "prone movement either way; this is how fast the arms can drag it.",
+                new AcceptableValueRange<float>(0.05f, 1f), true);
             // Winded: the breath knocked out of the torso by a heavy impact, blocked by
             // armour or not. The ": Player" half lives in section 7 with the rest of
             // what decides how long you last.
@@ -1236,6 +1259,11 @@ namespace PLATE.Client
                 "Leg fracture without a splint: collapse to prone when trying to walk, " +
                 "and a jump ban (also with a destroyed stomach/leg). A splint lifts the " +
                 "restrictions.");
+            LumbarParalysisPlayer = Bind(sSurv, "Lumbar paralysis: Player", false,
+                "A wound channel through your lumbar spine paralyses your legs for the rest " +
+                "of the raid: down at once, no standing, crawling only. Off by default — " +
+                "it is the end of a raid in all but name. Off: an ordinary wound of its " +
+                "severity.");
             WindedPlayer = Bind(sSurv, "Winded: Player", true,
                 "A heavy blow to YOUR torso — blocked by armour included — knocks the " +
                 "breath out: stamina of legs and arms drops with the blow and does not " +

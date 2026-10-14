@@ -36,7 +36,146 @@ namespace PLATE.Client.Blood
         /// human player, and this ban is not theirs.</summary>
         public static bool IsGrounded(BotOwner owner)
         {
-            return owner != null && GroundedBots.Contains(owner);
+            return owner != null && (GroundedBots.Contains(owner) || ParalysedBots.Contains(owner));
+        }
+
+        // --- Paralysis (docs/MODEL.md, "Organs": the lumbar spine) ---
+
+        /// <summary>
+        /// MovementContexts held down by paralysis — read by the CanStandAt patch, the
+        /// same gate the game itself uses to keep a body prone while it treats itself.
+        /// </summary>
+        public static readonly HashSet<MovementContext> Paralysed = new HashSet<MovementContext>();
+
+        /// <summary>
+        /// Bots held down by paralysis. Unlike a broken leg there is nothing worth
+        /// standing for: a man with no legs does not get up to throw.
+        /// </summary>
+        public static readonly HashSet<BotOwner> ParalysedBots = new HashSet<BotOwner>();
+
+        public static bool IsParalysed(BotOwner owner)
+        {
+            return owner != null && ParalysedBots.Contains(owner);
+        }
+
+        public static bool IsParalysed(Player player)
+        {
+            var mc = player?.MovementContext;
+            return mc != null && Paralysed.Contains(mc);
+        }
+
+        /// <summary>Paralysis for this target's category (section 3 for bots, section 7 for you).</summary>
+        public static bool ParalysisAllowed(Player player)
+        {
+            return PlateBloodManager.CategoryOn(player,
+                PlateClientConfig.LumbarParalysisPlayer.Value,
+                PlateClientConfig.LumbarParalysisPmc.Value,
+                PlateClientConfig.LumbarParalysisScav.Value);
+        }
+
+        /// <summary>
+        /// Gives the victim the paralysis effect; what it does starts with the effect
+        /// (<see cref="OnParalysed"/>). False when the effect could not be registered or
+        /// the victim has no living health controller.
+        /// </summary>
+        public static bool Paralyse(Player victim)
+        {
+            var ahc = victim?.ActiveHealthController;
+            if (!CustomEffects.Registered || ahc == null || !ahc.IsAlive)
+            {
+                return false;
+            }
+
+            var fresh = !IsParalysed(victim);
+            ahc.AddEffect<PlateParalysis>(EBodyPart.Stomach);
+
+            // decided in the DamageInfo, before the hit ledger's window on the shot opens
+            // — so the ledger is told rather than left to find the effect
+            if (fresh)
+            {
+                Overlay.LedgerSlots.AddEffect(victim.ProfileId, Overlay.HitEffect.Paralysis,
+                    UnityEngine.Time.frameCount);
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// The effect started: down at once — no stumbling step first, the legs are
+        /// gone — held down, crawling only, no sprint and no jump.
+        /// </summary>
+        internal static void OnParalysed(Player player)
+        {
+            if (player == null)
+            {
+                return;
+            }
+
+            CustomEffects.EnsureIcon();
+            var mc = player.MovementContext;
+            if (mc != null)
+            {
+                Paralysed.Add(mc);
+                SprintBanned.Add(mc);
+                JumpBanned.Add(mc);
+                mc.EnableSprint(false);
+                mc.AddStateSpeedLimit(SpeedLimitOf(player, false), Player.ESpeedLimit.HealthCondition);
+            }
+
+            var owner = player.AIData?.BotOwner;
+            if (owner != null)
+            {
+                ParalysedBots.Add(owner);
+            }
+
+            BanBotSprint(player);
+            var down = IsDown(player) || TryPutDown(player);
+            var ahc = player.ActiveHealthController;
+            if (ahc != null)
+            {
+                EffectUtil.Add(ahc, PatchTargets.PainEffect, EBodyPart.Chest, 8f, 1f);
+            }
+
+            Overlay.HitFeed.PushPanel($"{Overlay.OverlayHud.NameOf(player)} PARALYSED" +
+                                      (down ? "" : " (could not be put down yet)"));
+            if (!player.IsYourPlayer)
+            {
+                Overlay.HitFeed.PushFloat(player.ProfileId,
+                    player.Position + UnityEngine.Vector3.up * 1.2f,
+                    "PARALYSED", new UnityEngine.Color(1f, 0.1f, 0.1f));
+            }
+        }
+
+        /// <summary>The effect ended — the raid, or a death.</summary>
+        internal static void OnParalysisLifted(Player player)
+        {
+            var mc = player?.MovementContext;
+            if (mc != null)
+            {
+                Paralysed.Remove(mc);
+            }
+
+            var owner = player?.AIData?.BotOwner;
+            if (owner != null)
+            {
+                ParalysedBots.Remove(owner);
+            }
+        }
+
+        /// <summary>
+        /// The health-condition speed limit: crawling when paralysed, the cripple limit
+        /// when a part is destroyed, the stricter of the two when both.
+        /// </summary>
+        private static float SpeedLimitOf(Player player, bool crippled)
+        {
+            var crawl = PlateClientConfig.ParalysisCrawlSpeed.Value;
+            var cripple = PlateClientConfig.CrippleSpeedLimit.Value;
+            if (!IsParalysed(player))
+            {
+                return cripple;
+            }
+
+            return crippled ? Mathf.Min(crawl, cripple) : crawl;
         }
 
         private static MethodInfo _findFracture;
@@ -148,7 +287,9 @@ namespace PLATE.Client.Blood
                              (HasActiveFracture(ahc, EBodyPart.LeftLeg) ||
                               HasActiveFracture(ahc, EBodyPart.RightLeg));
 
-            var jumpBan = collapseOn && (s.HasBrokenLeg || destroyedStomach || destroyedLeg);
+            var paralysed = IsParalysed(player);
+            var jumpBan = paralysed ||
+                          collapseOn && (s.HasBrokenLeg || destroyedStomach || destroyedLeg);
             var mcJump = player.MovementContext;
             if (mcJump != null)
             {
@@ -165,6 +306,13 @@ namespace PLATE.Client.Blood
             }
 
             s.JumpBanned = jumpBan;
+
+            // paralysed and somehow up again — an interaction that stands the body up
+            // from outside the state machine: put them back down
+            if (paralysed && !IsDown(player))
+            {
+                TryPutDown(player);
+            }
 
             // a bot on a broken leg stays on the ground: getting up only to fall over a
             // step later is the part that reads as slapstick rather than injury
@@ -189,7 +337,17 @@ namespace PLATE.Client.Blood
                     s.Crippled = false;
                 }
 
+                if (paralysed)
+                {
+                    BanBotSprint(player); // the bot's brake is a deadline: renew it
+                }
+
                 return destroyed;
+            }
+
+            if (paralysed && destroyed == 0)
+            {
+                BanBotSprint(player);
             }
 
             var shouldBeCrippled = destroyed > 0;
@@ -223,8 +381,7 @@ namespace PLATE.Client.Blood
 
                 // the speed limit is read where movement is actually resolved, which both
                 // sides go through, so this one knob covers everyone
-                mc.AddStateSpeedLimit(PlateClientConfig.CrippleSpeedLimit.Value,
-                    Player.ESpeedLimit.HealthCondition);
+                mc.AddStateSpeedLimit(SpeedLimitOf(player, true), Player.ESpeedLimit.HealthCondition);
             }
 
             BanBotSprint(player);
@@ -267,6 +424,14 @@ namespace PLATE.Client.Blood
             var mc = player.MovementContext;
             if (mc != null)
             {
+                if (Paralysed.Contains(mc))
+                {
+                    // the cripple lifts, the paralysis does not: back to the crawl
+                    mc.AddStateSpeedLimit(SpeedLimitOf(player, false), Player.ESpeedLimit.HealthCondition);
+                    RestoreSkillBuffs(player.Skills);
+                    return;
+                }
+
                 SprintBanned.Remove(mc);
                 mc.RemoveStateSpeedLimit(Player.ESpeedLimit.HealthCondition);
             }
@@ -529,6 +694,8 @@ namespace PLATE.Client.Blood
             JumpBanned.Clear();
             GroundedBots.Clear();
             SavedBuffs.Clear();
+            Paralysed.Clear();
+            ParalysedBots.Clear();
         }
     }
 }
