@@ -2574,6 +2574,56 @@ reaches. The femoral and iliac arteries are zones too, and what they open is
 certain rather than a density's chance. Counting them in both places would have
 been the same vessels twice, once in a form a field kit closes.
 
+### Stopping power latency
+
+A body shot outside the central nervous system does not drop because it was hit.
+It drops when it runs out — of blood pressure to the brain, of oxygen in it — and
+that takes time: a man shot through the heart has seconds of purposeful activity
+left (DiMaio, *Gunshot Wounds*, on survival time after cardiac wounds), and one
+shot through a lung or the gut has longer. Only a wound of the brain or the upper
+cord stops a body at once. The game takes a hit's health the instant it lands, so
+every non-CNS hit stops on the spot, and a burst into the chest reads as a switch.
+
+The damage lag (`Damage lag`, per side, off by default) separates the hit from the
+moment the body gives the health up. The hit happens in full when it lands — the
+wound, the bleeding roll, the pain, the events the AI reacts to, the ledger's row —
+and only the health changes it makes (the struck part's, and the spill the overflow
+rule decides past what the part had) are parked and handed back later to the same
+call that would have taken them, followed by what the game does with a part at
+minimum: destroy it, kill on a destroyed head or chest, kill on no health left.
+
+```
+cap(E)  = CapMax · (CapMin / CapMax)^clamp01( ln(E/E_lo) / ln(E_hi/E_lo) )
+delay   = u · cap(E)        u ∈ [0, 1), drawn from the shot's own seed
+```
+
+`E` is the projectile's energy on arrival at the body — before armour, so a stop
+and a pierce of the same round lag alike: what the cap describes is the round.
+A hit with no projectile (a blast, a blow) takes the longest cap. The anchors are
+a deliberate simplification — there is no published curve of incapacitation time
+against energy — and are config: 9×19 at about 500 J → 5 s, .50 BMG at about
+17 kJ → 0.2 s, log-linear between.
+
+**What does not lag.** A hit whose organ zones decided something that cannot
+wait: a lethal zone, a channel through any zone, a roll (arrest, avulsion) that
+fired — the decision's own flag (`CriticalZoneDecision.NoLag`). The chest half of
+a lethal cavity wound, which belongs to such a hit. A running condition's tick
+(bleeding, dehydration), a fall and a self-inflicted harm, which are not wounds a
+body fights on through.
+
+**Overflow against health still owed.** When a second hit reaches a part that is
+still owed a parked one, the game works out the second hit's spill against the
+part's health as it stands — which does not yet carry the first. At delivery the
+part has less to give than the game thought: the spill it could not see is the
+part's shortfall at delivery minus what the game already spilled at the hit, and
+it is spread then, by the overflow rule the hit was made under, over the parts
+alive at that moment. Nothing is spilled twice and nothing is lost.
+
+The ledger writes the row when the hit lands, with nothing taken and the rest
+marked as on its way (`…`), and fills it in as it lands; a death on delivery marks
+the row of the hit that delivered it. Health still parked when the body dies of
+something else never lands.
+
 ### Winded
 
 A heavy blow to the torso knocks the breath out — a transient diaphragm spasm and
@@ -3063,6 +3113,11 @@ third, separate knob.
   curved organ surfaces. They sit where the surface anatomy puts them (Organs, the
   zones), but an organ is only as true as a box can make it: the heart is a
   rectangular block of about a litre, the aorta a straight bar, the spleen a brick.
+- **Where a non-CNS hit was in how long it leaves.** The damage lag's cap depends on
+  the projectile's energy alone: a hit to the arm and a hit to the lung of the same
+  round draw from the same cap. Only the critical zones are distinguished, and they
+  do not lag at all. The energy anchors themselves are a calibration by judgement,
+  not a published curve.
 - **A paralysed bot crawling.** A paralysed player drags himself along on the arms;
   a paralysed bot lies where he fell and fights from there. The game's AI has no
   movement while prone — its prone command begins by stopping the mover — so there
@@ -3305,6 +3360,13 @@ third, separate knob.
 
 - **ATLS (Advanced Trauma Life Support)**, American College of Surgeons — the four
   classes of hemorrhagic shock and their symptom progression.
+- **DiMaio**, *Gunshot Wounds: Practical Aspects of Firearms, Ballistics, and
+  Forensic Techniques* — physical activity after fatal wounds: seconds of
+  purposeful action after a wound of the heart, none only after a wound of the
+  brain or the upper cord. Basis of the stopping-power latency.
+- **Gray's Anatomy** (41st ed.) and **Netter**, *Atlas of Human Anatomy* — surface
+  projections of the heart, the great vessels, the liver, the spleen and the femoral
+  triangle and adductor canal, which place the organ zones.
 - **Fackler**, wound ballistics — permanent versus temporary cavity, and the
   velocity boundary above which stretch becomes destructive.
 - **Sturdivan, Viano & Champion**, *Journal of Trauma* (2004) — the Blunt Criterion

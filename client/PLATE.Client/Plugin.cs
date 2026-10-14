@@ -165,6 +165,10 @@ namespace PLATE.Client
             LedgerIcons.DumpOnce();
             Blood.CustomEffects.EnsureIcon();
 
+            // the damage lag hands back what fell due; whatever modules are on, since the
+            // health it parked is the game's
+            Blood.DamageLagSystem.Tick(UnityEngine.Time.time);
+
             // raid end: dump the hook telemetry while the session is still fresh
             var world = Comfort.Common.Singleton<EFT.GameWorld>.Instance;
             var inRaid = world != null;
@@ -184,6 +188,7 @@ namespace PLATE.Client
                 // The diagnostics' raid summary reads it first.
                 LedgerDiagnostics.RaidEnd();
                 VictimLedger.Clear();
+                Blood.DamageLagSystem.Clear();
                 LedgerSlots.Clear();
                 VictimLedgerPatches.Clear();
                 HitboxLayoutLog.RaidEnd();

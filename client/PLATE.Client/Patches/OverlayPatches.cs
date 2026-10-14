@@ -468,6 +468,7 @@ namespace PLATE.Client.Patches
         private static void BulletDegradePostfix(Shot __instance)
         {
             PatchStats.Hit($"overlay:{nameof(BulletDegradePostfix)}");
+            NoteLagArrival(__instance);
             if (Off && !LedgerOn)
             {
                 return;
@@ -509,6 +510,38 @@ namespace PLATE.Client.Patches
             catch (Exception ex)
             {
                 LogPatchError(nameof(BulletDegradePostfix), ex);
+            }
+        }
+
+        /// <summary>
+        /// The damage lag's half of the arrival: the energy the projectile brought to the
+        /// body — before armour, so a stop and a pierce of the same round lag alike — and
+        /// its draw of the delay. Not gated on the overlay or the ledger: the lag is a
+        /// mechanic, not an instrument.
+        /// </summary>
+        private static void NoteLagArrival(Shot shot)
+        {
+            try
+            {
+                var victimId = (shot.HittedBallisticCollider as BodyPartCollider)?.Player?.ProfileId;
+                if (victimId == null)
+                {
+                    return;
+                }
+
+                var arrived = ReferenceEquals(_arrivalShot, shot) && _arrivalFrame == Time.frameCount;
+                var v = arrived ? _arrivalSpeedMs : shot._currentVelocity.magnitude;
+                var massGram = arrived ? _arrivalMassGram : shot.BulletMassGram;
+
+                // the shot's own stream, mixed twice so it is not the draw the barrier
+                // model already takes from the once-mixed seed
+                var u = shot.Randoms.GetRandomFloat(
+                    EFT.Utilities.FastRndom.RandomizeInt(EFT.Utilities.FastRndom.RandomizeInt(shot.RandomSeed)));
+                Blood.DamageLagSystem.NoteArrival(victimId, 0.5f * (massGram / 1000f) * v * v, u);
+            }
+            catch (Exception ex)
+            {
+                LogPatchError(nameof(NoteLagArrival), ex);
             }
         }
 

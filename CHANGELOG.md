@@ -571,6 +571,12 @@ eventually times out on its own.
 **PLATE:** bleeding is not damage. It is blood leaving your body, tracked as its
 own resource, and it kills you on its own terms.
 
+- **Nobody drops on the spot unless the brain, the cord or the heart was hit
+  (optional, off by default).** With *Damage lag* on, a hit lands at once — the
+  wound, the bleeding, the pain, the flinch — but the health it costs is taken a
+  moment later: a random share of up to 5 seconds for a pistol round, shrinking to a
+  fraction of a second for a heavy rifle. A shot through the brain, the cord, the
+  heart or any other organ lands at once. Separate switches for PMCs, Scavs and you.
 - **Bleedings no longer reduce HP at all.** They drain blood volume instead.
   You can be at full health on every limb and still be dying, because the number
   that matters is how much blood is left. Cumulative loss walks through the real
@@ -790,6 +796,13 @@ cartridges as `ChargeG`. PLATE itself does not use either.
   the skull colliders with 20 mm into it lethal; the cervical cord the inner 70%
   of the neck colliders. The flat head and neck damage multipliers are gone — the
   face, the jaw and the ears are ordinary tissue; the front of the neck bleeds.
+- **Damage lag.** Optional stopping-power latency, off by default for everyone: a
+  hit's health is taken a random moment after the hit, up to a cap that falls with
+  the projectile's energy (about 5 s for a 9x19, 0.2 s for .50 BMG); hits that reached
+  the brain, the cord, the heart or any organ zone land at once, and so do falls,
+  bleeding ticks and self-inflicted harm. A second hit on a part still owed the first
+  spills exactly what the game would have. The ledger shows a hit's health as on its
+  way (`…`) until it lands and marks the hit that killed when its health arrives.
 - **Lumbar paralysis.** A channel through the lumbar spine used to break both legs
   with the game's own fracture, which a splint then fixed. It now paralyses them: a
   health effect of the mod's own, with its icon in the health panel, lasting the

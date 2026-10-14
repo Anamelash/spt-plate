@@ -96,6 +96,14 @@ namespace PLATE.Client.Overlay
             /// <summary>Damage as requested of the health system.</summary>
             public float RawHp;
 
+            /// <summary>
+            /// Health the hit has cost but the body has not given up yet — the damage lag
+            /// (docs/MODEL.md, "Stopping power latency"). Moved into
+            /// <see cref="AppliedHp"/> as it lands (<see cref="Deliver"/>); what is still
+            /// here when the victim dies never landed.
+            /// </summary>
+            public float PendingHp;
+
             /// <summary>Whether the wound/BABT split is known for this hit.</summary>
             public bool HasBabt;
 
@@ -353,6 +361,78 @@ namespace PLATE.Client.Overlay
         }
 
         /// <summary>
+        /// This hit was the one that killed — named by its number, because with the damage
+        /// lag the death arrives when a hit's health lands, and by then later hits may be on
+        /// record. Once per victim, like <see cref="MarkLethal(string)"/>; false when the
+        /// hit is no longer on record (the cap dropped it) or a death already is.
+        /// </summary>
+        public static bool MarkLethal(string victimId, int seq)
+        {
+            if (victimId == null || !Victims.TryGetValue(victimId, out var v) ||
+                v.Exsanguinated || v.LethalHit != null)
+            {
+                return false;
+            }
+
+            var hit = Find(v, seq);
+            if (hit == null)
+            {
+                return false;
+            }
+
+            hit.Lethal = true;
+            return true;
+        }
+
+        /// <summary>
+        /// Health a delayed hit has now taken: moved from pending to applied on its record.
+        /// The record, or null when it is no longer on record.
+        /// </summary>
+        public static Hit Deliver(string victimId, int seq, float hp)
+        {
+            var hit = Find(Get(victimId), seq);
+            if (hit == null || !(hp >= 0f))
+            {
+                return hit;
+            }
+
+            hit.AppliedHp += hp;
+            hit.PendingHp = Math.Max(0f, hit.PendingHp - hp);
+            return hit;
+        }
+
+        /// <summary>
+        /// A delayed hit's health that will not land after all (the victim died first, the
+        /// raid ended): no longer pending. What it would have cost stays visible in RawHp.
+        /// </summary>
+        public static void Abandon(string victimId, int seq)
+        {
+            var hit = Find(Get(victimId), seq);
+            if (hit != null)
+            {
+                hit.PendingHp = 0f;
+            }
+        }
+
+        private static Hit Find(Victim v, int seq)
+        {
+            if (v == null || seq <= 0)
+            {
+                return null;
+            }
+
+            for (var i = v.Hits.Count - 1; i >= 0; i--)
+            {
+                if (v.Hits[i].Seq == seq)
+                {
+                    return v.Hits[i];
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
         /// Died of blood loss: no hit killed, so none is marked, and the volume at the
         /// moment of death is kept instead. A victim nobody shot can bleed out too (a
         /// blast, a fall), so this creates the record if there was none.
@@ -403,6 +483,11 @@ namespace PLATE.Client.Overlay
                 .Append(string.IsNullOrEmpty(h.Label) ? "?" : h.Label)
                 .Append(": ").Append(Loss(h.AppliedHp)).Append(" HP (raw ")
                 .Append(Dec(h.RawHp)).Append(')');
+
+            if (h.PendingHp > 0f)
+            {
+                sb.Append(" LAG ").Append(Dec(h.PendingHp));
+            }
 
             if (h.Blocked)
             {

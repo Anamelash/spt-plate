@@ -30,6 +30,11 @@ namespace PLATE.Client.Patches
     /// Nothing here touches death from blood loss: that drains volume and calls Kill
     /// directly, never passing through HP, and it has its own per-category switches in
     /// section 3.
+    ///
+    /// The damage lag (section 3, docs/MODEL.md "Stopping power latency") rides the same
+    /// window: a lagged ApplyDamage hands every health change it makes — after the overflow
+    /// rule has had its say — to <see cref="DamageLagSystem"/> instead of the body, and the
+    /// floor at one HP waits for the change to be handed back.
     /// </summary>
     internal static class SurvivabilityPatches
     {
@@ -58,6 +63,16 @@ namespace PLATE.Client.Patches
             public EBodyPart Source;
             public DamageOverflowMode Mode;
             public DamageOverflow.Shares Shares;
+
+            /// <summary>The overflow rule is not the game's own: spill changes are routed.</summary>
+            public bool Routing;
+
+            /// <summary>This hit's health is taken later; its changes are parked here.</summary>
+            public bool Lagged;
+
+            public float Due;
+            public DamageInfo Info;
+            public List<DamageLagSystem.Entry> Parked;
 
             /// <summary>The hit's own change has been seen: a later change of another part
             /// in this window is the spill.</summary>
@@ -100,6 +115,18 @@ namespace PLATE.Client.Patches
             return shares != null && shares.Count > 0;
         }
 
+        /// <summary>
+        /// The health changes the ApplyDamage currently open on this controller has parked
+        /// for the damage lag; false when it is not lagged or parked nothing. Read by the
+        /// ledger recorder, which ties them to the rows it has just written.
+        /// </summary>
+        internal static bool TryParked(ActiveHealthController ahc, out List<DamageLagSystem.Entry> parked)
+        {
+            var window = _window;
+            parked = window != null && ReferenceEquals(window.Owner, ahc) ? window.Parked : null;
+            return parked != null && parked.Count > 0;
+        }
+
         private static void Land(SpillWindow window, EBodyPart part, float hp)
         {
             if (!(hp > 0f))
@@ -121,20 +148,36 @@ namespace PLATE.Client.Patches
         private static SpillWindow _window;
 
         private static void ApplyDamagePrefix(ActiveHealthController __instance,
-            EBodyPart bodyPart, out SpillWindow __state)
+            EBodyPart bodyPart, DamageInfo damageInfo, out SpillWindow __state)
         {
             PatchStats.Hit(nameof(ApplyDamagePrefix));
             __state = _window;
 
             // read once per hit, so an F12 change never splits one spill between two modes
             var mode = PlateClientConfig.OverflowMode.Value;
-            _window = mode == DamageOverflowMode.FullVanilla
+            var routing = mode != DamageOverflowMode.FullVanilla;
+            var lagged = false;
+            var delay = 0f;
+            try
+            {
+                lagged = DamageLagSystem.TryDelay(__instance, damageInfo, out delay);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogError($"[PLATE] Damage lag: decision failed: {ex.Message}");
+            }
+
+            _window = !routing && !lagged
                 ? null
                 : new SpillWindow
                 {
                     Owner = __instance,
                     Source = bodyPart,
                     Mode = mode,
+                    Routing = routing,
+                    Lagged = lagged,
+                    Due = Time.time + delay,
+                    Info = damageInfo,
                     Shares = DamageOverflow.Shares.FromPercent(
                         PlateClientConfig.OverflowArmsPct.Value,
                         PlateClientConfig.OverflowLegsPct.Value,
@@ -159,11 +202,22 @@ namespace PLATE.Client.Patches
             PatchStats.Hit(nameof(ChangeHealthPrefix));
             try
             {
-                var window = _window;
-                if (window != null && ReferenceEquals(window.Owner, __instance) &&
-                    !Reroute(window, __instance, bodyPart, ref value))
+                // a parked change being handed back: the routing was done when it was
+                // parked, the floor is what is left to apply
+                var window = DamageLagSystem.Delivering ? null : _window;
+                if (window != null && ReferenceEquals(window.Owner, __instance))
                 {
-                    return false;
+                    Measure(window, __instance, bodyPart, value);
+                    if (window.Routing && !Reroute(window, __instance, bodyPart, ref value))
+                    {
+                        return false;
+                    }
+
+                    if (window.Lagged && value < 0f)
+                    {
+                        Park(window, __instance, bodyPart, value, damageInfo);
+                        return false;
+                    }
                 }
 
                 return !FloorAtOneHp(__instance, bodyPart, ref value);
@@ -181,19 +235,61 @@ namespace PLATE.Client.Patches
         /// still cripples; only what crosses over to other parts is decided here. Returns
         /// false when the change is to be skipped.
         /// </summary>
+        /// <summary>The hit's own change, read before anything moves: what the game will
+        /// spill, and the stomach's state the routes are decided on.</summary>
+        private static void Measure(SpillWindow window, ActiveHealthController ahc,
+            EBodyPart bodyPart, float value)
+        {
+            if (bodyPart != window.Source || window.Measured)
+            {
+                return;
+            }
+
+            window.Measured = true;
+            window.Excess = Mathf.Max(0f, -value - ahc.GetBodyPartHealth(bodyPart).Current);
+            window.StomachDestroyed = ahc.IsBodyPartDestroyed(EBodyPart.Stomach);
+        }
+
+        /// <summary>
+        /// A lagged hit's change goes to the queue instead of the body. The struck part's
+        /// own change is the first one on its part; everything after it on another part is
+        /// the spill, already routed.
+        /// </summary>
+        private static void Park(SpillWindow window, ActiveHealthController ahc,
+            EBodyPart bodyPart, float value, DamageInfo damageInfo)
+        {
+            var direct = bodyPart == window.Source &&
+                         (window.Parked == null || !window.Parked.Exists(p => p.Direct));
+            var entry = new DamageLagSystem.Entry
+            {
+                Ahc = ahc,
+                VictimId = ahc.Player?.ProfileId,
+                Part = bodyPart,
+                Value = value,
+                Info = damageInfo,
+                Due = window.Due,
+                Direct = direct,
+                Source = window.Source,
+                ExcessAtHit = window.Excess,
+                Mode = window.Mode,
+                Shares = window.Shares,
+            };
+
+            window.Parked = window.Parked ?? new List<DamageLagSystem.Entry>(2);
+            window.Parked.Add(entry);
+            DamageLagSystem.Enqueue(entry);
+            if (direct)
+            {
+                Overlay.HitFeed.PushHit(ahc.Player,
+                    $"  lag {bodyPart} -{-value:0.#} due +{window.Due - Time.time:0.00}s");
+            }
+        }
+
         private static bool Reroute(SpillWindow window, ActiveHealthController ahc,
             EBodyPart bodyPart, ref float value)
         {
             if (bodyPart == window.Source)
             {
-                if (!window.Measured)
-                {
-                    window.Measured = true;
-                    window.Excess = Mathf.Max(0f,
-                        -value - ahc.GetBodyPartHealth(bodyPart).Current);
-                    window.StomachDestroyed = ahc.IsBodyPartDestroyed(EBodyPart.Stomach);
-                }
-
                 return true;
             }
 
@@ -247,7 +343,7 @@ namespace PLATE.Client.Patches
 
         /// <summary>A receiver's share of vanilla's spread: its maximum times the
         /// multiplier the game applies to whatever spills into it.</summary>
-        private static float Weight(ActiveHealthController ahc, EBodyPart part)
+        internal static float Weight(ActiveHealthController ahc, EBodyPart part)
         {
             return ahc.GetBodyPartHealth(part).Maximum * Received(part);
         }
@@ -271,7 +367,7 @@ namespace PLATE.Client.Patches
         /// the settings every part counts as 1 — the spread is normalised, so a uniform
         /// multiplier cancels and only the proportions to the maxima remain.
         /// </summary>
-        private static float Received(EBodyPart part)
+        internal static float Received(EBodyPart part)
         {
             var parts = Singleton<GlobalConfiguration>.Instantiated
                 ? Singleton<GlobalConfiguration>.Instance.Health?.ProfileHealthSettings

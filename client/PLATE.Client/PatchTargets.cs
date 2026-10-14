@@ -333,6 +333,10 @@ namespace PLATE.Client
         public static MethodBase Health_DoBleed => AccessTools.Method(ActiveHealthController, "DoBleed", new[] { typeof(bool), FindType("EBodyPart") });
         public static MethodBase Health_Kill => Method(ActiveHealthController, "Kill");
         public static MethodBase Health_DestroyBodyPart => Method(ActiveHealthController, "DestroyBodyPart");
+
+        /// <summary>A destroyed head or chest kills — called by the damage lag after it hands a parked change back.</summary>
+        public static MethodBase Health_TryToKillAfterDestroyPart =>
+            Method(ActiveHealthController, "TryToKillAfterDestroyPart");
         public static MethodBase Health_DoFracture => Method(ActiveHealthController, "DoFracture");
 
         // --- Self-test ---
@@ -401,6 +405,7 @@ namespace PLATE.Client
             { nameof(Health_DoBleed), () => Health_DoBleed },
             { nameof(Health_Kill), () => Health_Kill },
             { nameof(Health_DestroyBodyPart), () => Health_DestroyBodyPart },
+            { nameof(Health_TryToKillAfterDestroyPart), () => Health_TryToKillAfterDestroyPart },
             { nameof(Health_DoFracture), () => Health_DoFracture },
             { nameof(GrenadeExplosionHelper), () => GrenadeExplosionHelper },
             { nameof(Grenade_Explosion), () => Grenade_Explosion },

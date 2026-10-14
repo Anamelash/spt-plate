@@ -191,5 +191,18 @@ namespace PLATE.Client.Blood
         {
             return excess * share;
         }
+
+        /// <summary>
+        /// One receiver's loss under the game's own spread, as ApplyDamage computes it:
+        /// the excess times the source's OverDamageFactor, shared by maximum over the
+        /// maxima of every surviving part but the source, times what the receiver takes
+        /// of what spills into it. For the spill the game never got to compute — a part
+        /// whose health was still waiting on a delayed hit when the next one arrived.
+        /// </summary>
+        internal static float VanillaLoss(float excess, float sourceFactor, float receiverMax,
+            float receiverMultiplier, float sumMax)
+        {
+            return sumMax > 0f ? excess * sourceFactor * receiverMax / sumMax * receiverMultiplier : 0f;
+        }
     }
 }

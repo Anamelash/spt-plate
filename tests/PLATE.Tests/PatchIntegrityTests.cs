@@ -669,6 +669,32 @@ namespace PLATE.Tests
         }
 
         /// <summary>
+        /// The damage lag hands a parked change back and then does what ApplyDamage does
+        /// with a part at minimum, through the same public calls, by signature: a renamed
+        /// or reshaped one would compile here and throw at the first delivery in a raid.
+        /// The lag's prefix on ApplyDamage reads its <c>damageInfo</c> by name.
+        /// </summary>
+        [Fact]
+        public void The_damage_lag_finds_the_calls_it_delivers_through()
+        {
+            if (Skip) return;
+
+            var ahc = typeof(EFT.HealthSystem.ActiveHealthController);
+            Assert.NotNull(AccessTools.Method(ahc, "ChangeHealth",
+                new[] { typeof(global::EBodyPart), typeof(float), typeof(EFT.Ballistics.DamageInfo) }));
+            Assert.NotNull(AccessTools.Method(ahc, "DestroyBodyPart",
+                new[] { typeof(global::EBodyPart), typeof(EFT.EDamageType) }));
+            Assert.NotNull(AccessTools.Method(ahc, "TryToKillAfterDestroyPart",
+                new[] { typeof(global::EBodyPart), typeof(EFT.EDamageType) }));
+            Assert.NotNull(AccessTools.Method(ahc, "Kill", new[] { typeof(EFT.EDamageType) }));
+            Assert.NotNull(PatchTargets.Health_TryToKillAfterDestroyPart);
+            Assert.NotNull(PatchTargets.Movement_CanStandAt);
+
+            The_ledger_hooks_still_find_their_arguments_by_name(
+                nameof(PatchTargets.Health_ApplyDamage), "damageInfo");
+        }
+
+        /// <summary>
         /// The ledger's recorder has to run before the wound model's central-wound postfix
         /// on the same method: that postfix delivers the chest half of a lethal cavity
         /// wound as a second ApplyDamage from inside the chain, and a recorder running after

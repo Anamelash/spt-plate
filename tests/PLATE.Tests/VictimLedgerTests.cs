@@ -317,5 +317,66 @@ namespace PLATE.Tests
         {
             Assert.Equal(chronic, VictimLedger.IsChronic(damageType));
         }
+
+        // --- The damage lag: a row written with nothing taken, filled in as it lands ---
+
+        [Fact]
+        public void A_delayed_hit_s_health_lands_on_its_own_row()
+        {
+            VictimLedger.Clear();
+            var first = VictimLedger.Add("bot", Shot("Chest", 0f, 30f), 64);
+            first.PendingHp = 30f;
+            var second = VictimLedger.Add("bot", Shot("LeftArm", 12f), 64);
+
+            var landed = VictimLedger.Deliver("bot", first.Seq, 30f);
+            Assert.Same(first, landed);
+            Assert.Equal(30f, first.AppliedHp);
+            Assert.Equal(0f, first.PendingHp);
+            Assert.Equal(12f, second.AppliedHp);
+
+            // a delivery past what was pending (its spill, found at delivery) still counts
+            VictimLedger.Deliver("bot", first.Seq, 5f);
+            Assert.Equal(35f, first.AppliedHp);
+            Assert.Equal(0f, first.PendingHp);
+
+            Assert.Null(VictimLedger.Deliver("bot", 99, 1f));
+            Assert.Null(VictimLedger.Deliver("nobody", 1, 1f));
+        }
+
+        /// <summary>
+        /// With the lag the death arrives when a hit's health lands, and by then later hits
+        /// may be on record — the mark goes on the hit that killed, by its number, not on
+        /// the last row.
+        /// </summary>
+        [Fact]
+        public void A_delayed_death_marks_the_hit_that_landed_it()
+        {
+            VictimLedger.Clear();
+            var killer = VictimLedger.Add("bot", Shot("Chest", 0f, 85f), 64);
+            VictimLedger.Add("bot", Shot("LeftLeg", 0f, 20f), 64);
+
+            Assert.True(VictimLedger.MarkLethal("bot", killer.Seq));
+            Assert.True(killer.Lethal);
+            Assert.Same(killer, VictimLedger.Get("bot").LethalHit);
+
+            // once per victim, by number or by order
+            Assert.False(VictimLedger.MarkLethal("bot", 2));
+            Assert.False(VictimLedger.MarkLethal("bot"));
+            Assert.False(VictimLedger.MarkLethal("bot", 99));
+        }
+
+        [Fact]
+        public void Health_that_never_landed_stops_pending_and_the_line_says_lag()
+        {
+            VictimLedger.Clear();
+            var hit = VictimLedger.Add("bot", Shot("Stomach", 0f, 40f), 64);
+            hit.PendingHp = 40f;
+            Assert.Contains(" LAG 40", VictimLedger.Line(hit));
+
+            VictimLedger.Abandon("bot", hit.Seq);
+            Assert.Equal(0f, hit.PendingHp);
+            Assert.Equal(0f, hit.AppliedHp);
+            Assert.DoesNotContain("LAG", VictimLedger.Line(hit));
+        }
     }
 }

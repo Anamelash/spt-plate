@@ -107,6 +107,9 @@ namespace PLATE.Client.Overlay
         /// <summary>After the health lost: part of what was dealt spilled into other parts.</summary>
         public const string OverflowOutGlyph = "+";
 
+        /// <summary>Health still on its way: the damage lag has not delivered it.</summary>
+        public const string PendingGlyph = "…";
+
         /// <summary>Before the health lost: what spilled over here from another part.</summary>
         public const string OverflowInGlyph = "←";
 
@@ -397,6 +400,9 @@ namespace PLATE.Client.Overlay
     internal struct Figures
     {
         public float Lost;
+
+        /// <summary>Health the rows have cost but the body has not given up yet (damage lag).</summary>
+        public float Pending;
         public float? Wound;
         public float? Blunt;
         public float ArmourLoss;
@@ -440,6 +446,7 @@ namespace PLATE.Client.Overlay
         private void Add(VictimLedger.Hit h)
         {
             Lost += LedgerFormat.Finite(h.AppliedHp);
+            Pending += LedgerFormat.Finite(h.PendingHp);
             ArmourLoss += LedgerFormat.Finite(h.ArmorLoss);
 
             var wound = LedgerFormat.WoundOf(h);
@@ -822,6 +829,7 @@ namespace PLATE.Client.Overlay
         {
             var f = Figures.Of(r);
             return (f.Lost <= LedgerStyle.MergeNegligibleHp || r.OverflowIn) &&
+                   !(f.Pending > 0f) &&
                    f.Organ == OrganZone.None && !f.Lethal && !f.OverflowOut &&
                    f.Effects == HitEffect.None;
         }
@@ -932,6 +940,15 @@ namespace PLATE.Client.Overlay
                 : f.Channel ? LedgerStyle.PiercedColor
                 : LedgerStyle.HeldColor;
             var cell = Number(text, color);
+
+            // a hit whose health is still on its way (the damage lag) says so beside the
+            // figure: what it shows is what has landed
+            if (f.Pending > 0f)
+            {
+                cell.Rich += LedgerStyle.PendingGlyph;
+                cell.Plain += LedgerStyle.PendingGlyph;
+            }
+
             if (!spills)
             {
                 return cell;
@@ -1075,7 +1092,7 @@ namespace PLATE.Client.Overlay
             bool extended, LedgerWords w)
         {
             var effects = HitEffect.None;
-            bool held = false, pierced = false, spillOut = false, spillIn = false;
+            bool held = false, pierced = false, spillOut = false, spillIn = false, pending = false;
             bool merged = false, lethal = false, blunt = false, energy = false, organ = false;
             for (var i = 0; i < groups.Count; i++)
             {
@@ -1085,6 +1102,7 @@ namespace PLATE.Client.Overlay
                 pierced |= f.Pierced;
                 spillOut |= f.OverflowOut;
                 spillIn |= f.OverflowIn;
+                pending |= f.Pending > 0f;
                 merged |= groups[i].Count > 1;
                 lethal |= f.Lethal;
                 organ |= f.Organ != OrganZone.None;
@@ -1126,6 +1144,7 @@ namespace PLATE.Client.Overlay
 
             var rest = new List<Chunk>();
             if (merged) rest.Add(new Chunk { Text = LedgerStyle.MergeGlyph + "N " + w.Text("merged") });
+            if (pending) rest.Add(new Chunk { Text = LedgerStyle.PendingGlyph + " " + w.Text("lag.pending") });
             if (lethal) rest.Add(Entry(LedgerStyle.LethalIcon, LedgerStyle.LethalGlyph, w.Text("lethal")));
 
             // the organ's word is in the row; only its icon needs saying

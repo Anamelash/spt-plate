@@ -449,6 +449,7 @@ namespace PLATE.Client.Patches
                     // never through here: a chest destroyed by a stomach wound's overflow
                     // used to have an empty page. The window is still open — the finalizer
                     // that closes it runs after every postfix
+                    Dictionary<EBodyPart, VictimLedger.Hit> overflowRows = null;
                     if (SurvivabilityPatches.TryLandedShares(__instance, out var shares))
                     {
                         for (var i = 0; i < shares.Count; i++)
@@ -457,9 +458,18 @@ namespace PLATE.Client.Patches
                                 shares[i].Part.ToString(), shares[i].Hp, cap);
                             if (row != null)
                             {
+                                overflowRows = overflowRows ?? new Dictionary<EBodyPart, VictimLedger.Hit>();
+                                overflowRows[shares[i].Part] = row;
                                 LedgerDiagnostics.Hit(OverlayHud.NameOf(victim), row, row.TypeName);
                             }
                         }
+                    }
+
+                    // a lagged hit took nothing yet: its health is parked, and lands on
+                    // these rows when it falls due
+                    if (SurvivabilityPatches.TryParked(__instance, out var parked))
+                    {
+                        Blood.DamageLagSystem.Bind(parked, hit, overflowRows);
                     }
                 }
                 LedgerDiagnostics.Hit(OverlayHud.NameOf(victim), hit, typeName);

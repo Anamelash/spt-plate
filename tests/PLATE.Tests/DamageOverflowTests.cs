@@ -75,6 +75,26 @@ namespace PLATE.Tests
                 total);
         }
 
+        /// <summary>
+        /// The damage lag spills, at delivery, what the game could not see at the hit;
+        /// its formula has to be the game's, written out above.
+        /// </summary>
+        [Fact]
+        public void The_lag_s_spill_is_the_game_s_formula()
+        {
+            if (Skip) return;
+
+            const float excess = 37f;
+            var sumMax = Maximum.Where(kv => kv.Key != EBodyPart.LeftArm).Sum(kv => kv.Value);
+            foreach (var receiver in Parts.Where(p => p != EBodyPart.LeftArm))
+            {
+                Assert.Equal(VanillaLoss(excess, HandsFactor, EBodyPart.LeftArm, receiver),
+                    DamageOverflow.VanillaLoss(excess, HandsFactor, Maximum[receiver], Received, sumMax), 4);
+            }
+
+            Assert.Equal(0f, DamageOverflow.VanillaLoss(excess, HandsFactor, 60f, Received, 0f));
+        }
+
         [Fact]
         public void Vanilla_formula_reproduces_the_bot_whose_head_died_of_its_stomach()
         {

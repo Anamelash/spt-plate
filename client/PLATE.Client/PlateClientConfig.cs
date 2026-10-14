@@ -208,6 +208,13 @@ namespace PLATE.Client
         public static ConfigEntry<bool> LumbarParalysisPmc;
         public static ConfigEntry<bool> LumbarParalysisScav;
         public static ConfigEntry<float> ParalysisCrawlSpeed;
+        public static ConfigEntry<bool> DamageLagPlayer;
+        public static ConfigEntry<bool> DamageLagPmc;
+        public static ConfigEntry<bool> DamageLagScav;
+        public static ConfigEntry<float> DamageLagLowEnergyJ;
+        public static ConfigEntry<float> DamageLagCapMaxS;
+        public static ConfigEntry<float> DamageLagHighEnergyJ;
+        public static ConfigEntry<float> DamageLagCapMinS;
         public static ConfigEntry<bool> WindedPlayer;
         public static ConfigEntry<bool> WindedPmc;
         public static ConfigEntry<bool> WindedScav;
@@ -860,6 +867,31 @@ namespace PLATE.Client
                 "Movement speed limit of a paralysed body, as a share of full speed. It is " +
                 "prone movement either way; this is how fast the arms can drag it.",
                 new AcceptableValueRange<float>(0.05f, 1f), true);
+            // the ": Player" half lives in section 7, off like these
+            DamageLagPmc = Bind(sBlood, "Damage lag: PMC", false,
+                "Stopping-power latency: a hit lands at once — the wound, the bleeding, the " +
+                "pain, the flinch — but the health it costs is taken a moment later, a " +
+                "random share of a few seconds that shrinks with the energy the projectile " +
+                "brought. Outside the brain, the cord and the heart nobody drops on the " +
+                "spot. A hit that reached the brain, the cord or the heart, or went through " +
+                "any organ, lands at once. Live.");
+            DamageLagScav = Bind(sBlood, "Damage lag: Scav", false,
+                "Same for all Savage-side NPCs.");
+            DamageLagLowEnergyJ = Bind(sBlood, "Damage lag: low energy anchor, J", 500f,
+                "Projectile energy at which the delay can be longest (a service pistol, " +
+                "9x19 ≈ 500 J).",
+                new AcceptableValueRange<float>(10f, 5000f), true);
+            DamageLagCapMaxS = Bind(sBlood, "Damage lag: longest delay, s", 5f,
+                "The longest delay, at and below the low anchor — and for a hit with no " +
+                "projectile (a blast, a blow).",
+                new AcceptableValueRange<float>(0.1f, 30f), true);
+            DamageLagHighEnergyJ = Bind(sBlood, "Damage lag: high energy anchor, J", 17000f,
+                "Projectile energy at which the delay is shortest (.50 BMG ≈ 17 kJ). In " +
+                "between the cap falls log-linearly with energy.",
+                new AcceptableValueRange<float>(100f, 100000f), true);
+            DamageLagCapMinS = Bind(sBlood, "Damage lag: shortest delay, s", 0.2f,
+                "The longest delay a hit at and above the high anchor can have.",
+                new AcceptableValueRange<float>(0f, 30f), true);
             // Winded: the breath knocked out of the torso by a heavy impact, blocked by
             // armour or not. The ": Player" half lives in section 7 with the rest of
             // what decides how long you last.
@@ -1262,6 +1294,10 @@ namespace PLATE.Client
                 "Leg fracture without a splint: collapse to prone when trying to walk, " +
                 "and a jump ban (also with a destroyed stomach/leg). A splint lifts the " +
                 "restrictions.");
+            DamageLagPlayer = Bind(sSurv, "Damage lag: Player", false,
+                "Stopping-power latency on you: the health a hit costs you is taken a moment " +
+                "after the hit, not with it (section 3 has the rest). Off by default, like " +
+                "the bots'.");
             LumbarParalysisPlayer = Bind(sSurv, "Lumbar paralysis: Player", false,
                 "A wound channel through your lumbar spine paralyses your legs for the rest " +
                 "of the raid: down at once, no standing, crawling only. Off by default — " +

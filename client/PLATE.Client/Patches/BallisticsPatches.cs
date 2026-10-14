@@ -883,6 +883,13 @@ namespace PLATE.Client.Patches
                     Blood.EInternalBleedSource.Organ, bleed.Part, bpc.BodyPartColliderType);
             }
 
+            // the damage lag waits for none of these: a death, a channel through an organ,
+            // a roll that fired
+            if (decision.NoLag)
+            {
+                Blood.DamageLagSystem.NoteNoLag(victim?.ProfileId);
+            }
+
             if (decision.Organ != OrganZone.None)
             {
                 NoteOrgan(victim, decision.Organ);
