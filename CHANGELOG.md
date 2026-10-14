@@ -796,6 +796,10 @@ cartridges as `ChargeG`. PLATE itself does not use either.
   the skull colliders with 20 mm into it lethal; the cervical cord the inner 70%
   of the neck colliders. The flat head and neck damage multipliers are gone — the
   face, the jaw and the ears are ordinary tissue; the front of the neck bleeds.
+- **No damage below one point.** A projectile hit's wound and its behind-armour blow
+  are each dropped to nothing when below 1 HP (*Minimum hit damage*): the hit still
+  registers, bleeds and winds, but a plate stop that used to shave a tenth of a point
+  now costs none. A wound an organ zone made fatal is never cut.
 - **Damage lag.** Optional stopping-power latency, off by default for everyone: a
   hit's health is taken a random moment after the hit, up to a cap that falls with
   the projectile's energy (about 5 s for a 9x19, 0.2 s for .50 BMG); hits that reached

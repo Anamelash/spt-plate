@@ -128,6 +128,7 @@ namespace PLATE.Client
         public static ConfigEntry<float> DamageScaleScav;
         public static ConfigEntry<bool> ArmorLocalDegradation;
         public static ConfigEntry<bool> OrganZones;
+        public static ConfigEntry<float> MinimumHitDamageHp;
         public static ConfigEntry<float> OrganTissueStrengthMPa;
         public static ConfigEntry<float> OrganKHeart;
         public static ConfigEntry<float> OrganKLiver;
@@ -502,6 +503,12 @@ namespace PLATE.Client
                 "anatomy: whether a wound opens an artery is decided by the plane the " +
                 "channel swept and by the vessels where it swept it, instead of by a number " +
                 "attached to the cartridge. Requires Physical damage model.");
+            MinimumHitDamageHp = Bind(sBal, "Minimum hit damage, HP", 1f,
+                "A projectile hit's wound and its behind-armour blow are each judged on " +
+                "their own: below this they deal no damage at all. The hit still happens — " +
+                "it is recorded, bleeds and winds — only the fraction of a point is not " +
+                "taken. A wound an organ zone made fatal is never cut. 0 = off.",
+                new AcceptableValueRange<float>(0f, 5f));
             GrenadeFragmentRange = Bind(sBal, "Grenade fragment range, m", 25f,
                 "Maximum grenade fragment kill range. Vanilla hard-caps it at 5-8 m; " +
                 "real lethal fragments travel tens of meters. Does not stretch blast " +

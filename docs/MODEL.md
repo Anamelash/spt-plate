@@ -222,6 +222,22 @@ Below `v_stop` there is no channel at all; the remaining energy becomes a contac
 bruise worth `E / EnergyCapPerHp`. Without this branch the logarithm goes
 negative and the model produces nonsense at the low end.
 
+**The smallest damage a hit deals.** Health in the game is counted in points, and a
+fraction of one is below what it resolves: a raid's behind-armour blows came out at
+a tenth of a point by the hundred, each a number on a record that changed nothing.
+So a projectile hit's two components — the wound and the behind-armour blow — are
+each judged on their own, and below the threshold (`Minimum hit damage`, 1 HP) a
+component is no damage at all:
+
+```
+W' = W < W_min ? 0 : W        B' = B < W_min ? 0 : B        damage = W' + B'
+```
+
+The hit itself still happens: it is recorded, it rolls its bleeding, it winds. The
+two are not summed before the test — a 0.3 HP blow does not ride on a 5 HP wound,
+and two 0.6 HP components do not make one point. A wound an organ zone made fatal
+(the damage floored to what the part had left) is never cut, whatever the remainder.
+
 ### Vital zones
 
 There is no multiplier by collider type. What makes a head or a neck hit grave is
@@ -3113,6 +3129,10 @@ third, separate knob.
   curved organ surfaces. They sit where the surface anatomy puts them (Organs, the
   zones), but an organ is only as true as a box can make it: the heart is a
   rectangular block of about a litre, the aorta a straight bar, the spleen a brick.
+- **Damage below one point.** A wound or a behind-armour blow of less than the
+  threshold (`Minimum hit damage`, 1 HP) deals nothing: the game's health unit is the
+  resolution, and what falls below it is dropped rather than accumulated, so many
+  sub-point blows on one part never add up to a point.
 - **Where a non-CNS hit was in how long it leaves.** The damage lag's cap depends on
   the projectile's energy alone: a hit to the arm and a hit to the lung of the same
   round draw from the same cap. Only the critical zones are distinguished, and they

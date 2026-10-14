@@ -950,6 +950,11 @@ namespace PLATE.Client.Patches
             var remaining = ahc.GetBodyPartHealth(part).Current;
             var before = info.Damage;
 
+            // a death, whatever the part had left: the smallest-damage threshold must not
+            // turn a fatal wound to a part at half a point into nothing
+            _lethalFloorFrame = Time.frameCount;
+            _lethalFloorVictim = victim;
+
             if (remaining > before)
             {
                 info.Damage = remaining;
@@ -981,6 +986,9 @@ namespace PLATE.Client.Patches
                 Frame = Time.frameCount,
             };
         }
+
+        private static int _lethalFloorFrame = -1;
+        private static Player _lethalFloorVictim;
 
         private struct CentralWound
         {
@@ -3796,20 +3804,45 @@ namespace PLATE.Client.Patches
             PatchStats.Hit(nameof(ApplyDamageInfoPrefix));
             _activeBabtOverlay = default(ActiveBabtOverlayContext);
             var injuryWritten = false;
+
+            // a projectile hit this model resolved: its wound and its blow are each cut to
+            // nothing below the smallest damage a hit deals (a lethal floor never is)
+            var frame = Time.frameCount;
+            var ours = _shotCtx.Frame == frame && ReferenceEquals(_shotCtx.Victim, __instance);
+            var lethal = _lethalFloorFrame == frame && ReferenceEquals(_lethalFloorVictim, __instance);
+            var minimum = PlateClientConfig.MinimumHitDamageHp.Value;
             try
             {
                 if (!TryConsumeBabtDelivery(ref damageInfo, __instance, out var pending) ||
                     pending.Injury == null || !pending.Injury.Applies)
                 {
+                    if (ours)
+                    {
+                        var asked = damageInfo.Damage;
+                        damageInfo.Damage = HitDamageFloor.Apply(asked, minimum, lethal);
+                        if (asked > 0f && damageInfo.Damage <= 0f)
+                        {
+                            Overlay.HitFeed.PushHit(__instance,
+                                $"  {asked:0.##} HP is below {minimum:0.##}: no damage, the hit stands");
+                        }
+                    }
+
                     return;
                 }
 
                 var injury = pending.Injury;
-                var woundDamage = injury.ReplacesProjectileWound ? 0f : damageInfo.Damage;
-                damageInfo.Damage = injury.ReplacesProjectileWound
-                    ? injury.DamageHp
-                    : damageInfo.Damage + injury.DamageHp;
+                var woundAsked = injury.ReplacesProjectileWound ? 0f : damageInfo.Damage;
+                var woundDamage = HitDamageFloor.Apply(woundAsked, minimum, lethal);
+                var babtDamage = HitDamageFloor.Apply((float)injury.DamageHp, minimum);
+                damageInfo.Damage = woundDamage + babtDamage;
                 injuryWritten = true;
+                if ((woundAsked > 0f && woundDamage <= 0f) ||
+                    (injury.DamageHp > 0f && babtDamage <= 0f))
+                {
+                    Overlay.HitFeed.PushHit(__instance,
+                        $"  below {minimum:0.##} HP is no damage: wound {woundAsked:0.##} -> " +
+                        $"{woundDamage:0.##}, blunt {injury.DamageHp:0.##} -> {babtDamage:0.##}");
+                }
                 _activeBabtOverlay = new ActiveBabtOverlayContext
                 {
                     Active = true,
@@ -3818,7 +3851,7 @@ namespace PLATE.Client.Patches
                     Fingerprint = BabtFingerprint(damageInfo,
                         damageInfo.HittedBallisticCollider as BodyPartCollider, __instance),
                     WoundDamageHp = woundDamage,
-                    BabtDamageHp = injury.DamageHp,
+                    BabtDamageHp = babtDamage,
                 };
 
                 if (injury.HasLoad)
@@ -3838,7 +3871,7 @@ namespace PLATE.Client.Patches
 
                 SafeBabtLog(__instance,
                     $"BABT health shot={injury.ShotIdentity} {injury.Outcome}: " +
-                    $"wound {woundDamage:0.###}HP + babt {injury.DamageHp:0.###}HP = " +
+                    $"wound {woundDamage:0.###}HP + babt {babtDamage:0.###}HP = " +
                     $"{damageInfo.Damage:0.###}HP; Wbody={injury.BodyWorkJ:0.###}J " +
                     $"bc={injury.BluntCriterion:0.###}; source={OneLine(injury.Provenance)}");
             }
