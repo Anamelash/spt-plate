@@ -188,6 +188,41 @@ namespace PLATE.Tests
             Assert.Contains(d.Log, l => l.Contains("not applied"));
         }
 
+        /// <summary>
+        /// Colliders overlap: a channel along the neck's chord (the chest's pool) can already
+        /// be inside the skull's brain core. The death is the head's — the decision says so
+        /// — and the chest row does not get the brain: raid 2026-10-14 showed a chest at
+        /// zero, a whole head and "brain" on the chest.
+        /// </summary>
+        [Fact]
+        public void A_lethal_zone_of_another_part_kills_there_and_leaves_the_wound_its_own()
+        {
+            var d = Decide(new Memory(), Options(EBodyPart.Chest),
+                Through(OrganZone.Brain, EBodyPart.Head));
+
+            Assert.True(d.Lethal);
+            Assert.True(d.LethalElsewhere);
+            Assert.Equal(EBodyPart.Head, d.LethalHit.Part);
+            Assert.Equal(OrganZone.None, d.Organ);
+
+            var own = Decide(new Memory(), Options(EBodyPart.Head),
+                Through(OrganZone.Brain, EBodyPart.Head));
+            Assert.False(own.LethalElsewhere);
+            Assert.Equal(OrganZone.Brain, own.Organ);
+        }
+
+        /// <summary>An organ of another part opened along this part's chord bleeds into its
+        /// own pool, and is not this row's organ either.</summary>
+        [Fact]
+        public void An_organ_of_another_part_is_not_this_rows()
+        {
+            var d = Decide(new Memory(), Options(EBodyPart.Chest, velocity: 360f),
+                Through(OrganZone.Liver, EBodyPart.Stomach, 1.8f, tcRadius: 20f));
+
+            Assert.Equal(OrganZone.None, d.Organ);
+            Assert.Equal(EBodyPart.Stomach, Assert.Single(d.Bleeds).Part);
+        }
+
         [Fact]
         public void Liver_avulsion_kills_and_spleen_avulsion_bleeds_at_the_full_rate()
         {

@@ -394,10 +394,18 @@ The rules the implementation follows, numbered so code and tests can cite them.
    tested against every zone of the body ([the zones](#the-zones): heart, liver,
    spleen, aorta, femoral and iliac arteries, the cord, the lumbar spine, the brain,
    the cervical cord). Nearest first, so the first lethal
-   one is the one that killed. A lethal zone floors the damage of the pool the
-   wound lands in and, outside the head and chest, continues to the chest as a
-   central wound; a severity multiplier is taken only from zones of that same
-   pool; organ bleeding is charged to the organ's own pool wherever the entry was.
+   one is the one that killed. A lethal zone of the pool the wound lands in floors
+   that damage and, outside the head and chest, continues to the chest as a
+   central wound. Colliders overlap, so the chord of one part can already run
+   inside another part's zone — the neck's `NeckBack` (the chest's pool) and the
+   skull's brain core: a lethal zone of another part leaves the entry wound as it
+   is and delivers the death to the zone's own part as a damage event of its own
+   (the head or the chest directly, any other part through the chest). A severity
+   multiplier is taken only from zones of the wound's pool, and so is the organ
+   the hit ledger names on the hit; organ bleeding is charged to the organ's own
+   pool wherever the entry was. Only a hit the engine applies tests zones: a
+   back-face hit is discarded whole (`ApplyHit` takes forward hits only), so it
+   opens no bleed and spends none of the shot's memory of what it crossed.
 5. **A continuation inside the same part is not a second wound.** The child the
    engine spawns when a round leaves one collider and meets another of the same
    part of the same body — the skin of the back, the pelvis the abdomen boxes
@@ -531,9 +539,13 @@ path_in_zone > depth_zone / 2
 
 That is the distinction the trauma scales draw: a tangential wound of the
 myocardium that does not breach the endocardium is survivable, a perforated
-ventricle is not. The spine strips are the exception — 13–50 mm of collider has
-no half-depth to be short of, so anything that comes out the far side has been
-through it. The brain has a depth of its own: a channel 20 mm into the core, past
+ventricle is not. The spine strips are the exception — 13–50 mm of collider standing
+for the column has no half-depth to be short of: a channel that runs a third of the
+strip's thickness inside it (`Organ: spine strip crossing share`) has been through
+the column, whether it came out the far side or stopped in the bone. A ray that
+clips the strip's corner runs a millimetre of it — a graze of the bone, not a
+transected cord — and the raid that counted those as through had a dead body for
+`PC 0/0 mm`. The brain has a depth of its own: a channel 20 mm into the core, past
 the skull, is death, and one that stops short earns the brain's severity by how
 far in it got. The cervical cord runs down the middle of its core, so the channel
 has to reach past half the core's span. The lumbar strip is crossed the same way
@@ -612,7 +624,10 @@ spot, which is why the aorta is a vessel and not a lethal zone. The spleen bleed
 a share (0.15, ~12 ml/s): the splenic artery carries about 5% of the cardiac output,
 and opened it runs at a few times that. Femoral and iliac arteries are external: a
 channel across one makes the heavy bleed of that wound certain and sets it at the
-femoral rate (`Femoral bleed`, 75 ml/s); a tourniquet still reaches the femoral,
+femoral rate (`Femoral bleed`, 75 ml/s) — the mod opens it itself rather than
+leaving it to the game's roll, which a chance of one does not make certain, and a
+part already bleeding heavily has its bleed re-rated to the artery's (the player's
+own bleeding chance still applies); a tourniquet still reaches the femoral,
 nothing reaches the iliac. Only the channel opens an artery — a temporary cavity
 stretches an elastic vessel and rarely transects it. This replaced a 40% roll on
 any heavy bleed from a thigh or the pelvis, which could not tell the inside of the

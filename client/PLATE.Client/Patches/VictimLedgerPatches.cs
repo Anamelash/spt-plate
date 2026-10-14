@@ -418,6 +418,9 @@ namespace PLATE.Client.Patches
                     // the projectile's numbers — impact, armour, the wound/BABT split, the
                     // organ, the stamina — belong to the hit this continues, which already
                     // took them
+                    // a lethal zone of another part than the entry's: its organ is this
+                    // row's, not the entry's (the head's brain, reached along the neck)
+                    hit.Organ = BallisticsPatches.CentralWoundOrgan;
                     VictimLedger.AddCentral(victim.ProfileId, hit, cap);
                 }
                 else

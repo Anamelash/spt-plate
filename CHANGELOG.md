@@ -796,6 +796,15 @@ cartridges as `ChargeG`. PLATE itself does not use either.
   the skull colliders with 20 mm into it lethal; the cervical cord the inner 70%
   of the neck colliders. The flat head and neck damage multipliers are gone — the
   face, the jaw and the ears are ordinary tissue; the front of the neck bleeds.
+- **A clipped spine is not a severed cord.** The spine strip counts as crossed only
+  when the wound channel runs at least a third of its thickness inside it (*Organ:
+  spine strip crossing share*); a round that clips its corner for a millimetre or two
+  used to kill outright. The same rule holds for the lumbar spine and its paralysis.
+- **An opened femoral or iliac artery always bleeds heavily.** The heavy bleed used to
+  be left to the game's roll, and a guaranteed light bleed added after it could
+  replace it; now the artery opens a heavy bleed at the arterial rate every time, a
+  part already bleeding heavily is re-rated to it, and the light bleed never replaces
+  a heavy one.
 - **No damage below one point.** A projectile hit's wound and its behind-armour blow
   are each dropped to nothing when below 1 HP (*Minimum hit damage*): the hit still
   registers, bleeds and winds, but a plate stop that used to shave a tenth of a point

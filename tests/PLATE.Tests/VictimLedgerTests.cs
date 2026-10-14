@@ -344,6 +344,24 @@ namespace PLATE.Tests
         }
 
         /// <summary>
+        /// A delivery to a part already destroyed takes nothing, and is over all the same:
+        /// what was parked stops being pending (raid 2026-10-14: "0…" rows on an arm shot
+        /// away, pending for ever).
+        /// </summary>
+        [Fact]
+        public void A_delivery_that_took_nothing_is_no_longer_pending()
+        {
+            VictimLedger.Clear();
+            var hit = VictimLedger.Add("bot", Shot("LeftArm", 0f, 20f), 64);
+            hit.PendingHp = 20f;
+
+            VictimLedger.Deliver("bot", hit.Seq, 0f, 20f);
+
+            Assert.Equal(0f, hit.AppliedHp);
+            Assert.Equal(0f, hit.PendingHp);
+        }
+
+        /// <summary>
         /// With the lag the death arrives when a hit's health lands, and by then later hits
         /// may be on record — the mark goes on the hit that killed, by its number, not on
         /// the last row.

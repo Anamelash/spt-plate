@@ -188,6 +188,13 @@ namespace PLATE.Client.Ballistics
             /// <summary>Half the spleen's span, mm — the same for its hilum.</summary>
             public float SpleenRadiusMm;
 
+            /// <summary>
+            /// Share of a spine strip's thickness a channel has to cross for the column
+            /// to count as crossed. A ray that clips a corner of the strip runs a millimetre
+            /// of it; that is a graze of the bone, not a transected cord.
+            /// </summary>
+            public float StripCrossShare;
+
             /// <summary>Centre of the high-velocity sigmoid, m/s (the wound model's own).</summary>
             public float VelocityCenter;
 
@@ -336,12 +343,13 @@ namespace PLATE.Client.Ballistics
             result.PathMm = path;
             result.NeedMm = Criterion(zone.Kind, depthMm, span, tuning);
 
-            // A spine strip is the exception the thickness buys us: there is no depth to be
-            // halfway through, it is 13-17 mm of collider and anything that comes out the
-            // far side of it has gone through the cord. A projectile that stops inside has
-            // not. The other kinds are a depth to beat.
+            // A spine strip is the exception the thickness buys us: it is 13-50 mm of
+            // collider standing for the column, and a channel that crosses a set share of
+            // its thickness has gone through the cord — whether it then came out the far
+            // side or stopped in the bone. A corner clipped for a millimetre has not. The
+            // other kinds are a depth to beat.
             result.Through = IsStrip(zone.Kind)
-                ? span > 0f && path >= span - 0.01f
+                ? path > 0f && path >= result.NeedMm - 0.01f
                 : path > result.NeedMm;
 
             // The liver's outcome is not death by itself — avulsion is what the autopsy
@@ -529,7 +537,7 @@ namespace PLATE.Client.Ballistics
 
         /// <summary>
         /// What the channel inside the zone has to beat. Heart and liver: half the zone's
-        /// depth. A strip: its full thickness along the ray. The brain: a set depth into
+        /// depth. A strip: a share of its thickness (the skin's own depth). The brain: a set depth into
         /// the core — a skull defeated and the bullet into the substance. The cervical
         /// cord: half the span of the core along the ray, which is where the cord itself
         /// runs. A vessel: nothing — its zone is the vessel and its sheath, and a channel
@@ -545,7 +553,7 @@ namespace PLATE.Client.Ballistics
             switch (kind)
             {
                 case OrganZone.Spine:
-                case OrganZone.Lumbar: return spanMm;
+                case OrganZone.Lumbar: return depthMm * Mathf.Clamp01(t.StripCrossShare);
                 case OrganZone.Brain: return t.BrainLethalMm;
                 case OrganZone.Cord: return spanMm * 0.5f;
                 default: return depthMm * 0.5f;

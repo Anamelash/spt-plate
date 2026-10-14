@@ -294,10 +294,10 @@ namespace PLATE.Client.Blood
 
             var landed = Mathf.Max(0f, before - ahc.GetBodyPartHealth(e.Part).Current);
             var lostCommon = Mathf.Max(0f, commonBefore - ahc.GetBodyPartHealth(EBodyPart.Common).Current);
-            VictimLedger.Deliver(e.VictimId, e.HitSeq, lostCommon);
+            VictimLedger.Deliver(e.VictimId, e.HitSeq, lostCommon, -e.Value);
             if (e.RowSeq != e.HitSeq)
             {
-                VictimLedger.Deliver(e.VictimId, e.RowSeq, landed);
+                VictimLedger.Deliver(e.VictimId, e.RowSeq, landed, -e.Value);
             }
 
             var killed = !ahc.IsAlive;

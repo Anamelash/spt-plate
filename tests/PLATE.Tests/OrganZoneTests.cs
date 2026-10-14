@@ -34,6 +34,7 @@ namespace PLATE.Tests
                 AvulsionChance = 0.35f,
                 LiverRadiusMm = 70f,
                 SpleenRadiusMm = 60f,
+                StripCrossShare = 1f / 3f,
                 VelocityCenter = 600f,
                 VelocityWidth = 80f,
             };
@@ -208,9 +209,9 @@ namespace PLATE.Tests
         }
 
         /// <summary>
-        /// The cord is a strip of the back skin, 15% of its width. Anything that comes
-        /// out the far side of the strip has been through it; off the strip, the same
-        /// thin box is just the back.
+        /// The cord is a strip of the back skin, 15% of its width. A channel that crosses
+        /// a third of the strip's thickness has been through the column — out the far
+        /// side or stopped in the bone; off the strip, the same thin box is just the back.
         /// </summary>
         [Fact]
         public void The_spine_is_a_central_strip_of_the_back_skin()
@@ -220,14 +221,37 @@ namespace PLATE.Tests
             var centre = Hit(z, FrontFace(z, 0f), Ahead, 200f);
             var edge = Hit(z, FrontFace(z, 20f), Ahead, 200f); // 24 mm half-strip: still in
             var off = Hit(z, FrontFace(z, 40f), Ahead, 200f); // the back, not the column
-            var spent = Hit(z, FrontFace(z, 0f), Ahead, 8f);
+            var lodged = Hit(z, FrontFace(z, 0f), Ahead, 8f); // 8 of 17 mm: past a third
+            var spent = Hit(z, FrontFace(z, 0f), Ahead, 4f); // 4 of 17 mm: short of it
 
             Assert.True(centre.Through);
             Assert.True(centre.Lethal);
+            Assert.Equal(17f / 3f, centre.NeedMm, 2);
             Assert.True(edge.Lethal);
             Assert.False(off.Touched);
+            Assert.True(lodged.Through);
             Assert.False(spent.Through);
             Assert.False(spent.Lethal);
+        }
+
+        /// <summary>
+        /// A ray that clips the corner of the strip runs a millimetre or two of it — the
+        /// raid's "PC 0/0 mm deep -> LETHAL" and "PC 6/6" were these. A graze of the bone
+        /// is not a transected cord; the cavity still reaches it.
+        /// </summary>
+        [Fact]
+        public void Clipping_the_corner_of_a_strip_is_not_crossing_it()
+        {
+            var z = SpineTop(); // 49 wide, 17 thick
+
+            // the corner: in through the front face 1 mm from the strip's edge, out through
+            // its side straight away
+            var corner = Hit(z, new Vector3(0.0235f, 0f, 0.0085f),
+                new Vector3(1f, 0f, -1f).normalized, 400f);
+            Assert.True(corner.PathMm > 0f);
+            Assert.True(corner.PathMm < 17f / 3f);
+            Assert.False(corner.Through);
+            Assert.False(corner.Lethal);
         }
 
         /// <summary>

@@ -151,6 +151,9 @@ namespace PLATE.Client.Blood
         /// arterial rate.
         /// </summary>
         public readonly Dictionary<EBodyPart, float> ArteryOpenedAt = new Dictionary<EBodyPart, float>();
+
+        /// <summary>The frame of that — the hit's own damage reads it to make the heavy bleed certain.</summary>
+        public readonly Dictionary<EBodyPart, int> ArteryOpenedFrame = new Dictionary<EBodyPart, int>();
     }
 
     /// <summary>
@@ -364,6 +367,7 @@ namespace PLATE.Client.Blood
             if (s != null && !s.Dead)
             {
                 s.ArteryOpenedAt[part] = Time.time;
+                s.ArteryOpenedFrame[part] = Time.frameCount;
             }
         }
 

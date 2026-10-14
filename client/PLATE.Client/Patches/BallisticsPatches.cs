@@ -728,6 +728,7 @@ namespace PLATE.Client.Patches
                 AvulsionChance = PlateClientConfig.OrganAvulsionChance.Value,
                 LiverRadiusMm = PlateClientConfig.OrganLiverRadiusMm.Value,
                 SpleenRadiusMm = PlateClientConfig.OrganSpleenRadiusMm.Value,
+                StripCrossShare = PlateClientConfig.OrganStripCrossShare.Value,
 
                 // the same boundary the wound model's own TC term uses, from the server:
                 // two velocity sigmoids that disagreed would be two models
@@ -826,6 +827,16 @@ namespace PLATE.Client.Patches
                 return false;
             }
 
+            // A back-face hit is thrown away by the engine (ApplyHit applies forward hits
+            // only), so nothing it decides may happen: its zones opened real bleeds — the
+            // same liver three times over on one bullet's way out — and spent the shot's
+            // memory of which zones it had crossed, which would leave the forward hit that
+            // does land without them.
+            if (!info.IsForwardHit)
+            {
+                return false;
+            }
+
             var wound = AmmoDataCache.Wound;
             if (wound == null)
             {
@@ -895,10 +906,15 @@ namespace PLATE.Client.Patches
                 NoteOrgan(victim, decision.Organ);
             }
 
-            if (decision.Lethal)
+            if (decision.Lethal && !decision.LethalElsewhere)
             {
                 FloorDamageToLethal(ref info, path.Part, victim, decision.LethalHit);
                 return arteryOpened;
+            }
+
+            if (decision.Lethal)
+            {
+                CarryLethal(path.Part, victim, decision.LethalHit);
             }
 
             if (decision.Paralyse && !Blood.CrippleSystem.Paralyse(victim))
@@ -982,9 +998,37 @@ namespace PLATE.Client.Patches
             {
                 Victim = victim,
                 Part = part,
+                Target = EBodyPart.Chest,
                 Zone = hit.Name,
                 Frame = Time.frameCount,
             };
+        }
+
+        /// <summary>
+        /// A lethal zone of another part than the one the wound is charged to: colliders
+        /// overlap, so the chord of the neck already runs inside the skull's brain core.
+        /// The entry wound stays the wound it is — flooring it would kill the chest of a
+        /// body whose head is whole — and the death goes to the zone's own part as its
+        /// own damage event once the entry has landed: the head or the chest directly,
+        /// any other part through the chest, as a central wound.
+        /// </summary>
+        private static void CarryLethal(EBodyPart pool, Player victim, OrganZones.Result hit)
+        {
+            var target = hit.Part == EBodyPart.Head || hit.Part == EBodyPart.Chest
+                ? hit.Part
+                : EBodyPart.Chest;
+            _central = new CentralWound
+            {
+                Victim = victim,
+                Part = pool,
+                Target = target,
+                Zone = hit.Name,
+                Organ = hit.Kind,
+                Frame = Time.frameCount,
+            };
+            Overlay.HitFeed.PushHit(victim,
+                $"    the {hit.Name} is {hit.Part}'s, the wound {pool}'s: the wound stays, " +
+                $"the death goes to {target}");
         }
 
         private static int _lethalFloorFrame = -1;
@@ -993,8 +1037,19 @@ namespace PLATE.Client.Patches
         private struct CentralWound
         {
             public Player Victim;
+
+            /// <summary>The part the primary hit lands in.</summary>
             public EBodyPart Part;
+
+            /// <summary>Where the death is delivered.</summary>
+            public EBodyPart Target;
+
             public string Zone;
+
+            /// <summary>The organ, when it is not the primary hit's to show (a zone of
+            /// another part): the delivered row carries it.</summary>
+            public OrganZone Organ;
+
             public int Frame;
         }
 
@@ -1030,18 +1085,22 @@ namespace PLATE.Client.Patches
 
             try
             {
-                var chest = __instance.GetBodyPartHealth(EBodyPart.Chest).Current;
-                if (chest <= 0f)
+                var left = __instance.GetBodyPartHealth(pending.Target).Current;
+                if (left <= 0f)
                 {
                     return; // already gone
                 }
 
                 _applyingCentral = true;
-                __instance.ApplyDamage(EBodyPart.Chest, chest, damageInfo);
+                _centralOrgan = pending.Organ;
+                __instance.ApplyDamage(pending.Target, left, damageInfo);
                 OrganZones.TallyCentral();
                 Overlay.HitFeed.PushHit(pending.Victim,
-                    $"    + central {chest:0.#} to Chest ({pending.Zone} sits in " +
-                    $"{pending.Part}, whose pool does not kill)");
+                    pending.Organ != OrganZone.None
+                        ? $"    + lethal {left:0.#} to {pending.Target} ({pending.Zone} sits " +
+                          $"there, the wound was {pending.Part}'s)"
+                        : $"    + central {left:0.#} to {pending.Target} ({pending.Zone} sits in " +
+                          $"{pending.Part}, whose pool does not kill)");
             }
             catch (Exception ex)
             {
@@ -1050,8 +1109,15 @@ namespace PLATE.Client.Patches
             finally
             {
                 _applyingCentral = false;
+                _centralOrgan = OrganZone.None;
             }
         }
+
+        private static OrganZone _centralOrgan;
+
+        /// <summary>The organ of the death being delivered right now, when it belongs on
+        /// the delivered row rather than the primary hit's (a zone of another part).</summary>
+        internal static OrganZone CentralWoundOrgan => _applyingCentral ? _centralOrgan : OrganZone.None;
 
         /// <summary>
         /// Where in the hitbox the bullet went in, once the box has been pointed at the

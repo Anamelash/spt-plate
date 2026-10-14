@@ -246,6 +246,39 @@ namespace PLATE.Client.Patches
         /// </summary>
         private const float ArteryWindowSec = 3f;
 
+        /// <summary>
+        /// An artery the wound channel crossed (the femoral or an iliac zone): the heavy
+        /// bleed of this wound is certain, not the game's roll on a probability — which a
+        /// chance of one does not make certain. A part already bleeding heavily has its
+        /// bleed re-rated: the rate is decided once per effect, and the one it had was a
+        /// vein's. The player's own bleeding chance (section 7) still applies.
+        /// </summary>
+        private static void OpenArtery(ActiveHealthController ahc, EFT.Player player,
+            EBodyPart bodyPart, DamageInfo damageInfo)
+        {
+            if (damageInfo.BleedBlock)
+            {
+                return;
+            }
+
+            var heavy = ahc.FindExistingEffect<IHeavyBleeding>(bodyPart);
+            if (heavy != null)
+            {
+                // asked again on its next tick, with the artery now on record
+                EffectRateCache.Remove(heavy);
+                Overlay.HitFeed.PushHit(player, $"  artery: {bodyPart} heavy bleed re-rated");
+                return;
+            }
+
+            if (!PlateBloodManager.BleedRollPasses(player))
+            {
+                return;
+            }
+
+            ahc.DoBleed(true, bodyPart);
+            Overlay.HitFeed.PushHit(player, $"  artery: {bodyPart} heavy bleed opened");
+        }
+
         // --- 2. Guaranteed light bleeding on a penetrating wound ---
 
         private static void GuaranteedBleedPostfix(ActiveHealthController __instance,
@@ -295,6 +328,13 @@ namespace PLATE.Client.Patches
                 // push: the damage may have destroyed the part — recalculate cripples on the next tick
                 state.NextCrippleCheck = 0f;
 
+                // a femoral or iliac artery the channel crossed on this very hit
+                if (state.ArteryOpenedFrame.TryGetValue(bodyPart, out var openedFrame) &&
+                    openedFrame == Time.frameCount)
+                {
+                    OpenArtery(__instance, player, bodyPart, damageInfo);
+                }
+
                 var applied = __result > 0f ? __result : damage;
 
                 // fracture: P = P(bone hit | collider) * ramp over the bullet's energy
@@ -316,6 +356,14 @@ namespace PLATE.Client.Patches
                 // section 7: the guaranteed light bleeding is not a chance in the model,
                 // so the player's factor is rolled against it here
                 if (!PlateBloodManager.BleedRollPasses(player))
+                {
+                    return;
+                }
+
+                // never over a heavy bleed: the game's light bleed starts by removing every
+                // bleed on the part, so a guaranteed light one put on top of a heavy one
+                // replaced it — an opened artery came out of the hit as a light bleed
+                if (__instance.FindExistingEffect<IHeavyBleeding>(bodyPart) != null)
                 {
                     return;
                 }

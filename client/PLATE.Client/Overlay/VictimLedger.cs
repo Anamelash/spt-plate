@@ -234,9 +234,12 @@ namespace PLATE.Client.Overlay
         }
 
         /// <summary>
-        /// Records the chest half of a lethal cavity wound, tied to the hit it continues —
-        /// the victim's latest one, which the recorder writes before the wound model
-        /// applies this half. With nothing on record it is kept as an ordinary entry.
+        /// Records the second half of a lethal wound (the chest half of a cavity wound, the
+        /// death a zone of another part delivers to its own), tied to the hit it continues —
+        /// the victim's latest hit, which the recorder writes before the wound model
+        /// applies this half. The overflow rows that hit spilled are written in between
+        /// and are skipped: they are not hits. With nothing on record it is kept as an
+        /// ordinary entry.
         /// </summary>
         public static Hit AddCentral(string victimId, Hit hit, int cap)
         {
@@ -245,8 +248,17 @@ namespace PLATE.Client.Overlay
                 return null;
             }
 
+            hit.CentralOf = 0;
             var v = Get(victimId);
-            hit.CentralOf = v != null && v.Hits.Count > 0 ? v.Hits[v.Hits.Count - 1].Seq : 0;
+            for (var i = (v?.Hits.Count ?? 0) - 1; i >= 0; i--)
+            {
+                if (!IsOverflow(v.Hits[i]))
+                {
+                    hit.CentralOf = v.Hits[i].Seq;
+                    break;
+                }
+            }
+
             return Add(victimId, hit, cap);
         }
 
@@ -385,10 +397,14 @@ namespace PLATE.Client.Overlay
         }
 
         /// <summary>
-        /// Health a delayed hit has now taken: moved from pending to applied on its record.
+        /// A parked part of a delayed hit has been delivered: <paramref name="hp"/> is what
+        /// it actually took, <paramref name="parked"/> what was parked (the same when
+        /// omitted). The parked amount stops being pending whatever landed — a part
+        /// already destroyed takes nothing, and that delivery is over all the same; a
+        /// record left "pending" for ever is what the corpse tab showed as "0…".
         /// The record, or null when it is no longer on record.
         /// </summary>
-        public static Hit Deliver(string victimId, int seq, float hp)
+        public static Hit Deliver(string victimId, int seq, float hp, float? parked = null)
         {
             var hit = Find(Get(victimId), seq);
             if (hit == null || !(hp >= 0f))
@@ -397,7 +413,7 @@ namespace PLATE.Client.Overlay
             }
 
             hit.AppliedHp += hp;
-            hit.PendingHp = Math.Max(0f, hit.PendingHp - hp);
+            hit.PendingHp = Math.Max(0f, hit.PendingHp - Math.Max(hp, parked ?? hp));
             return hit;
         }
 

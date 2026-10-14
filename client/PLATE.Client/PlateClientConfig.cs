@@ -155,6 +155,7 @@ namespace PLATE.Client
         public static ConfigEntry<float> OrganSkullShell;
         public static ConfigEntry<float> OrganNeckShell;
         public static ConfigEntry<float> OrganSpineStrip;
+        public static ConfigEntry<float> OrganStripCrossShare;
         public static ConfigEntry<float> OrganLiverHeightShare;
         public static ConfigEntry<string> OrganGeoHeart;
         public static ConfigEntry<string> OrganGeoLiverLeftLobe;
@@ -552,6 +553,12 @@ namespace PLATE.Client
                 "Share of the back colliders' width (SpineTop, SpineDown, PelvisBack) that " +
                 "is the spinal column, centred. The rest of those thin boxes is the back.",
                 new AcceptableValueRange<float>(0.02f, 1f), true);
+            OrganStripCrossShare = Bind(sBal, "Organ: spine strip crossing share", 1f / 3f,
+                "Share of a spine strip's thickness (the back skin it is cut from) a wound " +
+                "channel has to cross for the column to count as crossed — and the cord " +
+                "severed, or the lumbar spine paralysed. A ray that clips the strip's corner " +
+                "runs a millimetre of it: a graze of the bone, not a transection.",
+                new AcceptableValueRange<float>(0.05f, 1f), true);
             OrganLiverHeightShare = Bind(sBal, "Organ: liver height share", 0.667f,
                 "Share of the right abdomen box (RightSideChestDown) the liver takes, from " +
                 "the top down — under the diaphragm; the bottom is bowel.",

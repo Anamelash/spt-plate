@@ -86,13 +86,22 @@ namespace PLATE.Client.Ballistics
             public bool External;
         }
 
-        /// <summary>A lethal zone: the damage is floored to what the part has left.</summary>
+        /// <summary>A lethal zone: the damage is floored to what the part has left — the
+        /// zone's own part, see <see cref="LethalElsewhere"/>.</summary>
         public bool Lethal;
 
         public LethalCause Cause;
 
         /// <summary>The zone that killed, when <see cref="Lethal"/>.</summary>
         public OrganZones.Result LethalHit;
+
+        /// <summary>
+        /// The lethal zone lies in another part than the one the wound is charged to —
+        /// colliders overlap, so a channel inside one part's chord can already be inside
+        /// the next part's zone (the neck's NeckBack and the skull's brain core). The entry
+        /// wound stays what it is; the death is delivered to the zone's own part.
+        /// </summary>
+        public bool LethalElsewhere;
 
         /// <summary>The severity multiplier for this wound's pool, 1 when none applies.</summary>
         public float Multiplier = 1f;
@@ -163,7 +172,7 @@ namespace PLATE.Client.Ballistics
                     d.Log.Add(head + " -> crits off for this target");
                     if (hit.Through)
                     {
-                        d.Organ = hit.Kind; // opened all the same, only not critical
+                        d.NoteOrgan(hit, options); // opened all the same, only not critical
                     }
 
                     d.OpenBleed(hit, memory, options, false);
@@ -173,7 +182,7 @@ namespace PLATE.Client.Ballistics
                 if (hit.Lethal)
                 {
                     d.Log.Add(head + " -> LETHAL");
-                    d.Kill(hit, LethalCause.Geometry);
+                    d.Kill(hit, LethalCause.Geometry, options);
                     return d;
                 }
 
@@ -188,7 +197,7 @@ namespace PLATE.Client.Ballistics
                 {
                     d.Log.Add("    -> LETHAL (traumatic cardiac arrest)");
                     OrganZones.Tally(hit.Kind, false, false, memory.FirstLethal(zone));
-                    d.Kill(hit, LethalCause.Arrest);
+                    d.Kill(hit, LethalCause.Arrest, options);
                     return d;
                 }
 
@@ -204,7 +213,7 @@ namespace PLATE.Client.Ballistics
                     {
                         d.Log.Add("    -> LETHAL (liver avulsed)");
                         OrganZones.Tally(hit.Kind, false, false, memory.FirstLethal(zone));
-                        d.Kill(hit, LethalCause.Avulsion);
+                        d.Kill(hit, LethalCause.Avulsion, options);
                         return d;
                     }
 
@@ -214,7 +223,7 @@ namespace PLATE.Client.Ballistics
 
                 if (hit.Through)
                 {
-                    d.Organ = hit.Kind;
+                    d.NoteOrgan(hit, options);
                 }
 
                 // the lumbar spine: crossed, and what it costs is the legs
@@ -255,13 +264,27 @@ namespace PLATE.Client.Ballistics
             return d;
         }
 
-        private void Kill(in OrganZones.Result hit, LethalCause cause)
+        private void Kill(in OrganZones.Result hit, LethalCause cause, in Options o)
         {
             Lethal = true;
             Cause = cause;
             LethalHit = hit;
-            Organ = hit.Kind;
+            LethalElsewhere = hit.Part != o.Pool;
+            NoteOrgan(hit, o);
             NoLag = true;
+        }
+
+        /// <summary>
+        /// The organ goes on this hit's row only when it is in the part the wound is
+        /// charged to: a brain reached along a chest channel is the head's row, and a
+        /// chest row that says "brain" while the head stays whole reads as a lie.
+        /// </summary>
+        private void NoteOrgan(in OrganZones.Result hit, in Options o)
+        {
+            if (hit.Part == o.Pool)
+            {
+                Organ = hit.Kind;
+            }
         }
 
         /// <summary>
@@ -315,7 +338,11 @@ namespace PLATE.Client.Ballistics
                 // on the second bank — the first one's "through" is the tally's.
                 if (hit.Through && memory.FirstThrough((int)kind + OrganZones.Count))
                 {
-                    Organ = kind;
+                    if (hit.Part == o.Pool)
+                    {
+                        Organ = kind; // the row of the part the artery is in
+                    }
+
                     Bleeds.Add(new Bleed { Kind = kind, Part = hit.Part, External = true });
                     Log.Add($"    + {hit.Name} artery opened: heavy bleed at the arterial rate");
                 }
