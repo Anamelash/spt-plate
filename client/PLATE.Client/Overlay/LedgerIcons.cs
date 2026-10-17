@@ -261,7 +261,7 @@ namespace PLATE.Client.Overlay
             }
             finally
             {
-                Plugin.Log.LogInfo(log.ToString());
+                Plugin.Verbose(log.ToString());
                 if (LedgerDiagnostics.On)
                 {
                     LedgerDiagnostics.Log(log.ToString());

@@ -111,11 +111,10 @@ namespace PLATE.Tests
             return text.Split('\n');
         }
 
-        /// <summary>The table's rows: not a dim service line, not the header or legend.</summary>
+        /// <summary>The table's rows: not a dim line — a service line or the header.</summary>
         private static string[] Rows(string tooltip)
         {
-            return Lines(tooltip).Where(l => !l.StartsWith("<alpha=") && !l.StartsWith("<size="))
-                .ToArray();
+            return Lines(tooltip).Where(l => !l.StartsWith("<alpha=")).ToArray();
         }
 
         private static string[] VisibleRows(string tooltip)
@@ -123,17 +122,32 @@ namespace PLATE.Tests
             return Rows(tooltip).Select(Visible).ToArray();
         }
 
-        /// <summary>The legend as one string, however many lines it wrapped into.</summary>
-        private static string LegendOf(string tooltip)
+        /// <summary>The header: the dim line right above the first row.</summary>
+        private static string HeaderOf(string tooltip)
         {
             var lines = Lines(tooltip);
-            var n = 0;
-            for (var i = lines.Length - 1; i >= 0 && lines[i].StartsWith("<size="); i--)
+            for (var i = 1; i < lines.Length; i++)
             {
-                n++;
+                if (!lines[i].StartsWith("<alpha="))
+                {
+                    return lines[i - 1];
+                }
             }
 
-            return string.Join(" ", lines.Skip(lines.Length - n).Select(Visible));
+            return null;
+        }
+
+        /// <summary>Every line but the header, as it shows.</summary>
+        private static string[] WithoutHeader(string tooltip)
+        {
+            var header = HeaderOf(tooltip);
+            return Lines(tooltip).Where(l => l != header).Select(Visible).ToArray();
+        }
+
+        /// <summary>The health screen's legend for this body, as it shows.</summary>
+        private static string LegendOf(VictimLedger.Victim v, LedgerWords w = null)
+        {
+            return string.Join(" / ", LedgerFormat.Legend(v, w ?? Ru).Select(Visible));
         }
 
         /// <summary>A row's cells as they show, split where the columns are laid.</summary>
@@ -176,6 +190,49 @@ namespace PLATE.Tests
             Assert.Equal("30", Cells(Rows(Basic(v, "Stomach"))[1])[0]);
 
             Assert.Single(VisibleRows(Basic(v, "LeftLeg")));
+        }
+
+        /// <summary>
+        /// A shell is one shot: its pellets on a part are one row — the health, the wound
+        /// and the armour summed, the energy every pellet brought — and on another part a
+        /// row there, still the same shot. The next shell is another row.
+        /// </summary>
+        [Fact]
+        public void A_volley_is_one_row_on_each_part_it_touched()
+        {
+            VictimLedger.Hit Pellet(string part, float hp, int volley)
+            {
+                var h = Shot(part, hp, "12/70 5.25mm buckshot");
+                h.HasImpact = true;
+                h.EnergyJ = 62f;
+                h.Pellets = 8;
+                h.Volley = volley;
+                h.ArmorLoss = 0.1f;
+                h.Armour = new List<VictimLedger.ArmourLayer>
+                {
+                    new VictimLedger.ArmourLayer { Slot = "Soft_armor_front", Loss = 0.1f },
+                };
+                return h;
+            }
+
+            var p1 = Pellet("Stomach", 1.7f, 1);
+            var exit = Next(p1, "Stomach", 0.5f);
+            exit.HasImpact = true;
+            exit.EnergyJ = 20f;
+            exit.Volley = 1;
+            var v = Body(p1, exit, Pellet("Stomach", 2.1f, 1), Pellet("Stomach", 4.7f, 1),
+                Pellet("LeftLeg", 1.7f, 1), Pellet("Stomach", 3.6f, 6));
+
+            var rows = Rows(Extended(v, "Stomach"));
+            Assert.Equal(2, rows.Length);
+            var first = Cells(rows[0]);
+            Assert.Equal("9", first[0]);       // 1.7 + 0.5 + 2.1 + 4.7
+            Assert.Contains("0.3", first);     // three pellets' armour
+            Assert.Contains("186", first);     // three pellets, the exit not again
+            Assert.Equal("3.6", Cells(rows[1])[0]);
+
+            Assert.Single(Rows(Basic(v, "LeftLeg")));
+            Assert.Equal(2, ShotKeys.Of(v).Count);
         }
 
         /// <summary>A fragment that lands after other shots still belongs to its shot's
@@ -239,21 +296,53 @@ namespace PLATE.Tests
         {
             var v = Body(Shot("Chest", 10f, "BP"), Shot("Chest", 12f, "BP"),
                 Shot("Chest", 14f, "PS"), Shot("Chest", 16f, "BP"));
-            var lines = Lines(Basic(v, "Chest")).Where(l => !l.StartsWith("<size=")).Select(Visible).ToArray();
+            var lines = WithoutHeader(Basic(v, "Chest"));
 
             Assert.Equal(new[] { "BP", "10", "12", "PS", "14", "BP", "16" },
                 lines.Take(7).Select(l => l.Trim()).ToArray());
         }
 
+        /// <summary>
+        /// Whatever did it is named, cartridge or not: a fall by its type, a blow by its
+        /// weapon — and naming it breaks the run of a cartridge.
+        /// </summary>
         [Fact]
-        public void A_hit_without_a_source_breaks_the_run_of_a_cartridge()
+        public void A_hit_without_a_cartridge_is_named_too()
         {
-            var fall = new VictimLedger.Hit { Part = "Chest", TypeName = "Fall", AppliedHp = 3f };
-            var v = Body(Shot("Chest", 10f, "BP"), fall, Shot("Chest", 12f, "BP"));
-            var lines = Lines(Basic(v, "Chest")).Where(l => !l.StartsWith("<size=")).Select(Visible).ToArray();
+            var fall = new VictimLedger.Hit { Part = "Chest", Label = "Fall", TypeName = "Fall", AppliedHp = 3f };
+            var blow = new VictimLedger.Hit { Part = "Chest", Label = "Sledgehammer", TypeName = "Melee", AppliedHp = 60f };
+            var v = Body(Shot("Chest", 10f, "BP"), fall, blow, Shot("Chest", 12f, "BP"));
+            var lines = WithoutHeader(Basic(v, "Chest"));
 
-            Assert.Equal(new[] { "BP", "10", "3", "BP", "12" },
-                lines.Take(5).Select(l => l.Trim()).ToArray());
+            Assert.Equal(new[] { "BP", "10", "Fall", "3", "Sledgehammer", "60", "BP", "12" },
+                lines.Take(8).Select(l => l.Trim()).ToArray());
+        }
+
+        /// <summary>
+        /// A delayed hit whose health never landed (the victim died first) shows what was
+        /// applied — the armour it went through, pierced — and not the wound and blunt
+        /// trauma it never dealt.
+        /// </summary>
+        [Fact]
+        public void An_undelivered_hit_shows_only_what_was_applied()
+        {
+            var hit = Shot("Stomach", 0f);
+            hit.RawHp = 26.7f;
+            hit.HasBabt = true;
+            hit.WoundHp = 24.3f;
+            hit.BabtHp = 2.4f;
+            hit.ArmorLoss = 2.1f;
+            hit.Armour = new List<VictimLedger.ArmourLayer>
+            {
+                new VictimLedger.ArmourLayer { Slot = "Soft_armor_back", Loss = 2.1f },
+            };
+            hit.Undelivered = true;
+
+            var row = Rows(Extended(Body(hit), "Stomach"))[0];
+            Assert.DoesNotContain("24.3", row);
+            Assert.DoesNotContain("2.4", row);
+            Assert.Contains(LedgerStyle.PiercedGlyph, row);
+            Assert.Contains("2.1", row);
         }
 
         [Fact]
@@ -278,7 +367,7 @@ namespace PLATE.Tests
 
         private static string HpColour(string richRow)
         {
-            var m = Regex.Match(richRow, @"<mspace=[^>]*><color=(#[0-9A-F]{6})>[\d.]+</color>");
+            var m = Regex.Match(richRow, @"<mspace=[^>]*> *<color=(#[0-9A-F]{6})>[\d.]+</color>");
             Assert.True(m.Success, "no coloured health figure in " + richRow);
             return m.Groups[1].Value;
         }
@@ -295,6 +384,7 @@ namespace PLATE.Tests
 
             var organ = Shot("Chest", 80f);
             organ.Organ = OrganZone.Heart;
+            organ.OrganDirect = true;
             Assert.Equal(LedgerStyle.OrganColor, Of(organ));
 
             Assert.Equal(LedgerStyle.PiercedColor, Of(Shot("Chest", 35f)));
@@ -323,7 +413,7 @@ namespace PLATE.Tests
         [Fact]
         public void The_armour_is_pierced_only_where_a_channel_came_out_of_it()
         {
-            string Mark(VictimLedger.Hit h) => Cells(Rows(Basic(Body(h), "Chest"))[0])[1];
+            string Mark(VictimLedger.Hit h) => string.Join(" ", Cells(Rows(Basic(Body(h), "Chest"))[0]).Skip(1));
 
             var through = Shot("Chest", 30f);
             through.HasBabt = true;
@@ -382,14 +472,14 @@ namespace PLATE.Tests
         // ------------------------------------------------------------------ marks
 
         [Fact]
-        public void A_lethal_row_starts_with_the_dagger_and_is_bold()
+        public void A_lethal_row_starts_with_the_dagger()
         {
             var hit = Shot("Head", 35f);
             hit.Lethal = true;
             var row = Rows(Basic(Body(Shot("Head", 5f), hit), "Head"))[1];
 
             Assert.StartsWith(LedgerStyle.LethalGlyph, Visible(row));
-            Assert.StartsWith("<b>", row);
+            Assert.DoesNotContain("<b>", row); // bold would set the row wider than it was laid
         }
 
         /// <summary>
@@ -412,7 +502,7 @@ namespace PLATE.Tests
 
             var stomach = Rows(Basic(v, "Stomach"));
             Assert.Equal("30", Cells(stomach[0])[0]);
-            Assert.Equal("20" + LedgerStyle.OverflowOutGlyph, Cells(stomach[1])[0]);
+            Assert.Equal(new[] { "20", LedgerStyle.OverflowOutGlyph }, Cells(stomach[1]));
             Assert.Equal(PosOf(stomach[0], "30"), PosOf(stomach[1], "20"), 3);
 
             var chest = Rows(Basic(v, "Chest"));
@@ -443,6 +533,7 @@ namespace PLATE.Tests
             hit.HasStamina = true;
             hit.StaminaLoss = 20f;
             hit.Organ = OrganZone.Liver;
+            hit.OrganDirect = true;
 
             var row = Rows(Basic(Body(hit), "Stomach"))[0];
             var cells = Cells(row);
@@ -510,6 +601,7 @@ namespace PLATE.Tests
             bled.Effects = HitEffect.LightBleeding;
             var organ = Zero();
             organ.Organ = OrganZone.Heart;
+            organ.OrganDirect = true;
             var dead = Zero();
             dead.Lethal = true;
             var spilled = Zero();
@@ -536,7 +628,7 @@ namespace PLATE.Tests
             var v = Body(Stop("Chest", 0.2f, 0.4f), Stop("Chest", 0.5f, 0.6f), Stop("Chest", 0.1f, 0.3f));
 
             var cells = Cells(Rows(Basic(v, "Chest"))[0]);
-            Assert.Equal(new[] { "0.8", LedgerStyle.MergeGlyph + "3", LedgerStyle.HeldGlyph + " 1.3" },
+            Assert.Equal(new[] { "0.8", LedgerStyle.MergeGlyph + "3", LedgerStyle.HeldGlyph, "1.3" },
                 cells);
         }
 
@@ -578,8 +670,8 @@ namespace PLATE.Tests
 
         /// <summary>
         /// The extended view adds what was dealt — the wound and the blunt trauma — the
-        /// armour's slots and the energy on arrival, before the debuffs and the organ,
-        /// under short headers whose abbreviations the legend spells out.
+        /// armour's slots (hung on its loss, under its header) and the energy on arrival,
+        /// before the debuffs and the organ, under short headers.
         /// </summary>
         [Fact]
         public void The_extended_view_adds_wound_blunt_slots_and_energy()
@@ -597,17 +689,12 @@ namespace PLATE.Tests
             hit.EnergyJ = 1480f;
             hit.Effects = HitEffect.HeavyBleeding;
             hit.Organ = OrganZone.Liver;
+            hit.OrganDirect = true;
 
             var text = Extended(Body(hit), "Chest");
-            var header = Cells(Lines(text).First(l => l.StartsWith("<size=")));
-            Assert.Equal(new[] { "HP", "рана", "заброн.", "броня", "слот", "Дж" }, header);
-
-            Assert.Equal(new[] { "35.2", "30", "5.2", LedgerStyle.PiercedGlyph + " 4.2", "Г", "1480", "♦", "печень" },
+            Assert.Equal(new[] { "HP", "рана", "заброн.", "броня", "Дж" }, Cells(HeaderOf(text)));
+            Assert.Equal(new[] { "35.2", "30", "5.2", LedgerStyle.PiercedGlyph, "4.2", "Г", "1480", "♦", "печень" },
                 Cells(Rows(text)[0]));
-
-            var legend = LegendOf(text);
-            Assert.Contains("заброн. — заброневая травма", legend);
-            Assert.Contains("Дж — энергия на входе", legend);
         }
 
         /// <summary>The basic view has a header too: the health and the armour — the other
@@ -616,44 +703,71 @@ namespace PLATE.Tests
         public void The_basic_view_has_a_header()
         {
             var text = Basic(Body(Stop("Chest", 2f, 1f), Shot("Chest", 30f)), "Chest");
-            var header = Lines(text).Where(l => l.StartsWith("<size=")).First();
+            Assert.Equal(new[] { "HP", "броня" }, Cells(HeaderOf(text)));
+        }
 
-            Assert.Equal(new[] { "HP", "броня" }, Cells(header));
-            Assert.DoesNotContain("заброн.", LegendOf(text)); // the basic view has no such column
+        /// <summary>The header is drawn at the rows' own size — the same em the columns
+        /// were laid in — and the rows are never bold, which would set them wider.</summary>
+        [Fact]
+        public void Header_and_rows_share_one_size()
+        {
+            var hit = Stop("Chest", 30f, 1f);
+            hit.Lethal = true;
+            var text = Basic(Body(hit), "Chest");
+
+            Assert.DoesNotContain("<size=", text);
+            Assert.DoesNotContain("<b>", text);
         }
 
         [Fact]
         public void A_column_no_row_has_data_for_is_left_out()
         {
             var bare = Shot("Chest", 12f);
-            var header = Cells(Lines(Extended(Body(bare), "Chest"))
-                .First(l => l.StartsWith("<size=")));
-
-            Assert.Equal(new[] { "HP", "рана" }, header); // no armour, no blunt, no slot, no energy
+            Assert.Equal(new[] { "HP", "рана" }, Cells(HeaderOf(Extended(Body(bare), "Chest"))));
         }
 
         /// <summary>
-        /// A header does not widen its column past what it would stick out into the gap
-        /// beside it: "slot" over a one-letter slot leaves the next column where the data
-        /// alone would put it.
+        /// A header reaches half a gap into its free side before it widens its column:
+        /// "wound" over "30" leaves the blunt column where the data alone (plus that half
+        /// gap) puts it, not where the whole word would.
         /// </summary>
         [Fact]
-        public void A_header_does_not_stretch_its_column()
+        public void A_header_widens_its_column_only_past_half_a_gap()
         {
             const float perChar = 0.5f;
             var words = LedgerWords.Of("en");
             words.TextEm = text => text.Length * perChar;
 
-            var hit = Stop("Chest", 2f, 1f);
-            hit.HasImpact = true;
-            hit.EnergyJ = 776f;
+            var hit = Shot("Chest", 30f);
+            hit.HasBabt = true;
+            hit.WoundHp = 26f;
+            hit.BabtHp = 4f;
+            hit.ArmorLoss = 1f;
             var row = Rows(LedgerFormat.Tooltip(Body(hit), "Chest", false, true, words))[0];
 
-            var slotStart = PosBefore(row, "F");
-            var slotWidth = "F".Length * perChar; // wider than its header less the gap
-            var energyEnd = PosBefore(row, "776") + "776".Length * LedgerStyle.MonoEm;
-            Assert.Equal(slotStart + slotWidth + LedgerStyle.ColumnGapEm + "776".Length * LedgerStyle.MonoEm,
-                energyEnd, 2);
+            var woundAt = PosBefore(row, "26");
+            var bluntAt = PosBefore(row, ">4<");
+            var header = "wound".Length * perChar;
+            Assert.Equal(woundAt + header - LedgerStyle.ColumnGapEm / 2f + LedgerStyle.ColumnGapEm,
+                bluntAt, 2);
+        }
+
+        /// <summary>
+        /// Figures line up by construction: each is padded inside its monospaced run to its
+        /// column's widest, and every cell of a column starts at the same place.
+        /// </summary>
+        [Fact]
+        public void Figures_of_a_column_end_on_one_line()
+        {
+            var text = Basic(Body(Shot("Chest", 3.4f), Shot("Chest", 70.9f), Shot("Chest", 0f)), "Chest");
+            var rows = Rows(text);
+            var starts = rows.Select(r => PosOf(r, "<mspace")).Distinct().ToArray();
+            Assert.Single(starts);
+
+            var figures = rows.Select(r => Regex.Match(r, "<mspace=[^>]*>([^<]*)<").Groups[1].Value +
+                                           Regex.Match(r, "<color=[^>]*>([^<]*)</color>").Groups[1].Value)
+                .ToArray();
+            Assert.All(figures, f => Assert.Equal(4, f.Length)); // " 3.4", "70.9", "   0"
         }
 
         // ------------------------------------------------------------------ icons
@@ -666,12 +780,12 @@ namespace PLATE.Tests
         }
 
         /// <summary>
-        /// Where the game has an icon, the row draws it — the lethal mark, a debuff, the
-        /// armour — and the legend explains it by the same icon; where it has none, the
-        /// glyph stands in.
+        /// Where there is an icon, the row draws it — the lethal mark, a debuff, the armour —
+        /// and where there is none, the glyph stands in. A mark never shares a cell with a
+        /// figure: the armour's icon and its loss are two columns.
         /// </summary>
         [Fact]
-        public void Icons_stand_where_the_game_has_them_and_glyphs_where_it_has_not()
+        public void Icons_stand_where_they_exist_and_glyphs_where_they_do_not()
         {
             var words = WithIcons("ru", LedgerStyle.LethalIcon, LedgerStyle.HeldIcon,
                 LedgerStyle.IconOf(HitEffect.HeavyBleeding));
@@ -679,41 +793,31 @@ namespace PLATE.Tests
             hit.Effects = HitEffect.HeavyBleeding | HitEffect.InternalBleeding;
             hit.Lethal = true;
 
-            var text = Basic(Body(hit), "Chest", words);
-            var row = Rows(text)[0];
+            var row = Rows(Basic(Body(hit), "Chest", words))[0];
 
             Assert.Contains("<sprite name=\"plate_lethal\">", row);
             Assert.DoesNotContain(LedgerStyle.LethalGlyph, row);
-            Assert.Contains("<sprite name=\"plate_held\"><mspace", row); // outside the monospaced run
+            Assert.Contains("<sprite name=\"plate_held\"><pos=", row);
             Assert.DoesNotContain(LedgerStyle.HeldGlyph, row);
             Assert.Contains("<sprite name=\"plate_heavybleeding\">", row);
             Assert.Contains(LedgerStyle.EffectGlyph(HitEffect.InternalBleeding), row); // no icon
-
-            var legend = string.Join(" ", Lines(text).Where(l => l.StartsWith("<size=")));
-            Assert.Contains("<sprite name=\"plate_heavybleeding\">тяжёлое", legend);
-            Assert.Contains(LedgerStyle.EffectGlyph(HitEffect.InternalBleeding) + " внутреннее", LegendOf(text));
         }
 
-        /// <summary>An icon takes <see cref="LedgerStyle.IconEm"/> in the layout: a number
-        /// after it in the same column ends where a number without one would.</summary>
+        /// <summary>A mark column is as wide as its icons set: the column hung on it starts
+        /// a mark's gap after the icon's width.</summary>
         [Fact]
         public void An_icon_is_laid_by_its_own_width()
         {
             var words = WithIcons("en", LedgerStyle.HeldIcon);
-            var row = Rows(Basic(Body(Stop("Chest", 2f, 12.5f), Stop("Chest", 30f, 1f)), "Chest", words))[0];
+            words.IconEm = tag => 1.4f; // as the tooltip's label would measure it
+            var row = Rows(Basic(Body(Stop("Chest", 2f, 12.5f)), "Chest", words))[0];
 
-            var iconAt = PosBefore(row, "<sprite");
-            var numberEnd = iconAt + LedgerStyle.IconEm + "12.5".Length * LedgerStyle.MonoEm;
-            var other = Rows(Basic(Body(Stop("Chest", 2f, 12.5f), Stop("Chest", 30f, 1f)), "Chest", words))[1];
-            var otherEnd = PosBefore(other, "<sprite") + LedgerStyle.IconEm + "1".Length * LedgerStyle.MonoEm;
-            Assert.Equal(numberEnd, otherEnd, 2);
+            var markAt = PosBefore(row, "<sprite name=\"plate_held\">");
+            Assert.Equal(markAt + 1.4f + LedgerStyle.MarkGapEm, PosBefore(row, "12.5"), 2);
         }
 
-        /// <summary>
-        /// The spill as icons: the outgoing one after the health lost — the other rows keep
-        /// its place with an equal space, so the figures stay aligned — and the incoming one
-        /// before it.
-        /// </summary>
+        /// <summary>The spill out is a column of its own right after the figure: the
+        /// figures of every row keep their place whether a row spilled or not.</summary>
         [Fact]
         public void Spill_icons_keep_the_figures_aligned()
         {
@@ -725,9 +829,8 @@ namespace PLATE.Tests
             v.Hits.Add(spill);
 
             var stomach = Rows(Basic(v, "Stomach", words));
-            Assert.Contains("</mspace><sprite name=\"plate_overflowout\">", stomach[1]);
-            Assert.Contains("</mspace><space=" + LedgerStyle.IconEm.ToString(CultureInfo.InvariantCulture) + "em>",
-                stomach[0]);
+            Assert.Contains("<sprite name=\"plate_overflowout\">", stomach[1]);
+            Assert.DoesNotContain("<sprite", stomach[0]);
             Assert.Equal(PosOf(stomach[0], "30"), PosOf(stomach[1], "20"), 3);
 
             Assert.StartsWith("<sprite name=\"plate_overflowin\">", Rows(Basic(v, "Chest", words))[0]);
@@ -739,18 +842,103 @@ namespace PLATE.Tests
             var words = WithIcons("ru", LedgerStyle.OrganIcon);
             var hit = Shot("Chest", 80f);
             hit.Organ = OrganZone.Heart;
+            hit.OrganDirect = true;
 
-            var text = Basic(Body(hit), "Chest", words);
-            Assert.Contains("<sprite name=\"plate_organ\"><color=" + LedgerStyle.OrganColor + ">сердце</color>",
-                Rows(text)[0]);
-            Assert.Contains("задет критический орган", LegendOf(text));
-
-            // without the icon the word says it all, and the legend says nothing
-            Assert.DoesNotContain("задет", LegendOf(Basic(Body(hit), "Chest")));
+            var row = Rows(Basic(Body(hit), "Chest", words))[0];
+            Assert.Contains("<sprite name=\"plate_organ\">", row);
+            Assert.Contains("<color=" + LedgerStyle.OrganColor + ">сердце</color>", row);
+            Assert.True(row.IndexOf("plate_organ", StringComparison.Ordinal) <
+                        row.IndexOf("сердце", StringComparison.Ordinal));
         }
 
-        /// <summary>The blunt and the energy columns are headed by their icons, and the
-        /// legend names them by the same icons.</summary>
+        /// <summary>
+        /// An organ only the temporary cavity reached is not an organ struck: its health and
+        /// its word are in the channel's orange; red is the channel's own. Nothing else
+        /// marks it.
+        /// </summary>
+        [Fact]
+        public void An_organ_the_cavity_reached_is_orange()
+        {
+            var direct = Shot("Chest", 80f);
+            direct.Organ = OrganZone.Heart;
+            direct.OrganDirect = true;
+            var cavity = Shot("Stomach", 30f);
+            cavity.Organ = OrganZone.Liver;
+
+            var red = Rows(Basic(Body(direct), "Chest"))[0];
+            Assert.Contains("<color=" + LedgerStyle.OrganColor + ">80</color>", red);
+            Assert.Contains("<color=" + LedgerStyle.OrganColor + ">сердце</color>", red);
+
+            var orange = Rows(Basic(Body(cavity), "Stomach"))[0];
+            Assert.Contains("<color=" + LedgerStyle.PiercedColor + ">30</color>", orange);
+            Assert.Contains("<color=" + LedgerStyle.PiercedColor + ">печень</color>", orange);
+            Assert.DoesNotContain(LedgerStyle.OrganColor, orange);
+        }
+
+        /// <summary>
+        /// Rows stand in the order their results were applied to the body — effective_at,
+        /// the ledger's posting — not in the order of the shots. Two shots made together
+        /// whose health landed apart: the one that emptied the part comes first, the one
+        /// that landed on a part already gone after it, with its nothing. Equal or missing
+        /// times keep the record order, and still pending goes last. The times themselves
+        /// are not shown.
+        /// </summary>
+        [Fact]
+        public void Rows_are_in_the_order_their_health_landed()
+        {
+            var first = Shot("LeftArm", 0f, "9x19 RIP");
+            first.RawHp = 34.2f;
+            first.CreatedAt = 6.2f;
+            first.EffectiveAt = 9.7f;
+            var second = Shot("LeftArm", 44.8f, "9x19 RIP");
+            second.RawHp = 61.2f;
+            second.CreatedAt = 6.2f;
+            second.EffectiveAt = 9.5f;
+            var pending = Shot("LeftArm", 0f, "9x19 AP 6.3");
+            pending.CreatedAt = 5f;
+            pending.PendingHp = 10f;
+
+            var rows = VisibleRows(Extended(Body(first, second, pending), "LeftArm"));
+            Assert.StartsWith("44.8", rows[0].Trim());
+            Assert.StartsWith("0", rows[1].Trim());
+            Assert.StartsWith("0", rows[2].Trim());
+            Assert.DoesNotContain("9.5", string.Join("\n", rows));
+            Assert.DoesNotContain("6.2", string.Join("\n", rows));
+
+            // no times at all: the record order
+            var a = Shot("RightArm", 10f, "A");
+            var b = Shot("RightArm", 20f, "B");
+            var untimed = Rows(Basic(Body(a, b), "RightArm"));
+            Assert.StartsWith("10", Visible(untimed[0]).Trim());
+            Assert.StartsWith("20", Visible(untimed[1]).Trim());
+        }
+
+        /// <summary>
+        /// Healing is a row of its own under its own word, the health it gave back in green
+        /// with a plus; it is not a shot (the shot count and the lethal line skip it) and it
+        /// never folds into a run of hits.
+        /// </summary>
+        [Fact]
+        public void Healing_is_a_row_of_its_own()
+        {
+            var hit = Shot("LeftLeg", 63.4f, "9x39 SP-6");
+            hit.CreatedAt = hit.EffectiveAt = 1f;
+            var heal = new VictimLedger.Hit
+            {
+                Part = "LeftLeg", TypeName = VictimLedger.HealType, HealedHp = 63.4f,
+                CreatedAt = 10f, EffectiveAt = 26f,
+            };
+            var v = Body(hit, heal);
+
+            var tip = Basic(v, "LeftLeg");
+            Assert.Contains(LedgerLocale.Get("heal", "ru"), Visible(tip));
+            var row = Rows(tip)[1];
+            Assert.Contains("<color=" + LedgerStyle.HealColor + ">+63.4</color>", row);
+            Assert.Equal(1, ShotKeys.Of(v).Count);
+            Assert.StartsWith("1 ", Visible(LedgerFormat.Block(v, Ru)[0]));
+        }
+
+        /// <summary>The blunt and the energy columns are headed by their icons.</summary>
         [Fact]
         public void Icons_head_the_blunt_and_energy_columns()
         {
@@ -759,16 +947,63 @@ namespace PLATE.Tests
             hit.HasImpact = true;
             hit.EnergyJ = 266f;
 
-            var text = Extended(Body(hit), "Chest", words);
-            var header = Lines(text).First(l => l.StartsWith("<size="));
+            var header = HeaderOf(Extended(Body(hit), "Chest", words));
             Assert.Contains("<sprite name=\"plate_blunt\">", header);
             Assert.Contains("<sprite name=\"plate_energy\">", header);
             Assert.DoesNotContain("заброн.", Visible(header));
             Assert.DoesNotContain("Дж", Visible(header));
+        }
 
-            var legend = string.Join(" ", Lines(text).Where(l => l.StartsWith("<size=")).Skip(1));
-            Assert.Contains("<sprite name=\"plate_blunt\">заброневая", legend);
-            Assert.Contains("<sprite name=\"plate_energy\">энергия", legend);
+        // ------------------------------------------------------------------ legend
+
+        /// <summary>
+        /// The legend is the health screen's, not the tooltip's: one line per mark the
+        /// tooltips of this body can show, and nothing else.
+        /// </summary>
+        [Fact]
+        public void The_legend_names_only_what_this_body_s_rows_use()
+        {
+            var hit = Shot("Stomach", 40f);
+            hit.Effects = HitEffect.HeavyBleeding | HitEffect.Fracture;
+            var v = Body(hit, Stop("Chest", 2f, 1f));
+
+            var legend = LegendOf(v);
+            Assert.Contains("♦ тяжёлое кровотечение", legend);
+            Assert.Contains("‡ перелом", legend);
+            Assert.Contains(LedgerStyle.HeldGlyph + " броня удержала", legend);
+            Assert.Contains("заброн. — заброневая травма", legend); // the header, spelled out
+            Assert.DoesNotContain("лёгкое", legend);
+            Assert.DoesNotContain(LedgerStyle.PiercedGlyph, legend);
+            Assert.DoesNotContain("перелив", legend);
+            Assert.DoesNotContain("смертельное", legend);
+            Assert.EndsWith("Shift — кратко", legend);
+
+            Assert.DoesNotContain("<size=", Basic(v, "Stomach"));
+            Assert.DoesNotContain("Shift", Visible(Basic(v, "Stomach")));
+            Assert.Empty(LedgerFormat.Legend(new VictimLedger.Victim(), Ru));
+        }
+
+        /// <summary>A mark drawn as an icon is explained by that icon, an icon header by its
+        /// full name.</summary>
+        [Fact]
+        public void The_legend_explains_icons_by_their_icons()
+        {
+            var words = WithIcons("ru", LedgerStyle.IconOf(HitEffect.HeavyBleeding),
+                LedgerStyle.OrganIcon, LedgerStyle.BluntIcon, LedgerStyle.EnergyIcon);
+            var hit = Stop("Chest", 4f, 1f);
+            hit.Effects = HitEffect.HeavyBleeding | HitEffect.InternalBleeding;
+            hit.HasImpact = true;
+            hit.EnergyJ = 900f;
+            var organ = Shot("Stomach", 50f);
+            organ.Organ = OrganZone.Liver;
+            organ.OrganDirect = true;
+
+            var legend = string.Join("\n", LedgerFormat.Legend(Body(hit, organ), words));
+            Assert.Contains("<sprite name=\"plate_heavybleeding\"> тяжёлое кровотечение", legend);
+            Assert.Contains(LedgerStyle.EffectGlyph(HitEffect.InternalBleeding) + " внутреннее", legend);
+            Assert.Contains("<sprite name=\"plate_organ\"> задет критический орган", legend);
+            Assert.Contains("<sprite name=\"plate_blunt\"> заброневая травма", legend);
+            Assert.Contains("<sprite name=\"plate_energy\"> энергия на входе", legend);
         }
 
         [Fact]
@@ -783,82 +1018,6 @@ namespace PLATE.Tests
 
             Assert.Contains("433" + LedgerStyle.RangeSeparator + "2080",
                 Cells(Rows(Extended(Body(a, b), "Chest"))[0]));
-        }
-
-        // ------------------------------------------------------------------ legend
-
-        /// <summary>The legend explains what is on screen and nothing else, and always
-        /// says what Shift does.</summary>
-        [Fact]
-        public void The_legend_names_only_what_the_rows_use()
-        {
-            var hit = Shot("Stomach", 40f);
-            hit.Effects = HitEffect.HeavyBleeding | HitEffect.Fracture;
-            var v = Body(hit, Stop("Stomach", 2f, 1f));
-
-            var basic = LegendOf(Basic(v, "Stomach"));
-            Assert.Contains("♦ тяжёлое кровотечение", basic);
-            Assert.Contains("‡ перелом", basic);
-            Assert.Contains(LedgerStyle.HeldGlyph + " броня удержала", basic);
-            Assert.Contains("число — потеря прочности", basic);
-            Assert.DoesNotContain("лёгкое", basic);
-            Assert.DoesNotContain(LedgerStyle.PiercedGlyph, basic);
-            Assert.DoesNotContain("перелив", basic);
-            Assert.DoesNotContain("смертельное", basic);
-            Assert.EndsWith("Shift — подробно", basic);
-
-            Assert.EndsWith("Shift — кратко", LegendOf(Extended(v, "Stomach")));
-
-            var plain = LegendOf(Basic(Body(Shot("Chest", 10f)), "Chest"));
-            Assert.Equal("Shift — подробно", plain);
-        }
-
-        /// <summary>
-        /// The legend never makes the window wider than the table and the lines above it:
-        /// it breaks between its entries, and an entry wider than a whole line between its
-        /// words. Measured at the legend's own, smaller size.
-        /// </summary>
-        [Fact]
-        public void The_legend_wraps_inside_the_table()
-        {
-            const float perChar = 0.5f;
-            var words = LedgerWords.Of("ru");
-            words.TextEm = text => text.Length * perChar;
-
-            var hit = Shot("Chest", 40f, "БП");
-            hit.ArmorLoss = 1f;
-            hit.Lethal = true;
-            hit.Effects = HitEffect.HeavyBleeding | HitEffect.Pain;
-            var v = Body(Shot("Chest", 0f, "БП"), Shot("Chest", 0f, "БП"), hit);
-
-            var lines = Lines(LedgerFormat.Tooltip(v, "Chest", false, false, words));
-            var legend = lines.Where(l => l.StartsWith("<size=")).Select(Visible).ToArray();
-            var others = lines.Where(l => !l.StartsWith("<size=")).ToArray();
-
-            // the widest of the rest: the rows' right edges and the plain service lines
-            var widest = 0f;
-            foreach (var line in others)
-            {
-                var cells = Regex.Split(line, "<pos=").ToArray();
-                var last = cells.Last();
-                var at = cells.Length > 1
-                    ? float.Parse(Regex.Match(last, @"^([\d.]+)em>").Groups[1].Value,
-                        CultureInfo.InvariantCulture)
-                    : 0f;
-                widest = Math.Max(widest, at + Visible("<pos=" + last).Length * perChar);
-            }
-
-            Assert.True(legend.Length > 1, "the legend should have wrapped: " + string.Join(" / ", legend));
-            foreach (var line in legend)
-            {
-                Assert.True(line.Length * perChar * LedgerStyle.HeaderScale <= widest + 0.01f,
-                    $"'{line}' is wider than the table ({widest} em)");
-            }
-
-            // nothing lost on the way
-            var all = string.Join(" ", legend);
-            Assert.Contains("Shift — подробно", all);
-            Assert.Contains("однотипных попаданий без последствий", all);
         }
 
         // ------------------------------------------------------------------ columns
@@ -889,12 +1048,11 @@ namespace PLATE.Tests
             hit.HasImpact = true;
             hit.EnergyJ = 776f;
             hit.Effects = HitEffect.Pain;
-            var lines = Lines(LedgerFormat.Tooltip(Body(hit), "Chest", false, true, words));
-            var header = lines.First(l => l.StartsWith("<size="));
-            var row = Rows(string.Join("\n", lines))[0];
+            var text = LedgerFormat.Tooltip(Body(hit), "Chest", false, true, words);
+            var header = HeaderOf(text);
+            var row = Rows(text)[0];
 
-            var scale = LedgerStyle.HeaderScale;
-            var headerEnd = PosBefore(header, "J") * scale + "J".Length * perChar * scale;
+            var headerEnd = PosBefore(header, "J") + "J".Length * perChar;
             var valueEnd = PosBefore(row, "776") + "776".Length * LedgerStyle.MonoEm;
             Assert.Equal(headerEnd, valueEnd, 1);
 
@@ -1026,6 +1184,7 @@ namespace PLATE.Tests
             var hit = Shot("Stomach", 64.7f);
             var exit = Next(hit, "Stomach", 1.8f);
             exit.Organ = OrganZone.Spine;
+            exit.OrganDirect = true;
             var v = Body(blunt, hit, exit);
             var central = Central(exit, 85f);
             central.Seq = v.NextSeq++;
@@ -1207,6 +1366,7 @@ namespace PLATE.Tests
             other.Effects = (HitEffect)((1 << LedgerEffects.Order.Length) - 1); // every debuff
             var piece = Next(blunt, "Chest", 2f, HitRole.Fragment);
             piece.Organ = OrganZone.Heart;
+            piece.OrganDirect = true;
             var source = Shot("Stomach", 50f);
             var v = Body(blunt, exit, other, piece, Shot("Chest", 0f), Shot("Chest", 0f), source);
             var spill = Spill(source, "Chest", 10f);
@@ -1239,10 +1399,12 @@ namespace PLATE.Tests
             }
 
             LedgerFormat.Block(v, words);
+            LedgerFormat.Legend(v, words);
             words.Icon = null;
             central.Lethal = false;
             v.Exsanguinated = true;
             LedgerFormat.Block(v, words);
+            LedgerFormat.Legend(v, words);
 
             var bleeds = new List<LedgerFormat.BleedRow>
             {
@@ -1252,6 +1414,26 @@ namespace PLATE.Tests
             LedgerFormat.BloodTooltip(new List<LedgerFormat.BleedRow>(), null, 0f, words);
 
             Assert.Empty(missing);
+        }
+
+        /// <summary>
+        /// The diagnostics compare where the formatter put each column with where
+        /// TextMeshPro drew it; for that they count elements as TextMeshPro does — every
+        /// character, line breaks included, a sprite as one, every other tag as none.
+        /// </summary>
+        [Fact]
+        public void Planned_columns_are_read_back_by_element()
+        {
+            var stops = LedgerDiagnostics.PlannedStops(
+                "<alpha=#66>HP<alpha=#FF>\n<sprite name=\"plate_lethal\"><pos=2.5em><mspace=0.6em> 3.4</mspace>" +
+                "<pos=6em><color=#E5484D>ab</color>");
+
+            Assert.Equal(2, stops.Count);
+            Assert.Equal(1, stops[0].Line);
+            Assert.Equal(2.5f, stops[0].Em, 3);
+            Assert.Equal(4, stops[0].Element); // "H", "P", "\n", the sprite
+            Assert.Equal(6f, stops[1].Em, 3);
+            Assert.Equal(8, stops[1].Element); // then " 3.4"
         }
     }
 }

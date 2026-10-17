@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using EFT.UI;
 using EFT.UI.Health;
 using TMPro;
 using UnityEngine;
@@ -138,7 +139,8 @@ namespace PLATE.Client.Overlay
             }
 
             Log($"hit {victim} {hit.Part} {VictimLedger.Line(hit)} | type={damageType} " +
-                $"src={hit.SourceId ?? "-"} chain={hit.ChainId ?? "-"} by={hit.AggressorId ?? "-"} " +
+                $"src={hit.SourceId ?? "-"} chain={hit.ChainId ?? "-"} " +
+                $"volley={(hit.Volley > 0 ? "#" + hit.Volley : "-")} by={hit.AggressorId ?? "-"} " +
                 $"role={hit.Role} kind={LedgerFormat.KindOf(hit)} organ={hit.Organ} " +
                 $"armour={(hit.Armour == null ? "-" : string.Join(",", hit.Armour.ConvertAll(l => (l.Slot ?? "?") + ":" + l.Loss.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)).ToArray()))} " +
                 $"stamina={(hit.HasStamina ? hit.StaminaLoss.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : "-")} " +
@@ -344,14 +346,17 @@ namespace PLATE.Client.Overlay
                 $"{CanvasOf(panel)}; silhouette {ScreenRect(silhouette)}");
 
             // the extras: where each sits, what it covers, and whether the pointer reaches it
-            var checkbox = panel.GetComponentInChildren<LedgerDetailsCheckbox>(true);
+            var checkbox = panel.transform.Find(LedgerCheckbox.DetailsName);
+            var legendBox = panel.transform.Find(LedgerCheckbox.LegendName);
             var blood = LedgerWidgetExtras.BloodSurface(panel);
             var health = LedgerWidgetExtras.HealthSurface(panel);
             foreach (var (name, go) in new[]
                      {
                          ("details checkbox", checkbox != null ? checkbox.gameObject : null),
+                         ("legend checkbox", legendBox != null ? legendBox.gameObject : null),
                          ("blood tooltip surface", blood),
                          ("health tooltip surface", health),
+                         ("legend block", LedgerWidgetExtras.LegendBlock(panel)),
                      })
             {
                 var rect = go != null ? go.transform as RectTransform : null;
@@ -362,7 +367,7 @@ namespace PLATE.Client.Overlay
             }
 
             Log($"  blood tooltip: {Oneline(blood != null ? Owner(panel, LedgerWidgetExtras.BloodText) : null)}");
-            Log($"  health tooltip: {Oneline(health != null ? Owner(panel, p => LedgerWidgetExtras.TotalsText(p?.ProfileId)) : null)}");
+            Log($"  health tooltip: {Oneline(health != null ? Owner(panel, p => LedgerWidgetExtras.TotalsText(p?.Id)) : null)}");
 
             Log($"  hit icons {Icons(panel, out var first)}");
             if (!photograph)
@@ -388,6 +393,7 @@ namespace PLATE.Client.Overlay
             }
 
             Photograph(tag + "-tooltip");
+            TooltipLayout(tag);
             yield return null;
             Hover(first, false);
 
@@ -416,10 +422,121 @@ namespace PLATE.Client.Overlay
             }
         }
 
-        /// <summary>Whose widget it is, as the extras know it — then a text built for them.</summary>
-        private static string Owner(InventoryScreenHealthPanel panel, Func<EFT.Player, string> build)
+        /// <summary>
+        /// The open tooltip's columns, planned against drawn: for every <c>&lt;pos&gt;</c> the
+        /// formatter wrote, the x of the first element after it as TextMeshPro laid it out,
+        /// in em of the label's size. A column that drifts by more than a tenth of an em is
+        /// named — the alignment complaint of raid 2026-10-14, answered with numbers.
+        /// </summary>
+        private static void TooltipLayout(string tag)
         {
-            var checkbox = panel != null ? panel.GetComponentInChildren<LedgerDetailsCheckbox>(true) : null;
+            try
+            {
+                var tooltip = ItemUiContext.Instance != null ? ItemUiContext.Instance.Tooltip : null;
+                var label = tooltip != null ? tooltip._label : null;
+                if (label == null || string.IsNullOrEmpty(label.text) || !(label.fontSize > 0f))
+                {
+                    Log($"layout {tag}: no tooltip label");
+                    return;
+                }
+
+                label.ForceMeshUpdate();
+                var info = label.textInfo;
+                var left = label.rectTransform.rect.xMin + label.margin.x;
+                var worst = 0f;
+                var sb = new StringBuilder();
+                foreach (var stop in PlannedStops(label.text))
+                {
+                    if (stop.Element >= info.characterCount)
+                    {
+                        continue;
+                    }
+
+                    var drawn = (info.characterInfo[stop.Element].origin - left) / label.fontSize;
+                    var drift = drawn - stop.Em;
+                    worst = Math.Max(worst, Math.Abs(drift));
+                    if (Math.Abs(drift) > LayoutDriftEm)
+                    {
+                        sb.Append($" L{stop.Line}:{stop.Em.ToString("0.00", CultureInfo.InvariantCulture)}" +
+                                  $"->{drawn.ToString("0.00", CultureInfo.InvariantCulture)}");
+                    }
+                }
+
+                Log($"layout {tag}: size {label.fontSize:0.#}, worst drift " +
+                    $"{worst.ToString("0.00", CultureInfo.InvariantCulture)} em" +
+                    (sb.Length > 0 ? ";" + sb : "; every column where planned"));
+            }
+            catch (Exception ex)
+            {
+                Log($"layout {tag}: {ex.Message}");
+            }
+        }
+
+        /// <summary>A drift above this, em, is a column out of place.</summary>
+        private const float LayoutDriftEm = 0.1f;
+
+        /// <summary>One <c>&lt;pos&gt;</c> of a rich text: its line, where it puts the next
+        /// element, em, and that element's index as TextMeshPro counts them (every character
+        /// of the source, line breaks included, a sprite as one, tags as none).</summary>
+        internal struct PlannedStop
+        {
+            public int Line;
+            public float Em;
+            public int Element;
+        }
+
+        internal static List<PlannedStop> PlannedStops(string rich)
+        {
+            var stops = new List<PlannedStop>();
+            if (string.IsNullOrEmpty(rich))
+            {
+                return stops;
+            }
+
+            var element = 0;
+            var line = 0;
+            for (var i = 0; i < rich.Length; i++)
+            {
+                var c = rich[i];
+                if (c == '<')
+                {
+                    var end = rich.IndexOf('>', i);
+                    if (end < 0)
+                    {
+                        break;
+                    }
+
+                    var tag = rich.Substring(i + 1, end - i - 1);
+                    if (tag.StartsWith("pos=", StringComparison.Ordinal) && tag.EndsWith("em", StringComparison.Ordinal) &&
+                        float.TryParse(tag.Substring(4, tag.Length - 6), NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out var em))
+                    {
+                        stops.Add(new PlannedStop { Line = line, Em = em, Element = element });
+                    }
+                    else if (tag.StartsWith("sprite", StringComparison.Ordinal))
+                    {
+                        element++;
+                    }
+
+                    i = end;
+                    continue;
+                }
+
+                if (c == '\n')
+                {
+                    line++;
+                }
+
+                element++;
+            }
+
+            return stops;
+        }
+
+        /// <summary>Whose widget it is, as the extras know it — then a text built for them.</summary>
+        private static string Owner(InventoryScreenHealthPanel panel, Func<LedgerSubject, string> build)
+        {
+            var checkbox = panel != null ? panel.GetComponentInChildren<LedgerCheckbox>(true) : null;
             var owner = checkbox != null ? checkbox.Owner : null;
             return owner != null ? build(owner) : null;
         }

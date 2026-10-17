@@ -130,6 +130,11 @@ namespace PLATE.Client.Blood
 
             BanBotSprint(player);
             var down = IsDown(player) || TryPutDown(player);
+            if (!down)
+            {
+                HoldStill(player);
+            }
+
             var ahc = player.ActiveHealthController;
             if (ahc != null)
             {
@@ -137,7 +142,7 @@ namespace PLATE.Client.Blood
             }
 
             Overlay.HitFeed.PushPanel($"{Overlay.OverlayHud.NameOf(player)} PARALYSED" +
-                                      (down ? "" : " (could not be put down yet)"));
+                                      (down ? "" : $" (could not be put down yet: {WhyNotDown(player)})"));
             if (!player.IsYourPlayer)
             {
                 Overlay.HitFeed.PushFloat(player.ProfileId,
@@ -307,11 +312,20 @@ namespace PLATE.Client.Blood
 
             s.JumpBanned = jumpBan;
 
-            // paralysed and somehow up again — an interaction that stands the body up
-            // from outside the state machine: put them back down
-            if (paralysed && !IsDown(player))
+            // paralysed and not down — the lay system refused, or an interaction stood the
+            // body up from outside the state machine: put them back down, and until that
+            // takes, they do not walk on legs that are gone
+            if (paralysed && !IsDown(player) && !TryPutDown(player))
             {
-                TryPutDown(player);
+                HoldStill(player);
+                s.NextCrippleCheck = Mathf.Min(s.NextCrippleCheck, Time.time + ParalysedRetrySec);
+                var why = WhyNotDown(player);
+                if (!NotDownLogged.TryGetValue(player.ProfileId ?? "", out var last) || last != why)
+                {
+                    NotDownLogged[player.ProfileId ?? ""] = why;
+                    Overlay.HitFeed.PushPanel($"{Overlay.OverlayHud.NameOf(player)} paralysed, still " +
+                                              $"not down: {why}");
+                }
             }
 
             // a bot on a broken leg stays on the ground: getting up only to fall over a
@@ -578,6 +592,14 @@ namespace PLATE.Client.Blood
             var lay = BotLayOf(player);
             if (lay != null)
             {
+                // the prone setter drops every request on a simplified skeleton (a bot far
+                // from the camera); asking anyway would only stack another OnCantRotate
+                // handler per attempt — the lay setter subscribes before it knows
+                if (player.UsedSimplifiedSkeleton)
+                {
+                    return false;
+                }
+
                 // Not TryLay(): that is the bot's tactical decision to go prone and it
                 // asks tactical questions — is there an enemy, is he far enough, has the
                 // period elapsed. A broken femur is none of those, and in a close fight
@@ -609,6 +631,54 @@ namespace PLATE.Client.Blood
         private static BotLay BotLayOf(Player player)
         {
             return player.AIData?.BotOwner?.BotLay;
+        }
+
+        /// <summary>How soon a paralysed body the lay system refused is tried again — a
+        /// poll interval, far shorter than the cripple safety net's, because until it takes
+        /// the body stands.</summary>
+        internal const float ParalysedRetrySec = 0.5f;
+
+        /// <summary>The last reason a paralysed body could not be put down, per profile —
+        /// a line in the journal when it changes, not once a second.</summary>
+        private static readonly Dictionary<string, string> NotDownLogged = new Dictionary<string, string>();
+
+        /// <summary>
+        /// A paralysed bot the lay system has not put down yet does not walk meanwhile: its
+        /// path is stopped and its mover paused until the next refresh, when the lay is
+        /// tried again.
+        /// </summary>
+        private static void HoldStill(Player player)
+        {
+            var mover = player?.AIData?.BotOwner?.Mover;
+            if (mover == null)
+            {
+                return;
+            }
+
+            mover.Stop();
+            mover.MovementPause(PlateBloodManager.CrippleRefreshMaxSec, pauseOnlyIfNot: false);
+        }
+
+        /// <summary>Why the prone setter would refuse this body, in its own order.</summary>
+        private static string WhyNotDown(Player player)
+        {
+            var mc = player?.MovementContext;
+            if (mc == null)
+            {
+                return "no movement context";
+            }
+
+            if (player.UsedSimplifiedSkeleton)
+            {
+                return "simplified skeleton (far from the camera; retried when it is not)";
+            }
+
+            if (!mc.CanProne)
+            {
+                return "the game refuses prone here (CanProne)";
+            }
+
+            return BotLayOf(player) != null ? "the lay system refused" : "the movement state refused";
         }
 
         // asked versus happened, per raid: a collapse that is requested and quietly
@@ -696,6 +766,7 @@ namespace PLATE.Client.Blood
             SavedBuffs.Clear();
             Paralysed.Clear();
             ParalysedBots.Clear();
+            NotDownLogged.Clear();
         }
     }
 }

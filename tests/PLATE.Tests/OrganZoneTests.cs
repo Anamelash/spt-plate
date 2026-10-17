@@ -28,7 +28,6 @@ namespace PLATE.Tests
                 KSpine = 2.3f,
                 KBrain = 3.0f,
                 KSpleen = 1.8f,
-                KLumbar = 2.3f,
                 BrainLethalMm = 20f,
                 ArrestChance = 0.15f,
                 AvulsionChance = 0.35f,
@@ -268,7 +267,7 @@ namespace PLATE.Tests
             Assert.True(hit.Through);
             Assert.False(hit.Lethal);
             Assert.True(hit.Cripples);
-            Assert.Equal(2.3f, hit.Multiplier, 3);
+            Assert.Equal(1f, hit.Multiplier, 3); // what it costs is the legs, not the wound
 
             var off = Hit(z, FrontFace(z, 60f), Ahead, 200f);
             Assert.False(off.Cripples);
@@ -337,6 +336,33 @@ namespace PLATE.Tests
             Assert.Equal(0f, hit.PathMm);
             Assert.Equal(8f, hit.DistanceMm, 0);
             Assert.Equal((30f - 8f) / 42f, hit.Overlap, 2);
+        }
+
+        /// <summary>
+        /// The stretch is strongest at the channel and gone at the cavity's wall: the
+        /// severity a cavity brings is its overlap times <c>1 − (d/r)²</c>. The same
+        /// overlap farther from the channel earns less, a zone at the wall nothing, and a
+        /// zone the channel entered keeps the whole of it.
+        /// </summary>
+        [Fact]
+        public void The_cavity_brings_less_severity_the_farther_the_zone_lies_from_the_channel()
+        {
+            Assert.Equal(1f, OrganZones.Falloff(0f, 30f));
+            Assert.Equal(0.75f, OrganZones.Falloff(15f, 30f), 4);
+            Assert.Equal(0f, OrganZones.Falloff(30f, 30f));
+            Assert.Equal(0f, OrganZones.Falloff(45f, 30f));
+            Assert.Equal(0f, OrganZones.Falloff(5f, 0f));
+
+            var z = Cord(); // core r 42, severity 2.3
+            var near = Hit(z, new Vector3(-0.100f, 0f, 0.046f), Across, 200f, DepositFor(30f));
+            var far = Hit(z, new Vector3(-0.100f, 0f, 0.058f), Across, 200f, DepositFor(30f));
+
+            Assert.Equal(4f, near.DistanceMm, 0);
+            Assert.Equal(16f, far.DistanceMm, 0);
+            Assert.Equal(1f + 1.3f * near.Overlap * (1f - (4f / 30f) * (4f / 30f)), near.Multiplier, 3);
+            Assert.Equal(1f + 1.3f * far.Overlap * (1f - (16f / 30f) * (16f / 30f)), far.Multiplier, 3);
+            Assert.True(far.Multiplier < near.Multiplier);
+            Assert.True(far.Multiplier - 1f < 1.3f * far.Overlap); // less than overlap alone gave
         }
 
         /// <summary>
@@ -552,7 +578,8 @@ namespace PLATE.Tests
             Assert.False(hit.Through, "the channel itself missed the zone");
             Assert.InRange(hit.DistanceMm, 45f, 50f);
             Assert.InRange(hit.Overlap, 0.5f, 0.75f);
-            Assert.Equal(1f + (2.8f - 1f) * hit.Overlap, hit.Multiplier, 3);
+            Assert.Equal(1f + (2.8f - 1f) * hit.Overlap * OrganZones.Falloff(hit.DistanceMm, 80f),
+                hit.Multiplier, 3);
         }
 
         /// <summary>A death needs no multiplier — the damage is floored to what is left.</summary>
@@ -583,7 +610,9 @@ namespace PLATE.Tests
             Assert.False(hit.Through);
             Assert.Equal(20f, hit.DistanceMm, 0);
             Assert.Equal(1f, hit.Overlap, 3);
-            Assert.Equal(2.3f, hit.Multiplier, 3);
+
+            // engulfed, but 20 mm off the channel in a 30 mm cavity: 1 - (20/30)^2 of it
+            Assert.Equal(1f + 1.3f * (1f - (20f / 30f) * (20f / 30f)), hit.Multiplier, 3);
         }
 
         // --- The rolls ---

@@ -42,7 +42,7 @@ namespace PLATE.Client.Overlay
 
             foreach (var hit in VictimLedger.HitsOf(victimId))
             {
-                if (!TryPart(hit.Part, out var part) ||
+                if (VictimLedger.IsHeal(hit) || !TryPart(hit.Part, out var part) ||
                     !history.BodyParts.TryGetValue(part, out var list))
                 {
                     continue;

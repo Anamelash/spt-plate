@@ -133,6 +133,24 @@ namespace PLATE.Client.Ballistics
             r.ContinuationPart = part;
         }
 
+        /// <summary>
+        /// The child of a body exit carries its parent's crossing on: out through the back
+        /// face of one box of a part, it is still inside the part wherever another box of it
+        /// overlaps. Nothing to inherit — nothing written.
+        /// </summary>
+        public static void InheritContinuation(object parent, object child)
+        {
+            if (parent == null || child == null || !Table.TryGetValue(parent, out var p) ||
+                string.IsNullOrEmpty(p.ContinuationVictim))
+            {
+                return;
+            }
+
+            var r = Table.GetValue(child, NewRecord);
+            r.ContinuationVictim = p.ContinuationVictim;
+            r.ContinuationPart = p.ContinuationPart;
+        }
+
         /// <summary>Whether this projectile is the continuation of a crossing of that body's part.</summary>
         public static bool IsContinuationOf(object projectile, string victimId, int part)
         {

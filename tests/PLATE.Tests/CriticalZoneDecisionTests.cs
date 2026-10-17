@@ -74,7 +74,6 @@ namespace PLATE.Tests
             KSpine = 2.3f,
             KBrain = 3.0f,
             KSpleen = 1.8f,
-            KLumbar = 2.3f,
             BrainLethalMm = 20f,
             ArrestChance = 0.15f,
             AvulsionChance = 0.35f,
@@ -94,8 +93,9 @@ namespace PLATE.Tests
             Pool = pool,
             Velocity = velocity,
             OrganBleedMlSec = 80f,
+            SpleenHilumMlSec = 17.5f,
             SpleenBleedShare = 0.15f,
-            AortaBleedShare = 1f,
+            AortaBleedMlSec = 85f,
             ToEmptyMl = 2500f,
         };
 
@@ -174,6 +174,7 @@ namespace PLATE.Tests
             Assert.Equal(OrganZone.Liver, d.Organ);
             var bleed = Assert.Single(d.Bleeds);
             Assert.Equal(80f, bleed.ExtraMlSec, 3);
+            Assert.Equal(PLATE.Client.Blood.WoundClass.Parenchyma, bleed.Class);
             Assert.False(bleed.External);
             Assert.True(d.NoLag);
         }
@@ -234,12 +235,12 @@ namespace PLATE.Tests
             var spleen = Decide(new Memory(roll: 0f), Options(),
                 Through(OrganZone.Spleen, EBodyPart.Stomach, 1.8f, tcRadius: 60f));
             Assert.False(spleen.Lethal);
-            Assert.Equal(80f, Assert.Single(spleen.Bleeds).ExtraMlSec, 3);
+            Assert.Equal(17.5f, Assert.Single(spleen.Bleeds).ExtraMlSec, 3);
 
             // not avulsed, the spleen bleeds at its share
             var held = Decide(new Memory(roll: 0.99f), Options(),
                 Through(OrganZone.Spleen, EBodyPart.Stomach, 1.8f, tcRadius: 60f));
-            Assert.Equal(80f * 0.15f, Assert.Single(held.Bleeds).ExtraMlSec, 3);
+            Assert.Equal(17.5f * 0.15f, Assert.Single(held.Bleeds).ExtraMlSec, 3);
         }
 
         [Fact]
@@ -261,6 +262,37 @@ namespace PLATE.Tests
         }
 
         /// <summary>
+        /// The ledger shows an organ the channel struck apart from one only the temporary
+        /// cavity reached: a run through, a geometric death and an opened vessel are direct;
+        /// a multiplier by overlap and an arrest beside the heart are not.
+        /// </summary>
+        [Fact]
+        public void An_organ_is_direct_only_when_the_channel_struck_it()
+        {
+            var through = Decide(new Memory(), Options(EBodyPart.Stomach, velocity: 360f),
+                Through(OrganZone.Liver, EBodyPart.Stomach, 1.8f, tcRadius: 20f));
+            Assert.Equal(OrganZone.Liver, through.Organ);
+            Assert.True(through.OrganDirect);
+
+            var heart = Decide(new Memory(), Options(EBodyPart.Chest), Through(OrganZone.Heart, EBodyPart.Chest));
+            Assert.True(heart.OrganDirect);
+
+            var grazed = Decide(new Memory(roll: 0.99f), Options(EBodyPart.Chest, velocity: 900f),
+                Grazed(OrganZone.Heart, EBodyPart.Chest, 0.5f, 1.9f));
+            Assert.Equal(OrganZone.Heart, grazed.Organ);
+            Assert.False(grazed.OrganDirect);
+
+            var arrest = Decide(new Memory(roll: 0f), Options(EBodyPart.Chest, velocity: 900f),
+                Grazed(OrganZone.Heart, EBodyPart.Chest, 0.5f, 1.9f));
+            Assert.Equal(LethalCause.Arrest, arrest.Cause);
+            Assert.Equal(OrganZone.Heart, arrest.Organ);
+            Assert.False(arrest.OrganDirect);
+
+            var aorta = Decide(new Memory(), Options(EBodyPart.Chest), Through(OrganZone.Aorta, EBodyPart.Chest));
+            Assert.True(aorta.OrganDirect);
+        }
+
+        /// <summary>
         /// The lumbar spine crossed: the legs are paralysed, once per shot, and nothing
         /// kills. There is no fracture to decide — the decision has no such answer at
         /// all, because the bone broken here is the spine, and a fracture comes only from
@@ -270,15 +302,15 @@ namespace PLATE.Tests
         public void The_lumbar_spine_paralyses_once_per_shot_and_never_kills()
         {
             var memory = new Memory();
-            var first = Decide(memory, Options(), Through(OrganZone.Lumbar, EBodyPart.Stomach, 2.3f));
+            var first = Decide(memory, Options(), Through(OrganZone.Lumbar, EBodyPart.Stomach));
             Assert.False(first.Lethal);
             Assert.True(first.Paralyse);
             Assert.True(first.NoLag);
-            Assert.Equal(2.3f, first.Multiplier, 3);
+            Assert.Equal(1f, first.Multiplier, 3);
             Assert.Contains(first.Log, l => l.EndsWith("lumbar spine crossed: paralysed"));
             Assert.Empty(first.Bleeds);
 
-            var again = Decide(memory, Options(), Through(OrganZone.Lumbar, EBodyPart.Stomach, 2.3f));
+            var again = Decide(memory, Options(), Through(OrganZone.Lumbar, EBodyPart.Stomach));
             Assert.False(again.Paralyse);
 
             Assert.Equal(0, typeof(CriticalZoneDecision).GetFields()
@@ -286,12 +318,12 @@ namespace PLATE.Tests
         }
 
         [Fact]
-        public void With_paralysis_off_the_lumbar_spine_is_only_its_severity()
+        public void With_paralysis_off_the_lumbar_spine_costs_the_wound_alone()
         {
             var d = Decide(new Memory(), Options(paralysis: false),
-                Through(OrganZone.Lumbar, EBodyPart.Stomach, 2.3f));
+                Through(OrganZone.Lumbar, EBodyPart.Stomach));
             Assert.False(d.Paralyse);
-            Assert.Equal(2.3f, d.Multiplier, 3);
+            Assert.Equal(1f, d.Multiplier, 3);
             Assert.Contains(d.Log, l => l.EndsWith("paralysis off for this target"));
         }
 
@@ -326,7 +358,9 @@ namespace PLATE.Tests
 
             Assert.False(d.Lethal);
             Assert.Equal(1f, d.Multiplier);
-            Assert.Equal(80f, Assert.Single(d.Bleeds).ExtraMlSec, 3);
+            var bleed = Assert.Single(d.Bleeds);
+            Assert.Equal(85f, bleed.ExtraMlSec, 3); // the cardiac output, not a share of the liver
+            Assert.Equal(PLATE.Client.Blood.WoundClass.Vessel, bleed.Class);
             Assert.Equal(OrganZone.Aorta, d.Organ);
         }
 

@@ -30,7 +30,7 @@ namespace PLATE.Client.Patches
 
             harmony.Patch(target,
                 transpiler: new HarmonyMethod(typeof(GrenadePatches), nameof(ExplosionTranspiler)));
-            Plugin.Log.LogInfo("[PLATE] Grenade fragment range patch applied");
+            Plugin.Verbose("[PLATE] Grenade fragment range patch applied");
         }
 
         private static IEnumerable<CodeInstruction> ExplosionTranspiler(

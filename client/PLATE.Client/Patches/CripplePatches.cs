@@ -54,6 +54,20 @@ namespace PLATE.Client.Patches
                     Plugin.Log.LogError("[PLATE] Paralysis: MovementContext.CanStandAt not found, " +
                                         "a paralysed player can stand up");
                 }
+
+                // paralysis: the body goes down wherever it stands
+                var canProne = PatchTargets.Movement_CanProne;
+                if (canProne != null)
+                {
+                    harmony.Patch(canProne,
+                        prefix: new HarmonyMethod(typeof(CripplePatches), nameof(CanPronePrefix)));
+                    PatchStats.MarkApplied(canProne, nameof(CanPronePrefix));
+                }
+                else
+                {
+                    Plugin.Log.LogError("[PLATE] Paralysis: MovementContext.CanProne not found, " +
+                                        "a paralysed bot by a wall stays on its feet");
+                }
             }
             catch (Exception ex)
             {
@@ -107,6 +121,27 @@ namespace PLATE.Client.Patches
 
             PatchStats.Hit(nameof(CanStandAtPrefix));
             __result = false;
+            return false;
+        }
+
+        /// <summary>
+        /// A paralysed body may go prone anywhere. The game's question is whether a man
+        /// could choose to lie down here — not sprinting-disabled, not healing, level
+        /// ground, room for his length ahead and behind — and a bot in cover by a wall
+        /// answers no to the last of them; the prone setter then drops the request without
+        /// a word, and the paralysed bot went on standing.
+        /// Legs that are gone do not ask: the body folds where it is, against the wall if
+        /// need be.
+        /// </summary>
+        private static bool CanPronePrefix(MovementContext __instance, ref bool __result)
+        {
+            if (!CrippleSystem.Paralysed.Contains(__instance))
+            {
+                return true;
+            }
+
+            PatchStats.Hit(nameof(CanPronePrefix));
+            __result = true;
             return false;
         }
 

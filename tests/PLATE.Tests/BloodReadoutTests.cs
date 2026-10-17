@@ -43,6 +43,31 @@ namespace PLATE.Tests
             Assert.Equal("T2", lines.Tag);
         }
 
+        /// <summary>Litres to the hundredth: three digits, as the Health tab's field holds.</summary>
+        [Fact]
+        public void Litres_read_to_the_hundredth()
+        {
+            var lines = BloodReadout.Build(4500f, 5985f, 2, 0f, Tier2(),
+                new BloodReadout.Format { Units = BloodUnits.Liters, Range = BloodRange.FullVolume });
+
+            Assert.Equal("4.50", lines.Volume);
+            Assert.Equal("5.99 L", lines.Capacity);
+        }
+
+        /// <summary>A midpoint rounds up on whole centilitres, not down to the float below it.</summary>
+        [Theory]
+        [InlineData(5985f, "5.99")]
+        [InlineData(2993f, "2.99")]
+        [InlineData(450f, "0.45")]
+        [InlineData(4f, "0.00")]
+        [InlineData(5f, "0.01")]
+        [InlineData(-10f, "0.00")]
+        [InlineData(float.NaN, "0.00")]
+        public void Millilitres_print_as_litres(float ml, string expected)
+        {
+            Assert.Equal(expected, BloodReadout.Liters(ml));
+        }
+
         /// <summary>A share is already out of something, so there is no capacity to print.</summary>
         [Fact]
         public void A_percentage_carries_no_capacity()
@@ -267,6 +292,44 @@ namespace PLATE.Tests
                     new[] { 0f, 0f, 0f, 0f, 0f, 0f, 0f });
 
                 Assert.Equal(new[] { "Chest -1235 ml (ext 1235)" }, lines.ToArray());
+            }
+            finally
+            {
+                Thread.CurrentThread.CurrentCulture = previous;
+            }
+        }
+
+        [Fact]
+        public void The_pressure_reads_in_percent_out_of_a_hundred_and_warns_under_the_shock_line()
+        {
+            var held = BloodReadout.Build(4500f, 5985f, 1, 0f, Tier2(), Ml(), 0.951f, 0.484f);
+            Assert.Equal("95", held.Pressure);
+            Assert.Equal("100", held.PressureMax);
+            Assert.False(held.Shock);
+
+            var shock = BloodReadout.Build(3800f, 5985f, 2, 3f, Tier2(), Ml(), 0.44f, 0.484f);
+            Assert.Equal("44", shock.Pressure);
+            Assert.True(shock.Shock);
+        }
+
+        [Fact]
+        public void Without_a_pressure_there_is_no_pressure_line()
+        {
+            var lines = BloodReadout.Build(4500f, 5000f, 2, 0f, Tier2(), Ml());
+            Assert.Equal(string.Empty, lines.Pressure);
+            Assert.Equal(string.Empty, lines.PressureMax);
+            Assert.False(lines.Shock);
+        }
+
+        [Fact]
+        public void The_pressure_prints_the_same_on_a_comma_decimal_locale()
+        {
+            var previous = Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                Thread.CurrentThread.CurrentCulture = new CultureInfo("ru-RU");
+                Assert.Equal("103",
+                    BloodReadout.Build(4500f, 5000f, 0, 0f, Tier2(), Ml(), 1.034f, 0.484f).Pressure);
             }
             finally
             {

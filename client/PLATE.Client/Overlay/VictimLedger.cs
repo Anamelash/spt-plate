@@ -84,6 +84,31 @@ namespace PLATE.Client.Overlay
             /// hit; None otherwise.</summary>
             public OrganZone Organ;
 
+            /// <summary>The channel itself struck <see cref="Organ"/>; false when only the
+            /// temporary cavity reached it.</summary>
+            public bool OrganDirect;
+
+            /// <summary>
+            /// When the hit happened and its result was worked out, game seconds — the
+            /// record's <c>created_at</c>. The list is in the order of these.
+            /// </summary>
+            public float CreatedAt = float.NaN;
+
+            /// <summary>
+            /// When that result was applied to the body's health — the record's
+            /// <c>effective_at</c>, its posting: the hit itself for an ordinary one, the last
+            /// delivery for one the damage lag delayed (docs/MODEL.md, "Stopping power
+            /// latency"), the last tick for a run of healing. NaN while none of it has
+            /// landed. The screen orders by these: two hits on one part took the part's
+            /// health in this order, and the one that landed after the part was gone took
+            /// nothing.
+            /// </summary>
+            public float EffectiveAt = float.NaN;
+
+            /// <summary>Health given back to the part — a record of healing
+            /// (<see cref="IsHeal"/>), never a hit's.</summary>
+            public float HealedHp;
+
             /// <summary>Whether the blow to the torso cost the main stamina bar anything
             /// (being winded), and how much of it.</summary>
             public bool HasStamina;
@@ -103,6 +128,14 @@ namespace PLATE.Client.Overlay
             /// here when the victim dies never landed.
             /// </summary>
             public float PendingHp;
+
+            /// <summary>
+            /// A delayed hit none of whose health ever landed: the victim died first. The
+            /// wound and the blunt trauma it would have dealt stay in the record (the armour
+            /// was still pierced by a channel) but are not shown — the ledger shows what was
+            /// applied. See <see cref="Abandon"/>.
+            /// </summary>
+            public bool Undelivered;
 
             /// <summary>Whether the wound/BABT split is known for this hit.</summary>
             public bool HasBabt;
@@ -129,6 +162,19 @@ namespace PLATE.Client.Overlay
 
             /// <summary>Which projectile chain this was, as the event journal names it.</summary>
             public string ChainId;
+
+            /// <summary>Projectiles the cartridge fires — above one for buckshot and
+            /// flechettes, whose pellets each arrive as a hit of their own. Zero when the
+            /// projectile was not seen arriving.</summary>
+            public int Pellets;
+
+            /// <summary>
+            /// The volley the pellet belongs to: the number of the volley's first record,
+            /// shared by every pellet of the same cartridge from the same shooter that
+            /// arrives within <see cref="VolleyWindow"/> of it; 0 for anything that is not a
+            /// pellet. The screen shows a volley on a part as one row.
+            /// </summary>
+            public int Volley;
 
             public string AggressorId;
 
@@ -167,6 +213,13 @@ namespace PLATE.Client.Overlay
 
             public float DeathCurMl;
             public float DeathMaxMl;
+
+            /// <summary>How the circulation killed — collapse, oxygen debt or the volume backstop.</summary>
+            public Blood.BloodDeath BloodDeath;
+
+            /// <summary>The volley pellets are being gathered into: its first record,
+            /// which supplies the cartridge, the shooter and the time the window opened.</summary>
+            public Hit OpenVolley;
 
             public Hit LethalHit
             {
@@ -209,8 +262,12 @@ namespace PLATE.Client.Overlay
         }
 
         /// <summary>
-        /// Records a hit. The oldest hits go first when the victim has more than
-        /// <paramref name="cap"/>; their numbers are not reused.
+        /// Records a hit. The body keeps every record of what brought it down: a record
+        /// that changed the body (<see cref="ChangedBody"/>) is never dropped. The cap
+        /// bounds only the records that changed nothing of it — a round into a limb
+        /// already shot away, a plate stopping round after round: when there are more
+        /// than <paramref name="cap"/> of those, the oldest go, the ones that left nothing
+        /// at all before the ones that at least cost the armour. Numbers are not reused.
         /// </summary>
         public static Hit Add(string victimId, Hit hit, int cap)
         {
@@ -221,16 +278,87 @@ namespace PLATE.Client.Overlay
 
             var v = GetOrAdd(victimId);
             hit.Seq = v.NextSeq++;
+            JoinVolley(v, hit);
             v.Hits.Add(hit);
+            Trim(v, Math.Max(1, cap));
+            return hit;
+        }
 
-            var limit = Math.Max(1, cap);
-            while (v.Hits.Count > limit)
+        /// <summary>
+        /// How long after a volley's first pellet the others of the same cartridge from the
+        /// same shooter still count as that volley, seconds. A shell's pellets leave the
+        /// muzzle together and arrive within a few milliseconds of each other at any range
+        /// a shotgun is used at; the next shell of the fastest semi-automatic shotgun comes
+        /// well over a tenth of a second later.
+        /// </summary>
+        internal const float VolleyWindow = 0.1f;
+
+        /// <summary>
+        /// A pellet joins the open volley when it is of the same cartridge, from the same
+        /// shooter, within <see cref="VolleyWindow"/> of the volley's first pellet; any
+        /// other pellet opens a volley of its own. What spills or carries on from a pellet
+        /// (overflow, a central wound) follows its source through the shot key, not here.
+        /// </summary>
+        private static void JoinVolley(Victim v, Hit hit)
+        {
+            hit.Volley = 0;
+            if (hit.Pellets <= 1 || hit.CentralOf > 0 || IsOverflow(hit) || IsHeal(hit))
             {
-                v.Hits.RemoveAt(0);
-                v.Dropped++;
+                return;
             }
 
-            return hit;
+            var open = v.OpenVolley;
+            if (open != null && open.SourceId == hit.SourceId && open.AggressorId == hit.AggressorId &&
+                hit.CreatedAt >= open.CreatedAt && hit.CreatedAt - open.CreatedAt <= VolleyWindow)
+            {
+                hit.Volley = open.Volley;
+                return;
+            }
+
+            hit.Volley = hit.Seq;
+            v.OpenVolley = hit;
+        }
+
+        private static void Trim(Victim v, int cap)
+        {
+            var idle = 0;
+            foreach (var h in v.Hits)
+            {
+                if (!ChangedBody(h))
+                {
+                    idle++;
+                }
+            }
+
+            while (idle > cap)
+            {
+                var at = v.Hits.FindIndex(h => !ChangedBody(h) && !TouchedArmour(h));
+                if (at < 0)
+                {
+                    at = v.Hits.FindIndex(h => !ChangedBody(h));
+                }
+
+                v.Hits.RemoveAt(at);
+                v.Dropped++;
+                idle--;
+            }
+        }
+
+        /// <summary>
+        /// What the hit did to the body, or will: health taken or still on its way (the
+        /// damage lag), a debuff, stamina, the death, health spilled into another part.
+        /// The newest record is still to be told its debuffs, but it is the newest, and
+        /// the oldest go first.
+        /// </summary>
+        internal static bool ChangedBody(Hit h)
+        {
+            return h.AppliedHp > 0f || h.PendingHp > 0f || h.Lethal || h.Effects != HitEffect.None ||
+                   (h.HasStamina && h.StaminaLoss > 0f) || h.OverflowOut || h.HealedHp > 0f;
+        }
+
+        private static bool TouchedArmour(Hit h)
+        {
+            return h.Blocked || h.ArmorLoss > 0f || (h.Armour != null && h.Armour.Count > 0);
         }
 
         /// <summary>
@@ -252,7 +380,7 @@ namespace PLATE.Client.Overlay
             var v = Get(victimId);
             for (var i = (v?.Hits.Count ?? 0) - 1; i >= 0; i--)
             {
-                if (!IsOverflow(v.Hits[i]))
+                if (!IsOverflow(v.Hits[i]) && !IsHeal(v.Hits[i]))
                 {
                     hit.CentralOf = v.Hits[i].Seq;
                     break;
@@ -279,6 +407,8 @@ namespace PLATE.Client.Overlay
             source.OverflowOut = true;
             return Add(victimId, new Hit
             {
+                CreatedAt = source.CreatedAt,
+                EffectiveAt = source.EffectiveAt,
                 Part = part,
                 Label = source.Label,
                 SourceId = source.SourceId,
@@ -300,6 +430,79 @@ namespace PLATE.Client.Overlay
         }
 
         internal const string OverflowType = "Overflow";
+
+        /// <summary>Whether a record is healing given back to a part rather than a hit.</summary>
+        public static bool IsHeal(Hit h)
+        {
+            return h?.TypeName == HealType;
+        }
+
+        internal const string HealType = "Heal";
+
+        /// <summary>Whether a hit on record took or is to take health from the part — what
+        /// keeps its hit icon on screen after the part was healed back to full.</summary>
+        public static bool HasDamage(string victimId, string part)
+        {
+            var v = Get(victimId);
+            return v != null && part != null &&
+                   v.Hits.Exists(h => h.Part == part && !IsHeal(h) && (h.AppliedHp > 0f || h.PendingHp > 0f));
+        }
+
+        /// <summary>
+        /// Records health given back to a part — a medkit, a stimulant, a regeneration tick,
+        /// surgery restoring a destroyed part. Only on a part that lost health to a hit on
+        /// record: the ledger is the story of the wounds, and healing is the part of it that
+        /// explains a part at full health beside the debuffs its hits left. A run of healing
+        /// is one record: when the part's latest record (by <see cref="Hit.EffectiveAt"/>)
+        /// is healing, this is added to it and moves its <c>effective_at</c> on. The record
+        /// healed, or null when there was nothing to record.
+        /// </summary>
+        public static Hit AddHeal(string victimId, string part, float hp, float at, int cap)
+        {
+            var v = Get(victimId);
+            if (v == null || part == null || !(hp > 0f))
+            {
+                return null;
+            }
+
+            Hit latest = null;
+            var wounded = false;
+            foreach (var h in v.Hits)
+            {
+                if (h.Part != part)
+                {
+                    continue;
+                }
+
+                wounded |= !IsHeal(h) && h.AppliedHp > 0f;
+                if (!float.IsNaN(h.EffectiveAt) &&
+                    (latest == null || h.EffectiveAt >= latest.EffectiveAt))
+                {
+                    latest = h;
+                }
+            }
+
+            if (!wounded)
+            {
+                return null;
+            }
+
+            if (IsHeal(latest))
+            {
+                latest.HealedHp += hp;
+                latest.EffectiveAt = at;
+                return latest;
+            }
+
+            return Add(victimId, new Hit
+            {
+                Part = part,
+                TypeName = HealType,
+                HealedHp = hp,
+                CreatedAt = at,
+                EffectiveAt = at,
+            }, cap);
+        }
 
         /// <summary>
         /// Puts the debuffs one delivery caused on the records it left, numbered from
@@ -329,6 +532,35 @@ namespace PLATE.Client.Overlay
                 }
             }
 
+            return Attach(v, first, h => h.Seq >= fromSeq, placed, unplaced);
+        }
+
+        /// <summary>
+        /// The same for a delayed hit's health landing later (the damage lag): what the
+        /// landing caused — the part it destroyed, the bleeding that came with that — goes
+        /// on the record of its own part among the hit's (<paramref name="hitSeq"/>), the
+        /// row the landing was bound to (<paramref name="rowSeq"/>, a spill's) and the
+        /// spill rows the landing wrote (from <paramref name="fromSeq"/> on); otherwise on
+        /// the hit. The record that took anything, or null when the hit is not on record.
+        /// </summary>
+        public static Hit AttachDelivered(string victimId, int hitSeq, int rowSeq, int fromSeq,
+            List<LedgerEffects.Placed> placed)
+        {
+            var v = Get(victimId);
+            var first = Find(v, hitSeq);
+            if (first == null)
+            {
+                return null;
+            }
+
+            return Attach(v, first,
+                h => h.Seq == hitSeq || h.Seq == rowSeq || h.Seq >= fromSeq,
+                placed, HitEffect.None);
+        }
+
+        private static Hit Attach(Victim v, Hit first, Func<Hit, bool> ofDelivery,
+            List<LedgerEffects.Placed> placed, HitEffect unplaced)
+        {
             if (first == null)
             {
                 return null;
@@ -339,17 +571,20 @@ namespace PLATE.Client.Overlay
             {
                 foreach (var p in placed)
                 {
-                    var target = first;
-                    foreach (var h in v.Hits)
+                    var target = first.Part == p.Part ? first : null;
+                    if (target == null)
                     {
-                        if (h.Seq >= fromSeq && h.Part == p.Part)
+                        foreach (var h in v.Hits)
                         {
-                            target = h;
-                            break;
+                            if (ofDelivery(h) && h.Part == p.Part)
+                            {
+                                target = h;
+                                break;
+                            }
                         }
                     }
 
-                    target.Effects |= p.Effect;
+                    (target ?? first).Effects |= p.Effect;
                 }
             }
 
@@ -363,13 +598,22 @@ namespace PLATE.Client.Overlay
         public static bool MarkLethal(string victimId)
         {
             if (victimId == null || !Victims.TryGetValue(victimId, out var v) ||
-                v.Hits.Count == 0 || v.Exsanguinated || v.LethalHit != null)
+                v.Exsanguinated || v.LethalHit != null)
             {
                 return false;
             }
 
-            v.Hits[v.Hits.Count - 1].Lethal = true;
-            return true;
+            // the last hit — healing recorded after it is not what killed
+            for (var i = v.Hits.Count - 1; i >= 0; i--)
+            {
+                if (!IsHeal(v.Hits[i]))
+                {
+                    v.Hits[i].Lethal = true;
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -404,7 +648,8 @@ namespace PLATE.Client.Overlay
         /// record left "pending" for ever is what the corpse tab showed as "0…".
         /// The record, or null when it is no longer on record.
         /// </summary>
-        public static Hit Deliver(string victimId, int seq, float hp, float? parked = null)
+        public static Hit Deliver(string victimId, int seq, float hp, float? parked = null,
+            float? at = null)
         {
             var hit = Find(Get(victimId), seq);
             if (hit == null || !(hp >= 0f))
@@ -412,22 +657,96 @@ namespace PLATE.Client.Overlay
                 return hit;
             }
 
+            if (at.HasValue)
+            {
+                hit.EffectiveAt = at.Value;
+            }
+
             hit.AppliedHp += hp;
             hit.PendingHp = Math.Max(0f, hit.PendingHp - Math.Max(hp, parked ?? hp));
             return hit;
         }
 
+        /// <summary>What became of a record whose delayed health will not land.</summary>
+        internal enum Abandoned
+        {
+            /// <summary>No such record (never written, or capped off).</summary>
+            None,
+
+            /// <summary>Other parked health of it is still on its way.</summary>
+            StillPending,
+
+            /// <summary>Some of it landed earlier: the record stands as it is.</summary>
+            PartlyLanded,
+
+            /// <summary>Nothing of its health landed, but something else of it did — the
+            /// armour it went through, a stop, a debuff, the stamina: the record stays,
+            /// without the damage it never dealt.</summary>
+            Kept,
+
+            /// <summary>Nothing of it ever reached the body: the record is gone.</summary>
+            Removed,
+        }
+
         /// <summary>
         /// A delayed hit's health that will not land after all (the victim died first, the
-        /// raid ended): no longer pending. What it would have cost stays visible in RawHp.
+        /// raid ended). The ledger is what was applied, so what did not land is not in it:
+        /// once nothing of the record is pending and nothing of its health landed, it is
+        /// <see cref="Hit.Undelivered"/> — and gone altogether when the hit left nothing
+        /// else either. A spill row removed this way takes its mark off its source.
+        /// <paramref name="parked"/> is the amount given up; all of it when omitted.
         /// </summary>
-        public static void Abandon(string victimId, int seq)
+        public static Abandoned Abandon(string victimId, int seq, float? parked = null)
         {
-            var hit = Find(Get(victimId), seq);
-            if (hit != null)
+            var v = Get(victimId);
+            var hit = Find(v, seq);
+            if (hit == null)
             {
-                hit.PendingHp = 0f;
+                return Abandoned.None;
             }
+
+            hit.PendingHp = parked.HasValue ? Math.Max(0f, hit.PendingHp - parked.Value) : 0f;
+            if (hit.PendingHp > 0f)
+            {
+                return Abandoned.StillPending;
+            }
+
+            if (hit.AppliedHp > 0f)
+            {
+                return Abandoned.PartlyLanded;
+            }
+
+            hit.Undelivered = true;
+            if (!LeftNothing(hit))
+            {
+                return Abandoned.Kept;
+            }
+
+            v.Hits.Remove(hit);
+            if (IsOverflow(hit))
+            {
+                var source = Find(v, hit.CentralOf);
+                if (source != null && !v.Hits.Exists(h => IsOverflow(h) && h.CentralOf == source.Seq))
+                {
+                    source.OverflowOut = false;
+
+                    // the source gave up its own health first and was kept for the spill
+                    // still on its way; with that gone too, it left nothing
+                    if (source.Undelivered && source.PendingHp <= 0f && LeftNothing(source))
+                    {
+                        v.Hits.Remove(source);
+                    }
+                }
+            }
+
+            return Abandoned.Removed;
+        }
+
+        /// <summary>Nothing of the hit reached anything: no health, no armour met, no stop,
+        /// no debuff, no stamina, no death.</summary>
+        private static bool LeftNothing(Hit h)
+        {
+            return !ChangedBody(h) && !TouchedArmour(h);
         }
 
         private static Hit Find(Victim v, int seq)
@@ -451,9 +770,11 @@ namespace PLATE.Client.Overlay
         /// <summary>
         /// Died of blood loss: no hit killed, so none is marked, and the volume at the
         /// moment of death is kept instead. A victim nobody shot can bleed out too (a
-        /// blast, a fall), so this creates the record if there was none.
+        /// blast, a fall), so this creates the record if there was none. The cause says
+        /// which death of the circulation it was.
         /// </summary>
-        public static void MarkExsanguination(string victimId, float curMl, float maxMl)
+        public static void MarkExsanguination(string victimId, float curMl, float maxMl,
+            Blood.BloodDeath cause = Blood.BloodDeath.Volume)
         {
             if (victimId == null)
             {
@@ -469,6 +790,7 @@ namespace PLATE.Client.Overlay
             v.Exsanguinated = true;
             v.DeathCurMl = curMl;
             v.DeathMaxMl = maxMl;
+            v.BloodDeath = cause;
         }
 
         public static Victim Get(string victimId)
@@ -495,6 +817,12 @@ namespace PLATE.Client.Overlay
         public static string Line(Hit h)
         {
             var sb = new StringBuilder();
+            if (IsHeal(h))
+            {
+                return sb.Append('#').Append(Num(h.Seq)).Append(" heal: +")
+                    .Append(Dec(h.HealedHp)).Append(" HP").ToString();
+            }
+
             sb.Append('#').Append(Num(h.Seq)).Append(' ')
                 .Append(string.IsNullOrEmpty(h.Label) ? "?" : h.Label)
                 .Append(": ").Append(Loss(h.AppliedHp)).Append(" HP (raw ")
@@ -503,6 +831,18 @@ namespace PLATE.Client.Overlay
             if (h.PendingHp > 0f)
             {
                 sb.Append(" LAG ").Append(Dec(h.PendingHp));
+            }
+
+            if (h.Undelivered)
+            {
+                sb.Append(" UNDELIVERED");
+            }
+
+            // effective_at, where it is not created_at: the health landed later than the hit
+            if (!float.IsNaN(h.CreatedAt) && !float.IsNaN(h.EffectiveAt) && h.EffectiveAt != h.CreatedAt)
+            {
+                sb.Append(" landed +").Append((h.EffectiveAt - h.CreatedAt)
+                    .ToString("0.00", CultureInfo.InvariantCulture)).Append("s");
             }
 
             if (h.Blocked)
@@ -562,11 +902,17 @@ namespace PLATE.Client.Overlay
                 return lines;
             }
 
-            if (v.Hits.Count > 0)
+            var hits = v.Hits.FindAll(h => !IsHeal(h));
+            if (hits.Count > 0)
             {
-                float hp = 0f, babt = 0f, armor = 0f;
+                float hp = 0f, babt = 0f, armor = 0f, healed = 0f;
                 var blocked = 0;
                 foreach (var h in v.Hits)
+                {
+                    healed += h.HealedHp;
+                }
+
+                foreach (var h in hits)
                 {
                     hp += h.AppliedHp;
                     armor += h.ArmorLoss;
@@ -582,8 +928,13 @@ namespace PLATE.Client.Overlay
                 }
 
                 var sb = new StringBuilder();
-                sb.Append(Num(v.Hits.Count)).Append(v.Hits.Count == 1 ? " hit" : " hits")
+                sb.Append(Num(hits.Count)).Append(hits.Count == 1 ? " hit" : " hits")
                     .Append(" | ").Append(Loss(hp)).Append(" HP");
+                if (healed > 0f)
+                {
+                    sb.Append(" | healed +").Append(Dec(healed)).Append(" HP");
+                }
+
                 if (blocked > 0)
                 {
                     sb.Append(" | ").Append(Num(blocked)).Append(" blocked");
@@ -618,7 +969,10 @@ namespace PLATE.Client.Overlay
             }
             else if (v.Exsanguinated)
             {
-                lines.Add("Bled out at " + Whole(v.DeathCurMl) + "/" + Whole(v.DeathMaxMl) + " ml");
+                lines.Add("Bled out at " + Whole(v.DeathCurMl) + "/" + Whole(v.DeathMaxMl) + " ml" +
+                          (v.BloodDeath == Blood.BloodDeath.Volume
+                              ? ""
+                              : " (" + v.BloodDeath + ")"));
             }
 
             return lines;
@@ -628,6 +982,40 @@ namespace PLATE.Client.Overlay
         public static void Clear()
         {
             Victims.Clear();
+        }
+
+        /// <summary>
+        /// Raid end: the victims named stay — the after-raid kill list shows them — and
+        /// everyone else goes. What stays is not touched. The rest goes at the next raid's
+        /// start (<see cref="Clear"/>).
+        /// </summary>
+        public static void Retain(IEnumerable<string> victimIds)
+        {
+            var keep = new HashSet<string>();
+            if (victimIds != null)
+            {
+                foreach (var id in victimIds)
+                {
+                    if (id != null)
+                    {
+                        keep.Add(id);
+                    }
+                }
+            }
+
+            var drop = new List<string>();
+            foreach (var id in Victims.Keys)
+            {
+                if (!keep.Contains(id))
+                {
+                    drop.Add(id);
+                }
+            }
+
+            foreach (var id in drop)
+            {
+                Victims.Remove(id);
+            }
         }
 
         private static Victim GetOrAdd(string victimId)

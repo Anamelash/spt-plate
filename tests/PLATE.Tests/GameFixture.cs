@@ -148,6 +148,7 @@ namespace PLATE.Tests
             // prepared raw first, so the test accepts only what fails without a patch
             TestHostLimitations.CaptureLedgerUiEvidence();
             HealthTabExtrasPatches.Apply(harmony);
+            KillListPatches.Apply(harmony);
 
             _applied = harmony;
             return harmony;

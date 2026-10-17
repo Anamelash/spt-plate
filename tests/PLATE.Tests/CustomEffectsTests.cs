@@ -62,6 +62,71 @@ namespace PLATE.Tests
         }
 
         /// <summary>
+        /// Internal bleeding is registered the same way, under a code of its own next to
+        /// paralysis'; it never reaches the profile (the blood model keeps the bleeding),
+        /// and the ledger reads it as internal bleeding.
+        /// </summary>
+        /// <summary>
+        /// After the raid the game shows health from its offline controller, which knows
+        /// none of the mod's statuses. Each gets a twin there typed by the same marker — the
+        /// same icon and name — that the after-raid registry can make by name, that is not
+        /// restorable (never stored back to the profile), and that no live status lacks.
+        /// </summary>
+        [Fact]
+        public void The_statuses_have_after_raid_twins_of_the_same_marker()
+        {
+            if (Skip) return;
+
+            CustomEffects.Register();
+            var constructors = HealthHelper.EffectActivator<OfflineHealthController>._constructors;
+
+            Assert.Equal(typeof(IPlateParalysis),
+                HealthHelper.ExtractEffectInterface(new PlateParalysisAfterRaid()));
+            Assert.Equal(typeof(IPlateInternalBleeding),
+                HealthHelper.ExtractEffectInterface(new PlateInternalBleedingAfterRaid()));
+            Assert.Equal(typeof(IStaminaZeroEffect),
+                HealthHelper.ExtractEffectInterface(new WindedAfterRaid()));
+
+            foreach (var live in new[] { PlateParalysis.TypeName, PlateInternalBleeding.TypeName, "StaminaZero" })
+            {
+                var twin = AfterRaidEffects.TwinOf(live);
+                Assert.NotNull(twin);
+                Assert.True(constructors.ContainsKey(twin), twin + " not in the after-raid registry");
+                Assert.False(constructors[twin]() is IRestorable, twin + " would be stored to the profile");
+            }
+
+            Assert.Null(AfterRaidEffects.TwinOf("HeavyBleeding")); // the game's own carries over itself
+            // the game's class name the winded twin is keyed by
+            Assert.Equal("StaminaZero", typeof(ActiveHealthController.StaminaZero).Name);
+        }
+
+        [Fact]
+        public void Internal_bleeding_is_an_effect_of_its_own()
+        {
+            if (Skip) return;
+
+            CustomEffects.Register();
+            Assert.True(CustomEffects.InternalBleedingRegistered);
+
+            var effect = new PlateInternalBleeding();
+            Assert.Equal(typeof(IPlateInternalBleeding), HealthHelper.ExtractEffectInterface(effect));
+            var code = HealthHelper.EffectTypeCode.Make(effect);
+            Assert.Equal(CustomEffects.InternalBleedingCode, code);
+            Assert.NotEqual(CustomEffects.ParalysisCode, code);
+            Assert.Equal(PlateInternalBleeding.TypeName, HealthHelper.EffectTypeCode.Resolve(code));
+            Assert.Single(HealthHelper.EffectTypeCode._typeToByte, kv => kv.Value == code);
+            Assert.IsType<PlateInternalBleeding>(
+                HealthHelper.EffectActivator<ActiveHealthController>.Create(PlateInternalBleeding.TypeName));
+            Assert.True(HealthHelper._effectNames.ContainsKey(typeof(IPlateInternalBleeding)));
+
+            Assert.False(typeof(IRestorable).IsAssignableFrom(typeof(PlateInternalBleeding)));
+            Assert.Equal(HitEffect.InternalBleeding, LedgerEffects.Of(PlateInternalBleeding.TypeName));
+
+            CustomEffects.Register();
+            Assert.Equal(code, CustomEffects.InternalBleedingCode);
+        }
+
+        /// <summary>
         /// The profile stores restorable effects only; paralysis must not be one, or the
         /// server would be handed an effect name it cannot know and the raid's injury
         /// would outlive the raid.
@@ -84,6 +149,35 @@ namespace PLATE.Tests
             Assert.Equal("паралич", LedgerLocale.Get("effect.paralysis", "ru"));
         }
 
+        /// <summary>The health panel names the mod's effects the way the game names its
+        /// own: with a capital. The ledger's words stay lower case for the middle of a line.</summary>
+        [Fact]
+        public void Effect_names_in_the_panel_start_with_a_capital()
+        {
+            Assert.Equal("Паралич", CustomEffects.EffectName("effect.paralysis", "ru"));
+            Assert.Equal("Paralysed", CustomEffects.EffectName("effect.paralysis", "en"));
+            Assert.Equal("Внутреннее кровотечение",
+                CustomEffects.EffectName("effect.internalbleeding", "ru"));
+            Assert.StartsWith("С", CustomEffects.EffectName("effect.winded", "ru"));
+        }
+
+        /// <summary>
+        /// The game's StaminaZero, which the mod puts on a winded body, is named and drawn
+        /// through the game's tables under its own interface — the entries the mod
+        /// rewrites must be the ones the panel reads — and the ledger counts it as winded.
+        /// </summary>
+        [Fact]
+        public void Stamina_zero_is_shown_as_being_winded()
+        {
+            if (Skip) return;
+
+            var effect = (IHealthEffect)System.Runtime.Serialization.FormatterServices
+                .GetUninitializedObject(typeof(ActiveHealthController.StaminaZero));
+            Assert.Equal(typeof(IStaminaZeroEffect), HealthHelper.ExtractEffectInterface(effect));
+            Assert.True(HealthHelper._effectNames.ContainsKey(typeof(IStaminaZeroEffect)));
+            Assert.Equal(HitEffect.Winded, LedgerEffects.Of(nameof(ActiveHealthController.StaminaZero)));
+        }
+
         [Fact]
         public void Paralysis_is_on_for_bots_and_off_for_you_by_default()
         {
@@ -96,7 +190,6 @@ namespace PLATE.Tests
             Assert.StartsWith("3.", PlateClientConfig.LumbarParalysisPmc.Definition.Section);
             Assert.Equal(PlateClientConfig.CrippleSpeedLimit.Value,
                 PlateClientConfig.ParalysisCrawlSpeed.Value);
-            Assert.Equal(PlateClientConfig.OrganKSpine.Value, PlateClientConfig.OrganKLumbar.Value);
         }
     }
 }

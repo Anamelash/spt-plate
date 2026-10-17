@@ -25,6 +25,23 @@ namespace PLATE.Client.Patches
         /// <summary>Transfusion item tpl — kept in sync with PLATE.Server.TransfusionItem.</summary>
         public const string TransfusionTpl = "b100d0000000000000000001";
 
+        /// <summary>Perfotoran — the game's stimulant modelled on Perftoran, a perfluorocarbon
+        /// blood substitute: a hemostatic to the game, a volume to the body.</summary>
+        public const string PerfotoranTpl = "637b6251104668754b72f8f9";
+
+        /// <summary>Blood volume one use of this item puts back, ml; 0 for everything that
+        /// is not a volume.</summary>
+        private static float VolumeRestoredBy(EFT.InventoryLogic.Item item)
+        {
+            var tpl = item?.TemplateId.ToString();
+            if (tpl == TransfusionTpl)
+            {
+                return PlateClientConfig.TransfusionMlPerUse.Value;
+            }
+
+            return tpl == PerfotoranTpl ? PlateClientConfig.PerfotoranVolumeMl.Value : 0f;
+        }
+
         public static void Apply(Harmony harmony)
         {
             PatchSafe(harmony, PatchTargets.Bleeding_RegularUpdate, nameof(BleedingTickPostfix));
@@ -127,9 +144,10 @@ namespace PLATE.Client.Patches
 
         // --- 1. Drain from vanilla bleedings ---
 
-        /// <summary>Flow rate for a specific effect: rolled once on the first tick.</summary>
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object>
-            EffectRateCache = new System.Runtime.CompilerServices.ConditionalWeakTable<object, object>();
+        /// <summary>The wound behind a specific effect: its class and resting rate are decided
+        /// on the first tick, its clot (or its dying down) is stepped on every one.</summary>
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, WoundFlow>
+            EffectRateCache = new System.Runtime.CompilerServices.ConditionalWeakTable<object, WoundFlow>();
 
         private static void BleedingTickPostfix(ActiveHealthController.Bleeding __instance,
             float deltaTime)
@@ -154,11 +172,22 @@ namespace PLATE.Client.Patches
                     return;
                 }
 
-                if (!EffectRateCache.TryGetValue(__instance, out var boxed))
+                if (!EffectRateCache.TryGetValue(__instance, out var wound))
                 {
-                    boxed = ResolveRate(__instance, state, player);
-                    EffectRateCache.Add(__instance, boxed);
+                    wound = ResolveWound(__instance, state, player);
+                    EffectRateCache.Add(__instance, wound);
                 }
+
+                if (wound.Stopped)
+                {
+                    return; // died down; the tick takes the effect off
+                }
+
+                // the wound's own hemostasis at the pressure of the last circulation tick
+                var tuning = PlateBloodManager.HemostasisTuning();
+                var clot = Hemostasis.Step(wound, state.Pressure, deltaTime, tuning,
+                    state.Coagulopathic);
+                wound.Share = Hemostasis.Factor(wound, tuning, state.Coagulopathic);
 
                 // the region this bleed sits in: the wound collider if the shot that
                 // caused it is still remembered, otherwise what the body part says
@@ -166,9 +195,22 @@ namespace PLATE.Client.Patches
                     ? Ballistics.WoundBleeding.Region(mark.Collider)
                     : RegionOfPart(__instance.BodyPart);
 
-                PlateBloodManager.QueueExternalDrain(player,
-                    (float)boxed * PlateBloodManager.SelfLimit(state) * deltaTime, region,
-                    __instance.BodyPart);
+                var ml = wound.RateMlSec * wound.Share * deltaTime *
+                         Circulation.FlowFactor(state.Pressure,
+                             PlateClientConfig.WoundFlowExponent.Value);
+                wound.LostMl += ml;
+                PlateBloodManager.QueueExternalDrain(player, ml, region, __instance.BodyPart);
+
+                if (clot != ClotEvent.None)
+                {
+                    PlateBloodManager.LogClot(state, clot, __instance.BodyPart.ToString(),
+                        wound.Class == WoundClass.Ooze ? "light" : "heavy", wound);
+                }
+
+                if (wound.Stopped)
+                {
+                    state.StoppedBleeds.Add(__instance);
+                }
             }
             catch (Exception ex)
             {
@@ -176,17 +218,38 @@ namespace PLATE.Client.Patches
             }
         }
 
-        private static object ResolveRate(ActiveHealthController.Bleeding effect,
+        /// <summary>
+        /// The wound behind an effect, decided on its first tick. A light bleed is an ooze
+        /// whose stop time follows the damage of the last hit on its part (none on record —
+        /// the shortest); a heavy bleed is an opened vessel at its part's rate, or at the
+        /// femoral's when the hit's channel crossed the artery.
+        /// </summary>
+        private static WoundFlow ResolveWound(ActiveHealthController.Bleeding effect,
             Blood.BloodState state, EFT.Player player)
         {
+            var part = effect.BodyPart;
             var isHeavy = effect.GetType().Name == "HeavyBleeding";
             if (!isHeavy)
             {
-                return PlateClientConfig.BleedLight.Value;
+                var damage = state.LastHitDamage.TryGetValue(part, out var hp) ? hp : 0f;
+                return new WoundFlow
+                {
+                    Class = WoundClass.Ooze,
+                    RateMlSec = PlateClientConfig.BleedLight.Value,
+                    StopAfterSec = Hemostasis.OozeStopSeconds(damage,
+                        PlateBloodManager.HemostasisTuning()),
+                };
             }
 
-            var part = effect.BodyPart;
+            return new WoundFlow { Class = WoundClass.Vessel, RateMlSec = HeavyRate(part, state, player) };
+        }
 
+        /// <summary>The femoral's rate: its resting flow opened up.</summary>
+        internal static float FemoralRateMlSec =>
+            PlateClientConfig.FemoralRestingFlowMlSec.Value * PlateClientConfig.OpenVesselFlowGain.Value;
+
+        private static float HeavyRate(EBodyPart part, Blood.BloodState state, EFT.Player player)
+        {
             // the femoral or an iliac artery: the wound channel that opened this bleed
             // crossed the vessel's zone (OrganZones) — geometry decided it, there is no roll
             if (state.ArteryOpenedAt.TryGetValue(part, out var openedAt) &&
@@ -195,11 +258,11 @@ namespace PLATE.Client.Patches
                 var name = part == EBodyPart.Stomach ? "ILIAC ARTERY" : "FEMORAL ARTERY";
                 Overlay.HitFeed.PushPanel(
                     $"{Overlay.OverlayHud.NameOf(player)} {name} " +
-                    $"— {PlateClientConfig.FemoralBleedMlSec.Value:0} ml/s");
+                    $"— {FemoralRateMlSec:0} ml/s");
                 Overlay.HitFeed.PushFloat(player.ProfileId,
                     player.Position + UnityEngine.Vector3.up * 1.75f,
                     name, new UnityEngine.Color(1f, 0.1f, 0.1f));
-                return PlateClientConfig.FemoralBleedMlSec.Value;
+                return FemoralRateMlSec;
             }
 
             switch (part)
@@ -336,6 +399,9 @@ namespace PLATE.Client.Patches
                 }
 
                 var applied = __result > 0f ? __result : damage;
+
+                // the size of the wound, for how long the light bleed it opens takes to stop
+                state.LastHitDamage[bodyPart] = applied;
 
                 // fracture: P = P(bone hit | collider) * ramp over the bullet's energy
                 TryBoneFracture(__instance, bodyPart, damageInfo, applied);
@@ -976,7 +1042,8 @@ namespace PLATE.Client.Patches
         /// </summary>
         private static void TryTransfusionRestore(object controller, EFT.InventoryLogic.Item item)
         {
-            if (Off || item == null || item.TemplateId.ToString() != TransfusionTpl)
+            var restore = VolumeRestoredBy(item);
+            if (Off || restore <= 0f)
             {
                 return;
             }
@@ -988,8 +1055,6 @@ namespace PLATE.Client.Patches
                 {
                     return; // duplicate of the same use (overloads/DoMedEffect)
                 }
-
-                var restore = PlateClientConfig.TransfusionMlPerUse.Value;
 
                 if (controller is ActiveHealthController ahc)
                 {
@@ -1007,15 +1072,18 @@ namespace PLATE.Client.Patches
                     state.Cur = Mathf.Min(state.Max, state.Cur + restore);
 
                     // resource consumption: vanilla deducts food/drink itself (the Eat
-                    // event). Manual deduction is only needed for the MedKit class:
-                    var comp = item.GetItemComponent<EFT.InventoryLogic.MedKitComponent>();
+                    // event) and spends a stimulant whole. Manual deduction is only needed
+                    // for the blood bag, a MedKit-class item vanilla sees nothing to heal with:
+                    var bag = item.TemplateId.ToString() == TransfusionTpl;
+                    var comp = bag ? item.GetItemComponent<EFT.InventoryLogic.MedKitComponent>() : null;
                     if (comp != null)
                     {
                         comp.HpResource = Mathf.Max(0f, comp.HpResource - 1f);
                         BloodSync.PushItemUse(id);
                     }
 
-                    Overlay.HitFeed.PushPanel($"{Overlay.OverlayHud.NameOf(player)} TRANSFUSION " +
+                    Overlay.HitFeed.PushPanel($"{Overlay.OverlayHud.NameOf(player)} " +
+                                              $"{(bag ? "TRANSFUSION" : "BLOOD SUBSTITUTE")} " +
                                               $"+{restore:0} ml -> {state.Cur:0}/{state.Max:0}");
                     HealthTabPatch.Refresh(); // the Health tab may be open
                 }
@@ -1026,12 +1094,12 @@ namespace PLATE.Client.Patches
                     _lastTransfusionAt = Time.time;
 
                     var rec = BloodSync.GetCached();
-                    var max = rec?.Max ?? PlateClientConfig.BloodMaxMl.Value;
+                    var max = rec?.Max ?? PlateClientConfig.BloodVolumeMl;
                     var cur = rec?.Cur ?? max;
                     var newCur = Math.Min(max, cur + restore);
                     BloodSync.Push(newCur, max, false);
                     HealthTabPatch.Refresh(); // BP bar updates without reopening the tab
-                    Plugin.Log.LogInfo($"[PLATE] Transfusion out-of-raid: +{restore:0} ml " +
+                    Plugin.Verbose($"[PLATE] Transfusion out-of-raid: +{restore:0} ml " +
                                        $"-> {newCur:0}/{max:0}");
                 }
             }

@@ -85,6 +85,85 @@ namespace PLATE.Client
         public static ConfigEntry<bool> BallisticsEnabled;
         public static ConfigEntry<bool> BloodEnabled;
         public static ConfigEntry<bool> ObstacleEnabled;
+        public static ConfigEntry<bool> BotBehaviourEnabled;
+
+        // --- 9. Bot behaviour ---
+        public static ConfigEntry<bool> SelfPreservationPmc;
+        public static ConfigEntry<bool> SelfPreservationScav;
+        public static ConfigEntry<bool> ScenarioHideAndHeal;
+        public static ConfigEntry<bool> ScenarioProneAndHeal;
+        public static ConfigEntry<bool> ScenarioHemostaticFirst;
+        public static ConfigEntry<bool> ScenarioRunToExfil;
+        public static ConfigEntry<bool> ScenarioLastStand;
+        public static ConfigEntry<bool> ScenarioTiredOfThis;
+        public static ConfigEntry<float> TiredOfThisChance;
+        public static ConfigEntry<bool> ScenarioWindedCover;
+        public static ConfigEntry<bool> ScenarioDazed;
+        public static ConfigEntry<bool> ScenarioLimpingHolds;
+        public static ConfigEntry<bool> ScenarioSuppressed;
+        public static ConfigEntry<float> AwareMinSec;
+        public static ConfigEntry<float> AwareMaxSec;
+        public static ConfigEntry<float> BleedNoticeMlSec;
+        public static ConfigEntry<float> LethalHorizonSec;
+        public static ConfigEntry<float> ProneHorizonSec;
+        public static ConfigEntry<float> StimHorizonSec;
+        public static ConfigEntry<float> FightBackDistanceM;
+        public static ConfigEntry<float> CoverSearchRadiusM;
+        public static ConfigEntry<float> CoverMinThreatDistanceM;
+        public static ConfigEntry<float> HealCancelDamage;
+        public static ConfigEntry<float> WindedCrouchSeverity;
+        public static ConfigEntry<float> WindedProneSeverity;
+        public static ConfigEntry<float> NearCoverRadiusM;
+        public static ConfigEntry<float> WindedProneCoverBeyondM;
+        public static ConfigEntry<float> SuppressCoverRadiusM;
+        public static ConfigEntry<float> SuppressRepeatSec;
+        public static ConfigEntry<float> SuppressQuietSec;
+        public static ConfigEntry<float> SuppressMinMagazine;
+        public static ConfigEntry<float> ExfilReachM;
+        public static ConfigEntry<float> ExfilFightDistanceM;
+        public static ConfigEntry<float> ExfilFightSec;
+        public static ConfigEntry<float> WalkSpeedMps;
+        public static ConfigEntry<float> SprintSpeedMps;
+        public static ConfigEntry<float> TiredOfThisDistanceM;
+        public static ConfigEntry<float> DazedSec;
+        public static ConfigEntry<float> DazedAimRadiusM;
+        public static ConfigEntry<float> DazedSprayM;
+        public static ConfigEntry<float> DazedRetreatM;
+        public static ConfigEntry<bool> ArmedGrenadeDrops;
+        public static ConfigEntry<bool> ScenarioMedic;
+        public static ConfigEntry<bool> ScenarioFear;
+        public static ConfigEntry<bool> ScenarioWithdraw;
+        public static ConfigEntry<bool> ScenarioPanic;
+        public static ConfigEntry<bool> ScenarioSniper;
+        public static ConfigEntry<bool> ScenarioLeaveFallen;
+        public static ConfigEntry<bool> ScenarioBluntReflex;
+        public static ConfigEntry<float> FearDecaySec;
+        public static ConfigEntry<float> FearPerHit;
+        public static ConfigEntry<float> FearPerNearMiss;
+        public static ConfigEntry<float> FearPerFallen;
+        public static ConfigEntry<float> FearPerTier;
+        public static ConfigEntry<float> FearOutnumbered;
+        public static ConfigEntry<float> FearTemperPmc;
+        public static ConfigEntry<float> FearTemperScav;
+        public static ConfigEntry<float> FearTemperTimid;
+        public static ConfigEntry<float> FearTemperBold;
+        public static ConfigEntry<float> FearCautious;
+        public static ConfigEntry<float> FearWithdraw;
+        public static ConfigEntry<float> FearPanic;
+        public static ConfigEntry<float> PanicSec;
+        public static ConfigEntry<float> PanicCooldownSec;
+        public static ConfigEntry<float> WithdrawDistanceM;
+        public static ConfigEntry<float> EnemySeenRecentSec;
+        public static ConfigEntry<float> SniperCrawlAfterSec;
+        public static ConfigEntry<float> FallenRadiusM;
+        public static ConfigEntry<float> FallenRecentSec;
+        public static ConfigEntry<float> MedicRadiusM;
+        public static ConfigEntry<float> MedicEnemyClearM;
+        public static ConfigEntry<float> MedicReachM;
+        public static ConfigEntry<float> MedicGiveUpSec;
+        public static ConfigEntry<float> BluntReflexSeverity;
+        public static ConfigEntry<float> BluntReflexSec;
+        public static ConfigEntry<float> HelpRequestSec;
         public static ConfigEntry<bool> OverlayEnabled;
 
         // --- Ballistics ---
@@ -100,7 +179,6 @@ namespace PLATE.Client
         public static ConfigEntry<float> BabtBc2;
         public static ConfigEntry<float> BabtPlateauDamage;
         public static ConfigEntry<float> BabtMaxDamage;
-        public static ConfigEntry<float> BabtBodyMassKg;
         public static ConfigEntry<float> BabtWallCm;
         public static ConfigEntry<float> BabtEnergyScale;
         public static ConfigEntry<float> BabtInternalBleedRate;
@@ -133,7 +211,6 @@ namespace PLATE.Client
         public static ConfigEntry<float> OrganKHeart;
         public static ConfigEntry<float> OrganKLiver;
         public static ConfigEntry<float> OrganKSpine;
-        public static ConfigEntry<float> OrganKLumbar;
         public static ConfigEntry<float> OrganArrestChance;
         public static ConfigEntry<float> OrganAvulsionChance;
         public static ConfigEntry<float> OrganLiverRadiusMm;
@@ -170,7 +247,7 @@ namespace PLATE.Client
         public static ConfigEntry<float> OrganKSpleen;
         public static ConfigEntry<float> OrganSpleenRadiusMm;
         public static ConfigEntry<float> OrganSpleenBleedShare;
-        public static ConfigEntry<float> OrganAortaBleedShare;
+        public static ConfigEntry<float> OrganSplenicRestingFlowMlSec;
         public static ConfigEntry<float> FragEnergyShare;
         public static ConfigEntry<float> GrenadeFragmentRange;
         public static ConfigEntry<bool> FragmentsStoppedByArmor;
@@ -184,16 +261,50 @@ namespace PLATE.Client
         public static ConfigEntry<float> BlastInternalMlSec;
 
         // --- Blood & trauma ---
-        public static ConfigEntry<float> BloodMaxMl;
+        public static ConfigEntry<float> BodyMassKg;
+        public static ConfigEntry<float> BloodPerKgMl;
         public static ConfigEntry<float> BleedHeavyTorso;
         public static ConfigEntry<float> BleedHeavyLeg;
         public static ConfigEntry<float> BleedHeavyArm;
         public static ConfigEntry<float> BleedLight;
-        public static ConfigEntry<float> SelfLimitBeta;
         public static ConfigEntry<float> LegacyFemoralChance;
-        public static ConfigEntry<float> FemoralBleedMlSec;
+        public static ConfigEntry<float> FemoralRestingFlowMlSec;
         public static ConfigEntry<float> CardiacOutputMlSec;
         public static ConfigEntry<float> StomachDestroyedBleed;
+        // circulation (docs/MODEL.md, Blood and trauma → Circulation)
+        public static ConfigEntry<float> MapAtRestMmHg;
+        public static ConfigEntry<float> ShockLineMmHg;
+        public static ConfigEntry<float> CircStressedShare;
+        public static ConfigEntry<float> CircCollapseLoss;
+        public static ConfigEntry<float> CircReflexTimeSec;
+        public static ConfigEntry<float> CircVasoGain;
+        public static ConfigEntry<float> CircBaroSaturation;
+        public static ConfigEntry<float> CircCollapseMap;
+        public static ConfigEntry<float> CircCollapseTimeSec;
+        public static ConfigEntry<float> WoundFlowExponent;
+        public static ConfigEntry<float> OpenVesselFlowGain;
+        // hemostasis
+        public static ConfigEntry<float> OozeShortestStopSec;
+        public static ConfigEntry<float> OozeLongestStopSec;
+        public static ConfigEntry<float> OozeLongestAtHp;
+        public static ConfigEntry<float> OozeStoppedAt;
+        public static ConfigEntry<float> ClotPressure;
+        public static ConfigEntry<float> RebleedPressure;
+        public static ConfigEntry<float> ClotTimeSec;
+        public static ConfigEntry<float> ClotResidual;
+        public static ConfigEntry<float> CoagulopathyFactor;
+        public static ConfigEntry<float> CoagulopathyDebtShare;
+        // shock
+        public static ConfigEntry<float> RestingVo2MlKgMin;
+        public static ConfigEntry<float> CriticalDeliveryShare;
+        public static ConfigEntry<float> LethalOxygenDebtMlKg;
+        // retired in v26 by the circulation model
+        public static ConfigEntry<float> LegacyBloodMaxMl;
+        public static ConfigEntry<float> LegacySelfLimitBeta;
+        public static ConfigEntry<float> LegacyFemoralBleedMlSec;
+        public static ConfigEntry<float> LegacyCardiacOutputCap;
+        public static ConfigEntry<float> LegacyBabtBodyMassKg;
+        public static ConfigEntry<float> LegacyAortaBleedShare;
         // "Leg/Arm destroyed bleed" retired: a destroyed limb now opens a heavy external
         // bleed, whose rate comes from BleedHeavyLeg/BleedHeavyArm (or the femoral branch)
         public static ConfigEntry<DamageOverflowMode> OverflowMode;
@@ -223,11 +334,11 @@ namespace PLATE.Client
         public static ConfigEntry<float> WindedOnsetJ;
         public static ConfigEntry<float> WindedFullJ;
         public static ConfigEntry<float> WindedMaxLockSec;
-        public static ConfigEntry<bool> WindedDisorientEnabled;
-        public static ConfigEntry<float> WindedDisorientSec;
-        public static ConfigEntry<float> DisorientAimRadiusM;
-        public static ConfigEntry<float> DisorientSprayM;
-        public static ConfigEntry<float> DisorientRetreatM;
+        // retired in v25: the disorientation became the "Dazed" scenario of section 9
+        public static ConfigEntry<float> LegacyWindedDisorientSec;
+        public static ConfigEntry<float> LegacyDisorientAimRadiusM;
+        public static ConfigEntry<float> LegacyDisorientSprayM;
+        public static ConfigEntry<float> LegacyDisorientRetreatM;
         public static ConfigEntry<float> FractureFallDelay;
         public static ConfigEntry<float> FractureEnergyMin;
         public static ConfigEntry<float> FractureEnergyFull;
@@ -262,6 +373,9 @@ namespace PLATE.Client
         public static ConfigEntry<bool> Tier3MovementBan;
         public static ConfigEntry<float> ContusionTier3Strength;
         public static ConfigEntry<float> TransfusionMlPerUse;
+        public static ConfigEntry<bool> HemostaticStopsInternal;
+        public static ConfigEntry<float> HemostaticInternalResidual;
+        public static ConfigEntry<float> PerfotoranVolumeMl;
 
         // --- Overlay ---
         public static ConfigEntry<bool> OverlayFloatingText;
@@ -281,6 +395,7 @@ namespace PLATE.Client
         public static ConfigEntry<Overlay.LabelProjection> MarkerLabelProjection;
         public static ConfigEntry<bool> CorpseHealthTab;
         public static ConfigEntry<bool> LedgerDetails;
+        public static ConfigEntry<bool> LedgerLegend;
         public static ConfigEntry<int> LedgerMaxHits;
         public static ConfigEntry<bool> CorpseTabDiagnostics;
 
@@ -350,12 +465,19 @@ namespace PLATE.Client
         /// config that already reached 22 must not run 2 to 11 again, so the first
         /// migration after them is 23.
         /// </summary>
-        private const int CurrentConfigVersion = 24;
+        private const int CurrentConfigVersion = 28;
+
+        /// <summary>Blood volume of a full body, ml: the body mass times the blood per kilogram.</summary>
+        public static float BloodVolumeMl => BodyMassKg.Value * BloodPerKgMl.Value;
 
         /// <summary>Shown on a key that only exists to be read once by a migration.</summary>
         private const string RetiredNote =
             "Moved to \"7. Player Survivability\". Read once on update to carry your " +
             "value across; editing it now does nothing.";
+
+        private const string MovedToBehaviourNote =
+            "Moved to \"9. Bot behaviour\" as the Dazed scenario. Read once on update to " +
+            "carry your value across; editing it now does nothing.";
 
         // --- Armor material profiles ---
         public class MaterialProfile
@@ -446,6 +568,15 @@ namespace PLATE.Client
                 "projectile's state and the material. What each material is made of and " +
                 "how thick it is lives in obstacle-reference.jsonc next to the plugin. " +
                 "Off = vanilla behaviour, entirely.");
+            BotBehaviourEnabled = Bind(sMod, "Bot behaviour", true,
+                "Bots that value their life: one decision layer reads what the blood system " +
+                "knows about each bot — how fast it is bleeding, how long it has, whether " +
+                "anything in its pockets can stop it, whether its legs still carry it — and " +
+                "acts on it: injects a hemostatic, hides and treats the wound, lies down and " +
+                "treats it, runs for an exit, makes a last stand. Also takes cover when " +
+                "winded or shot at from nowhere. Scenarios and their numbers are in " +
+                "\"9. Bot behaviour\". Works under SAIN as well as with the vanilla AI. " +
+                "Requires a restart.");
 
             // ===== 2. Ballistics (regular) =====
             BabtEnabled = Bind(sBal, "BABT enabled", true,
@@ -459,6 +590,10 @@ namespace PLATE.Client
             FragRescale = Bind(sBal, "Fragment energy budget", true,
                 "Bullet fragments split a real share of the energy (total damage never " +
                 "exceeds the bullet's budget) instead of vanilla's bonus damage out of thin air.");
+            ArmedGrenadeDrops = Bind(sBal, "Armed grenade drops on death", true,
+                "Whoever dies holding a grenade ready to throw — pin out, lever held by the " +
+                "hand — drops it live: the hand lets the lever go and the fuse runs. The game " +
+                "makes such a grenade vanish with its holder. You and bots alike.");
             PhysDamageModel = Bind(sBal, "Physical damage model", true,
                 "Damage is a pure function of projectile physics at the moment of impact " +
                 "(mass, diameter, impact velocity, expansiveness) and of the path through " +
@@ -618,17 +753,15 @@ namespace PLATE.Client
                 new AcceptableValueRange<float>(0.1f, 10f), true);
             OrganKHeart = Bind(sBal, "Organ: heart severity", 2.8f,
                 "Damage multiplier for a cavity that reaches the heart and mediastinum, at " +
-                "full overlap. A channel straight through the heart does not use this — " +
+                "full overlap on the channel; less the farther the heart lies from it " +
+                "(1 - (d/r)^2, none at the cavity's wall). A channel straight through the " +
+                "heart does not use this — " +
                 "it is fatal.",
                 new AcceptableValueRange<float>(1f, 10f), true);
             OrganKLiver = Bind(sBal, "Organ: liver severity", 1.8f,
                 "Same for the liver. Applies in full to a channel through it that did not " +
-                "avulse it, and by overlap to one that only stretched it.",
-                new AcceptableValueRange<float>(1f, 10f), true);
-            OrganKLumbar = Bind(sBal, "Organ: lumbar severity", 2.3f,
-                "Damage multiplier for a channel through the lumbar spine, or a cavity " +
-                "that reached it — the same AIS rung as the cord above it; what crossing it " +
-                "also costs is the legs (Lumbar paralysis, section 3).",
+                "avulse it, and by overlap and distance from the channel to one that only " +
+                "stretched it.",
                 new AcceptableValueRange<float>(1f, 10f), true);
             OrganKSpine = Bind(sBal, "Organ: spinal cord severity", 2.3f,
                 "Same for the cord. Only for a cavity beside it — a channel through the " +
@@ -650,7 +783,7 @@ namespace PLATE.Client
                 new AcceptableValueRange<float>(10f, 200f), true);
             OrganKSpleen = Bind(sBal, "Organ: spleen severity", 1.8f,
                 "Damage multiplier for the spleen, as for the liver: in full for a channel " +
-                "through it, by overlap for a cavity that reached it. AIS 3-4, the same " +
+                "through it, by overlap and distance for a cavity that reached it. AIS 3-4, the same " +
                 "rung as the liver.",
                 new AcceptableValueRange<float>(1f, 10f), true);
             OrganSpleenRadiusMm = Bind(sBal, "Organ: spleen radius, mm", 60f,
@@ -658,22 +791,27 @@ namespace PLATE.Client
                 "hilum — the same roll as the liver's avulsion, but what it opens is a bleed " +
                 "at the full organ rate, not a death on the spot.",
                 new AcceptableValueRange<float>(10f, 200f), true);
+            OrganSplenicRestingFlowMlSec = Bind(sBal, "Organ: splenic artery resting flow, ml per s",
+                5f,
+                "Blood the splenic artery carries at rest (about 0.3 L/min, some 5% of the " +
+                "cardiac output). A torn hilum bleeds at this times the open vessel flow " +
+                "gain of section 3.",
+                new AcceptableValueRange<float>(0f, 30f), true);
             OrganSpleenBleedShare = Bind(sBal, "Organ: spleen bleed share", 0.15f,
-                "Bleed rate of an opened spleen as a share of the organ rate. The splenic " +
-                "artery carries about 5% of the cardiac output; opened, it runs at a few " +
-                "times that.",
+                "Bleed rate of an opened spleen as a share of what its torn hilum bleeds. " +
+                "A spleen torn at the hilum (the avulsion roll) bleeds at the full rate.",
                 new AcceptableValueRange<float>(0f, 1f), true);
-            OrganAortaBleedShare = Bind(sBal, "Organ: aorta bleed share", 1.0f,
-                "Bleed rate of an opened aorta as a share of the organ rate — the whole " +
-                "of it: an opened aorta is the cardiac output with nothing to stop it, " +
-                "class IV shock in about half a minute. Internal; no field treatment " +
-                "reaches it.",
-                new AcceptableValueRange<float>(0f, 2f), true);
-            OrganBleedMlSec = Bind(sBal, "Organ: internal bleed, ml per s", 80f,
-                "Bleed rate from an opened liver — the same rate a destroyed abdomen gets, " +
-                "and for the same reason: the vena cava. Internal, so no bandage, tourniquet " +
-                "or hemostatic reaches it. A cavity that only grazed the organ opens a share " +
-                "of this.",
+            // retired in v26: an opened aorta (and a cardiac wound) bleeds the cardiac
+            // output at rest — the share of the liver's rate it used to be is gone with
+            // the liver's rate itself
+            LegacyAortaBleedShare = BindRetired(sBal, "Organ: aorta bleed share", 1.0f,
+                new AcceptableValueRange<float>(0f, 2f));
+            OrganBleedMlSec = Bind(sBal, "Organ: internal bleed, ml per s", 3f,
+                "Bleed rate from an opened liver at resting pressure: grade V in swine bled " +
+                "about 90 ml/kg in the first hour without treatment (Holcomb), some 3 ml/s " +
+                "for a man. Internal, so no bandage or tourniquet reaches it; it falls with " +
+                "the pressure and clots when the pressure is low. A cavity that only grazed " +
+                "the organ opens a share of this.",
                 new AcceptableValueRange<float>(0f, 300f), true);
             BleedVesselsTorso = Bind(sBal, "Bleed vessels: torso, per mm²", 6e-5f,
                 "Major vessels per mm² of the plane a wound channel sweeps, in general " +
@@ -747,8 +885,9 @@ namespace PLATE.Client
             BabtMaxDamage = Bind(sBal, "BABT max damage", 40f,
                 "Simple body part damage at BC2+. Extended does not use this ceiling.",
                 new AcceptableValueRange<float>(5f, 120f), true);
-            BabtBodyMassKg = Bind(sBal, "BABT body mass, kg", 80f,
-                "W in the Sturdivan formula.", new AcceptableValueRange<float>(50f, 120f), true);
+            // retired in v26: Sturdivan's W reads the one body mass of section 3
+            LegacyBabtBodyMassKg = BindRetired(sBal, "BABT body mass, kg", 80f,
+                new AcceptableValueRange<float>(50f, 120f));
             BabtWallCm = Bind(sBal, "BABT body wall, cm", 3.5f,
                 "Estimated body-wall depth for BC effects (Simple mode).",
                 new AcceptableValueRange<float>(1f, 6f), true);
@@ -930,23 +1069,18 @@ namespace PLATE.Client
                 "Stamina restoration (legs and arms) is held for severity times this. " +
                 "Proportionally shorter for weaker blows.",
                 new AcceptableValueRange<float>(0f, 60f));
-            WindedDisorientEnabled = Bind(sBlood, "Winded disorientation", false,
-                "Bots: a blow at full winded severity disorients — the bot falls back " +
-                "from the shooter and, if it saw the shooter at that moment, fires " +
-                "blindly around where they stood until the effect ends.");
-            WindedDisorientSec = Bind(sBlood, "Winded disorientation, s", 3f,
-                "How long the disorientation lasts.",
-                new AcceptableValueRange<float>(0f, 15f));
-            DisorientAimRadiusM = Bind(sBlood, "Disorientation aim circle, m", 1f,
-                "Radius of the circle around the shooter's torso the mag-dump anchor " +
-                "is drawn on.",
-                new AcceptableValueRange<float>(0f, 5f), true);
-            DisorientSprayM = Bind(sBlood, "Disorientation spray, m", 0.5f,
-                "Scatter of the mag-dump around its anchor — the panic fan.",
-                new AcceptableValueRange<float>(0f, 3f), true);
-            DisorientRetreatM = Bind(sBlood, "Disorientation retreat, m", 6f,
-                "How far away from the shooter the disoriented bot tries to fall back.",
-                new AcceptableValueRange<float>(0f, 20f), true);
+            // the disorientation moved to section 9 as the "Dazed" scenario in v25; its
+            // numbers are read once from these pairs (the switch itself is not carried —
+            // the scenario follows the module, as every other one does)
+            BindRetired(sBlood, "Winded disorientation", false, desc: MovedToBehaviourNote);
+            LegacyWindedDisorientSec = BindRetired(sBlood, "Winded disorientation, s", 3f,
+                new AcceptableValueRange<float>(0f, 15f), MovedToBehaviourNote);
+            LegacyDisorientAimRadiusM = BindRetired(sBlood, "Disorientation aim circle, m", 1f,
+                new AcceptableValueRange<float>(0f, 5f), MovedToBehaviourNote);
+            LegacyDisorientSprayM = BindRetired(sBlood, "Disorientation spray, m", 0.5f,
+                new AcceptableValueRange<float>(0f, 3f), MovedToBehaviourNote);
+            LegacyDisorientRetreatM = BindRetired(sBlood, "Disorientation retreat, m", 6f,
+                new AcceptableValueRange<float>(0f, 20f), MovedToBehaviourNote);
             // not a player switch — it changes how a destroyed part behaves for everyone,
             // which is why it sits with the rest of the trauma rules rather than in 7.
             // The share defaults are vanilla's own numbers (globals HandsOverdamage 0.7,
@@ -1014,10 +1148,35 @@ namespace PLATE.Client
             TransfusionMlPerUse = Bind(sBlood, "Transfusion ml per use", 500f,
                 "How many ml one use of a blood pack restores (sold by Therapist).",
                 new AcceptableValueRange<float>(100f, 2000f));
+            HemostaticStopsInternal = Bind(sBlood, "Hemostatic stops internal bleeding", true,
+                "A hemostatic stimulant (Zagustin, AHF1-M, Perfotoran — the ones whose effect " +
+                "stops all bleeding) also closes the internal bleedings that are open, and " +
+                "while it acts no new ones open. The game's stimulant already stops the " +
+                "external ones; off = internal bleeding stays beyond any field treatment.");
+            HemostaticInternalResidual = Bind(sBlood, "Hemostatic internal residual", 0f,
+                "Share of an internal bleed's rate that a hemostatic leaves running, for " +
+                "good: 0 closes it as the game's stimulant closes an external bleed, a " +
+                "share above zero reads the drug as slowing the bleed rather than stopping it.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            PerfotoranVolumeMl = Bind(sBlood, "Perfotoran volume, ml", 400f,
+                "Perfotoran is a blood substitute (a perfluorocarbon emulsion) as well as a " +
+                "hemostatic: one dose also restores this much blood volume, as a blood pack " +
+                "does. 400 = the prototype's bottle. 0 = hemostatic only.",
+                new AcceptableValueRange<float>(0f, 1000f));
+            BodyMassKg = Bind(sBlood, "Body mass, kg", 85.5f,
+                "The body every character has: its blood volume is this times the blood per " +
+                "kilogram, and the blunt-trauma criterion and the oxygen debt are scaled by " +
+                "it. 85.5 = the mean of 4 082 US Army men (ANSUR II, 2012).",
+                new AcceptableValueRange<float>(40f, 150f));
 
             // ===== 3. Blood & trauma (advanced — medical anchors) =====
-            BloodMaxMl = Bind(sBlood, "Blood volume max, ml", 5000f,
-                "Total blood volume (~70 ml/kg).", new AcceptableValueRange<float>(3000f, 8000f), true);
+            BloodPerKgMl = Bind(sBlood, "Blood per kg, ml", 70f,
+                "Blood volume per kilogram of body mass (adult man, ~70 ml/kg — Nadler, " +
+                "ATLS). Times the body mass: 5 985 ml at the default.",
+                new AcceptableValueRange<float>(50f, 90f), true);
+            // retired in v26: the volume is derived from the body mass
+            LegacyBloodMaxMl = BindRetired(sBlood, "Blood volume max, ml", 5000f,
+                new AcceptableValueRange<float>(3000f, 8000f));
             BleedHeavyTorso = Bind(sBlood, "Heavy bleed torso, ml per s", 16f,
                 "Arterial bleeding: torso/head (~1 L/min).",
                 new AcceptableValueRange<float>(1f, 90f), true);
@@ -1028,26 +1187,143 @@ namespace PLATE.Client
                 "Arterial bleeding: arm (brachial ~0.5 L/min).",
                 new AcceptableValueRange<float>(1f, 90f), true);
             BleedLight = Bind(sBlood, "Light bleed, ml per s", 0.8f,
-                "Venous/soft-tissue bleeding.",
+                "Venous/soft-tissue bleeding at resting pressure. It stops by itself — see " +
+                "the Hemostasis keys.",
                 new AcceptableValueRange<float>(0.1f, 5f), true);
-            SelfLimitBeta = Bind(sBlood, "Self-limiting beta", 1.5f,
-                "Flow self-limiting via hypotension: Q = Q0*(V/Vmax)^beta.",
-                new AcceptableValueRange<float>(0f, 4f), true);
+            // retired in v26: the volume law Q0*(V/Vmax)^beta gave way to the pressure
+            // the circulation model derives
+            LegacySelfLimitBeta = BindRetired(sBlood, "Self-limiting beta", 1.5f,
+                new AcceptableValueRange<float>(0f, 4f));
             // retired: the femoral and iliac arteries are zones now (section 2,
             // "Organ: femoral artery …", "Organ geometry: iliac arteries") — a channel that
             // crosses one opens it, no roll. Bound so an old file keeps its line quietly.
             LegacyFemoralChance = BindRetired(sBlood, "Femoral artery chance", 0.4f,
                 new AcceptableValueRange<float>(0f, 1f));
-            FemoralBleedMlSec = Bind(sBlood, "Femoral bleed, ml per s", 75f,
-                "Flow rate of a transected femoral artery (unconsciousness in 30-60 s IRL).",
-                new AcceptableValueRange<float>(20f, 150f), true);
-            CardiacOutputMlSec = Bind(sBlood, "Cardiac output cap, ml per s", 85f,
-                "Physical cap on total blood loss (~5 L/min).",
+            // retired in v26: the femoral rate is its resting flow times the open vessel gain
+            LegacyFemoralBleedMlSec = BindRetired(sBlood, "Femoral bleed, ml per s", 75f,
+                new AcceptableValueRange<float>(20f, 150f));
+            FemoralRestingFlowMlSec = Bind(sBlood, "Femoral artery resting flow, ml per s", 6.67f,
+                "Blood the common femoral artery carries at rest (~0.4 L/min). Opened, it " +
+                "bleeds this times the open vessel flow gain: 23 ml/s at the defaults.",
+                new AcceptableValueRange<float>(1f, 30f), true);
+            OpenVesselFlowGain = Bind(sBlood, "Open vessel flow gain", 3.5f,
+                "How many times its resting flow an opened artery bleeds — the bed beyond " +
+                "it no longer resists. From the one full-opening measurement: a 6 mm hole in " +
+                "a swine femoral bled 15.4 ml/kg in 45 s (Kheirabadi), 1.44 L/min for a man " +
+                "against 0.4 at rest.",
+                new AcceptableValueRange<float>(1f, 10f), true);
+            // retired in v26: the cap became the live cardiac output of the circulation model
+            LegacyCardiacOutputCap = BindRetired(sBlood, "Cardiac output cap, ml per s", 85f,
+                new AcceptableValueRange<float>(20f, 200f));
+            CardiacOutputMlSec = Bind(sBlood, "Cardiac output at rest, ml per s", 85f,
+                "Cardiac output with a full circulation (~5 L/min). The output falls with the " +
+                "stressed volume, and no number of wounds bleeds faster than the heart pumps. " +
+                "An opened aorta or heart bleeds all of it.",
                 new AcceptableValueRange<float>(20f, 200f), true);
-            StomachDestroyedBleed = Bind(sBlood, "Stomach destroyed bleed, ml per s", 80f,
-                "Internal bleeding with a destroyed stomach (aorta/vena cava). " +
-                "Bleeds into the abdominal cavity — no dressing, tourniquet or hemostatic " +
-                "reaches it.", new AcceptableValueRange<float>(0f, 200f), true);
+            StomachDestroyedBleed = Bind(sBlood, "Stomach destroyed bleed, ml per s", 40f,
+                "Internal bleeding with a destroyed stomach at resting pressure: the " +
+                "infrarenal aorta, the iliacs and the vena cava (1.5-2 L/min at rest between " +
+                "them, opened into a closed abdomen). Bleeds into the cavity — no dressing or " +
+                "tourniquet reaches it.", new AcceptableValueRange<float>(0f, 200f), true);
+            MapAtRestMmHg = Bind(sBlood, "MAP at rest, mmHg", 93f,
+                "Mean arterial pressure of a full circulation (Guyton). Only for showing the " +
+                "pressure: the model works in its share.",
+                new AcceptableValueRange<float>(60f, 130f), true);
+            ShockLineMmHg = Bind(sBlood, "Shock line, mmHg", 45f,
+                "Below this mean pressure the readouts show the pressure as a warning: " +
+                "Guyton's dogs whose pressure never fell below 45 mmHg all lived.",
+                new AcceptableValueRange<float>(20f, 90f), true);
+            CircStressedShare = Bind(sBlood, "Circulation: stressed volume share", 0.30f,
+                "Share of the blood volume that stretches the vessel walls at rest — the " +
+                "stressed volume, about 30% (Magder). The rest only fills the vessels. The " +
+                "cardiac output is proportional to what is left of it.",
+                new AcceptableValueRange<float>(0.1f, 0.6f), true);
+            CircCollapseLoss = Bind(sBlood, "Circulation: collapse loss", 0.425f,
+                "Share of the volume lost at which the output reaches zero under full " +
+                "sympathetic tone (Guyton: output and pressure both fall to nothing at " +
+                "40-45%). The tone can recruit this minus the stressed share into the " +
+                "stressed volume.",
+                new AcceptableValueRange<float>(0.2f, 0.7f), true);
+            CircReflexTimeSec = Bind(sBlood, "Circulation: reflex time constant, s", 30f,
+                "Time constant of the sympathetic response (Guyton: the reflexes are maximal " +
+                "within 30 s to a few minutes). A loss faster than this outruns them.",
+                new AcceptableValueRange<float>(1f, 300f), true);
+            CircVasoGain = Bind(sBlood, "Circulation: vasoconstriction gain", 1.0f,
+                "How much full tone raises the peripheral resistance: the pressure is the " +
+                "output times (1 + this x tone). Fitted with the saturation below to Guyton's " +
+                "loss curve: pressure held to 0.95 at 20% loss, half of it at 35%.",
+                new AcceptableValueRange<float>(0f, 4f), true);
+            CircBaroSaturation = Bind(sBlood, "Circulation: baroreflex saturation", 0.08f,
+                "Fall of the mean pressure, as a share, at which the baroreflex asks for full " +
+                "tone. Fitted with the gain above: 0.08 holds the pressure at 0.95 at 20% loss.",
+                new AcceptableValueRange<float>(0.01f, 0.5f), true);
+            CircCollapseMap = Bind(sBlood, "Circulation: collapse MAP", 0.32f,
+                "Mean pressure, as a share of the resting one, below which the vasomotor " +
+                "centre fails (Guyton: about 30 mmHg).",
+                new AcceptableValueRange<float>(0.05f, 0.8f), true);
+            CircCollapseTimeSec = Bind(sBlood, "Circulation: collapse time, s", 10f,
+                "How long the pressure stays below the collapse line before death: " +
+                "consciousness goes 6-7 s after the brain loses its flow (Rossen 1943).",
+                new AcceptableValueRange<float>(0f, 120f), true);
+            WoundFlowExponent = Bind(sBlood, "Wound flow pressure exponent", 1.0f,
+                "Flow out of a wound against the mean pressure: 1 = viscous flow through a " +
+                "wound tract (the Pulse engine's wound resistance), 0.5 = a free orifice.",
+                new AcceptableValueRange<float>(0.25f, 2f), true);
+            OozeShortestStopSec = Bind(sBlood, "Hemostasis: light bleed shortest stop, s", 120f,
+                "A light bleed from the smallest wound that bleeds stops by itself after " +
+                "this (Ivy bleeding time 1-9 min).",
+                new AcceptableValueRange<float>(10f, 1800f), true);
+            OozeLongestStopSec = Bind(sBlood, "Hemostasis: light bleed longest stop, s", 480f,
+                "…and a light bleed from a wound of the size below after this. Between, " +
+                "linear in the damage of the hit that opened it.",
+                new AcceptableValueRange<float>(10f, 3600f), true);
+            OozeLongestAtHp = Bind(sBlood, "Light bleed longest at, HP", 30f,
+                "Damage of the hit whose light bleed takes the longest to stop.",
+                new AcceptableValueRange<float>(1f, 200f), true);
+            OozeStoppedAt = Bind(sBlood, "Hemostasis: light bleed stopped at", 0.05f,
+                "Share of its first flow at which a light bleed counts as stopped: the " +
+                "flow decays exponentially and reaches this at the stop time, and the " +
+                "game's effect is taken off.",
+                new AcceptableValueRange<float>(0.001f, 0.5f), true);
+            ClotPressure = Bind(sBlood, "Hemostasis: clot pressure", 0.45f,
+                "Mean pressure share below which a clot forms over an opened vessel (a 4 mm " +
+                "aortotomy held at about 40 mmHg without fluids: all alive at 120 min — " +
+                "Bickell).",
+                new AcceptableValueRange<float>(0.1f, 1f), true);
+            RebleedPressure = Bind(sBlood, "Hemostasis: rebleed pressure", 0.75f,
+                "Mean pressure share above which a clot is torn off and the vessel bleeds " +
+                "again (Stern: resuscitation to 80 mmHg bled more and killed more than 40 " +
+                "or 60).",
+                new AcceptableValueRange<float>(0.2f, 1.5f), true);
+            ClotTimeSec = Bind(sBlood, "Hemostasis: clot time, s", 180f,
+                "Time a clot takes to close a vessel once the pressure allows it (it starts " +
+                "in 15-20 s, holds within minutes — Guyton).",
+                new AcceptableValueRange<float>(5f, 1800f), true);
+            ClotResidual = Bind(sBlood, "Hemostasis: clot residual", 0.1f,
+                "Share of its flow a closed vessel still leaks through an immature clot. " +
+                "A torn organ (liver, spleen, blast or blunt injury) seals completely.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            CoagulopathyFactor = Bind(sBlood, "Hemostasis: coagulopathy factor", 2f,
+                "In deep shock the blood stops clotting (Brohi): a clot takes this many times " +
+                "longer to form and leaks this many times more.",
+                new AcceptableValueRange<float>(1f, 10f), true);
+            CoagulopathyDebtShare = Bind(sBlood, "Hemostasis: coagulopathy debt share", 0.5f,
+                "Oxygen debt, as a share of the lethal one, from which the coagulopathy acts " +
+                "(base deficit 6 — the LD25 and the coagulopathy threshold of the trauma " +
+                "series, about half the LD50).",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            RestingVo2MlKgMin = Bind(sBlood, "Shock: resting VO2, ml per kg per min", 3.5f,
+                "Oxygen the body uses at rest. What delivery falls short of it is the oxygen " +
+                "debt.",
+                new AcceptableValueRange<float>(1f, 10f), true);
+            CriticalDeliveryShare = Bind(sBlood, "Shock: critical delivery share", 0.5f,
+                "Share of the resting cardiac output below which the tissues can extract no " +
+                "more and the oxygen use falls with the delivery.",
+                new AcceptableValueRange<float>(0.1f, 1f), true);
+            LethalOxygenDebtMlKg = Bind(sBlood, "Shock: lethal oxygen debt, ml per kg", 113.5f,
+                "Oxygen debt that kills (LD50 113.5 ml/kg — Dunham 1991; Rixen & Siegel " +
+                "2005). The debt does not pay itself back within a raid.",
+                new AcceptableValueRange<float>(10f, 500f), true);
             CrippleStaminaCoeff = Bind(sBlood, "Cripple stamina coeff", 0.2f,
                 "Stamina multiplier with a destroyed body part.",
                 new AcceptableValueRange<float>(0.05f, 1f), true);
@@ -1101,7 +1377,9 @@ namespace PLATE.Client
                 "Below — ATLS class IV: continuous concussion.",
                 new AcceptableValueRange<float>(0.3f, 1f), true);
             DeathThreshold = Bind(sBlood, "Death threshold", 0.50f,
-                "Remaining blood at which death occurs (~50% of total blood volume).",
+                "Remaining blood at which death occurs whatever the circulation says — a " +
+                "backstop (losing more than half is fatal always). Death from blood loss " +
+                "normally comes earlier, from circulatory collapse or the oxygen debt.",
                 new AcceptableValueRange<float>(0.2f, 0.9f), true);
             PassiveRegenMlMin = Bind(sBlood, "Passive regen, ml per min", 6f,
                 "Volume recovery while all bleedings are stopped.",
@@ -1200,18 +1478,27 @@ namespace PLATE.Client
                 "much. Holding Shift over an icon shows the other view; the DETAILS checkbox " +
                 "in the top-left corner of the health screen flips this setting. Takes " +
                 "effect at once.");
+            LedgerLegend = Bind(sOverlay, "Ledger legend", false,
+                "The legend of the hit tooltips on the health screen, under the checkboxes " +
+                "in its top-left corner: one line for each mark the tooltips of that body " +
+                "can show. The LEGEND checkbox under DETAILS flips this setting. Takes " +
+                "effect at once.");
             LedgerMaxHits = Bind(sOverlay, "Corpse ledger: max hits per victim", 64,
-                "How many hits are kept per victim; the oldest are dropped first and the " +
-                "summary says how many. A bound on memory in a long raid, not a filter.",
+                "How many hits that changed nothing of the body (a round into a limb " +
+                "already shot away, a plate stopping round after round) are kept per " +
+                "victim; the oldest go first and the summary says how many. A hit that took " +
+                "health, left a debuff or killed is always kept. A bound on memory in a long " +
+                "raid, not a filter.",
                 new AcceptableValueRange<int>(8, 512), true);
 
             // ===== 6. Debug (all advanced, off by default) =====
-            // The journal is deliberately NOT under the overlay section: it used to be,
-            // and since the overlay is off by default that made the file bug reports are
-            // built from silently non-existent for everyone.
-            OverlayLogHits = Bind(sDebug, "Log events to file", true,
+            // The mod writes no logs unless the player asks: the journal is off by default
+            // and switched on to reproduce a problem for a bug report. It is not under the
+            // overlay section, so it works with the overlay off.
+            OverlayLogHits = Bind(sDebug, "Log events to file", false,
                 "Write the event journal to events.log next to the plugin (buffered, " +
-                "rotated at 500 KB). Works with the overlay off. Attach this to bug reports.",
+                "rotated at 4 MB). Works with the overlay off. Turn on, reproduce the " +
+                "problem and attach the file to a bug report.",
                 null, true);
             ObstacleLog = Bind(sDebug, "Log obstacle hits", ObstacleLogMode.Off,
                 "What goes into events-obstacles-hits.log next to the plugin (the " +
@@ -1249,10 +1536,13 @@ namespace PLATE.Client
                 "search, your own Health tab once a raid). The second tab of a body is " +
                 "photographed when you switch to it yourself.", null, true);
             SelfTestOnLoad = Bind(sDebug, "Patch targets self-test on load", true,
-                "Resolve all patch targets on startup and log the result " +
-                "(catches name drift after an SPT update — a single log line).", null, true);
+                "Resolve all patch targets on startup and log any that fail to resolve " +
+                "(catches name drift after an SPT update). Success is logged only with " +
+                "Verbose logging.", null, true);
             VerboseLog = Bind(sDebug, "Verbose logging", false,
-                "Verbose PLATE logging (including chronic damage ticks).", null, true);
+                "Informational lines in the BepInEx log: startup, data loaded from the " +
+                "server, HUD and icon setup, chronic damage ticks. Off, the mod logs only " +
+                "failures.", null, true);
             AnatomyDebug = Bind(sDebug, "Log hitbox geometry", false,
                 "One line per hit naming the box that was hit, how its width/height/depth " +
                 "axes resolved against the character, and where in it the bullet entered " +
@@ -1361,7 +1651,8 @@ namespace PLATE.Client
             // ===== 8. HUD =====
             HudVisible = Bind(sHud, "Show HUD", true,
                 "Blood readout on the screen: a copy of the vanilla Health-tab parameter " +
-                "row, showing current/maximum ml and the ATLS hypovolemia tier.");
+                "row, showing current/maximum volume, the mean pressure and the ATLS " +
+                "hypovolemia tier.");
             HudOffsetX = Bind(sHud, "Horizontal offset", 24f,
                 "Distance from the left edge of the screen, in 1920x1080 units — the panel " +
                 "is scaled to the screen, so the same offset lands in the same place at " +
@@ -1372,8 +1663,9 @@ namespace PLATE.Client
                 new AcceptableValueRange<float>(0f, 1080f));
             HudScale = Bind(sHud, "Scale", 1f,
                 "Panel size multiplier.", new AcceptableValueRange<float>(0.4f, 3f));
-            HudUnits = Bind(sHud, "Units", BloodUnits.Milliliters,
-                "How the volume is written: absolute millilitres, or a percentage of the " +
+            HudUnits = Bind(sHud, "Units", BloodUnits.Liters,
+                "How the volume is written: litres to the hundredth (\"4.50/5.99 L\"), " +
+                "absolute millilitres, or a percentage of the " +
                 "range set below.");
             HudRange = Bind(sHud, "Range", BloodRange.FullVolume,
                 "What zero on the readout means. FullVolume: the whole body, so 5000 ml " +
@@ -1420,6 +1712,8 @@ namespace PLATE.Client
                 "in per-frame bursts, so the raw rate is unreadable; 0 shows it raw.",
                 new AcceptableValueRange<float>(0f, 5f), true);
 
+            BindBotBehaviour();
+
             // "Blood HUD" was section 3's until v6. Same (section, key) problem as the
             // ": Player" moves above — bind the old pair so the migration can read it.
             LegacyBloodHudVisible = BindRetired(sBlood, "Blood HUD", true);
@@ -1431,6 +1725,280 @@ namespace PLATE.Client
                       "value across; editing it now does nothing.");
 
             MigrateDefaults();
+        }
+
+        /// <summary>
+        /// Section 9: what a bot does about its own state (the "Bot behaviour" module).
+        /// Everything here is live — the layer reads it on every decision — except the
+        /// module switch itself, which decides at start whether the layer exists at all.
+        /// A scenario switch off means the bot never chooses that plan and falls through
+        /// to the next one that applies, or to its ordinary AI.
+        /// </summary>
+        private static void BindBotBehaviour()
+        {
+            const string s = "9. Bot behaviour";
+
+            SelfPreservationPmc = Bind(s, "Self-preservation: PMC", true,
+                "PMC bots (USEC/BEAR) act on their wounds. Live.");
+            SelfPreservationScav = Bind(s, "Self-preservation: Scav", true,
+                "Scavs, marksmen, raiders and rogues act on their wounds. Bosses, their " +
+                "guards and cultists are never touched — they have their own scripts. Live.");
+
+            ScenarioHemostaticFirst = Bind(s, "Hemostatic first", true,
+                "A bot carrying a hemostatic stimulant (Zagustin, AHF1-M, Perfotoran) injects " +
+                "it at once, wherever it stands, when it bleeds inside or has little time " +
+                "left (see Stimulant horizon). Two seconds and no limb to reach, against " +
+                "five or more for a tourniquet.");
+            ScenarioHideAndHeal = Bind(s, "Hide and heal", true,
+                "Bleeding, with time to spare and something to stop it: run to cover away " +
+                "from the threat, then treat the wound there.");
+            ScenarioProneAndHeal = Bind(s, "Prone and heal", true,
+                "Bleeding with little time left (see Prone horizon), or unable to move: lie " +
+                "down where it is and treat the wound lying down.");
+            ScenarioRunToExfil = Bind(s, "Run to exfil", true,
+                "Bleeding with nothing that can stop it, legs working, and an exit it can " +
+                "reach before it bleeds out: it heads for the nearest exit and leaves the " +
+                "raid there.");
+            ScenarioLastStand = Bind(s, "Last stand", true,
+                "Bleeding out with no way to stop it and no way out: it lies down where it " +
+                "is, calls for help and fights from the ground.");
+            ScenarioTiredOfThis = Bind(s, "Tired of this", true,
+                "During a last stand, with a grenade and an enemy close by, a bot may pull " +
+                "the pin and keep the grenade. Rolled once per bot per raid.");
+            TiredOfThisChance = Bind(s, "Tired of this chance", 0.05f,
+                "The chance of that roll.",
+                new AcceptableValueRange<float>(0f, 1f));
+            ScenarioWindedCover = Bind(s, "Winded: take cover", true,
+                "A blow that knocks the breath out (see Winded, section 3) sends the bot down " +
+                "into a crouch and out of the line of fire; a heavy one onto the ground if " +
+                "no cover is near.");
+            ScenarioDazed = Bind(s, "Dazed", true,
+                "A blow at full winded severity disorients: the bot falls back from the " +
+                "shooter and, if it saw the shooter at that moment, fires blindly around " +
+                "where they stood until it passes.");
+            ScenarioLimpingHolds = Bind(s, "Limping holds", true,
+                "A bot on a broken or wrecked leg in a fight does not rush: it holds from " +
+                "cover and shoots what it can see, and splints the leg when it can.");
+            ScenarioSuppressed = Bind(s, "Under fire: cover and suppress", true,
+                "Shot at by someone it cannot see: get into cover, then put fire on where " +
+                "the shots came from.");
+            ScenarioSniper = Bind(s, "Unseen sniper: down and crawl", true,
+                "Shot at with no enemy known and no idea where from: flat on the ground at " +
+                "once, then crawl to cover without standing up.");
+            ScenarioMedic = Bind(s, "Medic buddy", true,
+                "A comrade bleeding with nothing to stop it: a bot of his group carrying " +
+                "something that does goes over and treats him with it — its own tourniquet, " +
+                "bandage or hemostatic, on the comrade's wound — while the comrade lies still " +
+                "and waits. Not when an enemy is close.");
+            ScenarioLeaveFallen = Bind(s, "Leave the fallen", true,
+                "A comrade killed close by a moment ago: get away from where he fell — " +
+                "whoever killed him is looking at that spot.");
+            ScenarioFear = Bind(s, "Fear", true,
+                "Bots keep a running fear: hits, near misses, comrades killed and their own " +
+                "blood loss raise it, quiet lets it fade. Afraid, a bot holds from cover " +
+                "rather than going looking for the enemy. Off: no fear, and none of the " +
+                "fear scenarios below.");
+            ScenarioWithdraw = Bind(s, "Withdraw", true,
+                "Very afraid in a fight: fall back to cover well away from the enemy, and " +
+                "stay there until calmer.");
+            ScenarioPanic = Bind(s, "Panic", true,
+                "Fear past its limit: flat on the ground for a few seconds.");
+            ScenarioBluntReflex = Bind(s, "Blunt reflex", true,
+                "A heavy blow on a plate that held still knocks a bot off its feet in the " +
+                "tactical sense: it ducks out of the line of fire as a winded bot does, " +
+                "whatever happened to its stamina.");
+
+            // --- the numbers (file only) ---
+            AwareMinSec = Bind(s, "Awareness delay min, s", 2f,
+                "A wound is not understood the moment it happens. The bot starts acting on " +
+                "its bleeding a random time between these two after it begins (a drop to a " +
+                "worse blood-loss stage is understood at once).",
+                new AcceptableValueRange<float>(0f, 30f), true);
+            AwareMaxSec = Bind(s, "Awareness delay max, s", 6f,
+                "See the min.",
+                new AcceptableValueRange<float>(0f, 60f), true);
+            BleedNoticeMlSec = Bind(s, "Noticed blood loss, ml per s", 0.1f,
+                "Blood loss below this is not a bleeding the bot acts on.",
+                new AcceptableValueRange<float>(0f, 5f), true);
+            LethalHorizonSec = Bind(s, "Lethal horizon, s", 300f,
+                "Time left to the death threshold under which a bleeding is life-threatening " +
+                "(the bot calls for help). An opened artery or an internal bleed is " +
+                "life-threatening whatever the time.",
+                new AcceptableValueRange<float>(10f, 3600f), true);
+            ProneHorizonSec = Bind(s, "Prone horizon, s", 60f,
+                "Time left under which there is no running for cover: the bot treats the " +
+                "wound lying where it is.",
+                new AcceptableValueRange<float>(0f, 600f), true);
+            StimHorizonSec = Bind(s, "Stimulant horizon, s", 90f,
+                "Time left under which a hemostatic stimulant is injected before anything " +
+                "else. Above it the stimulant is saved and the tourniquet goes first.",
+                new AcceptableValueRange<float>(0f, 600f), true);
+            FightBackDistanceM = Bind(s, "Fight back distance, m", 10f,
+                "An enemy in sight closer than this is not something to hide from or lie " +
+                "down in front of: the bot fights it with its ordinary AI, unless it is " +
+                "inside the prone horizon and has to treat the wound or die.",
+                new AcceptableValueRange<float>(0f, 50f), true);
+            CoverSearchRadiusM = Bind(s, "Cover search radius, m", 50f,
+                "How far a wounded bot will look for cover.",
+                new AcceptableValueRange<float>(5f, 150f), true);
+            CoverMinThreatDistanceM = Bind(s, "Cover distance from threat, m", 15f,
+                "Cover closer than this to the threat does not count.",
+                new AcceptableValueRange<float>(0f, 50f), true);
+            HealCancelDamage = Bind(s, "Treatment interrupted by, HP", 20f,
+                "The game drops a bot's treatment at any hit at all and makes it wait. A bot " +
+                "treating a wound under this layer is interrupted only by a hit at least " +
+                "this heavy (the game's own threshold for a hit that scares a bot is 20).",
+                new AcceptableValueRange<float>(0f, 200f), true);
+            WindedCrouchSeverity = Bind(s, "Winded crouch severity", 0.3f,
+                "Winded severity (0..1) from which the bot crouches and leaves the line of fire.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            WindedProneSeverity = Bind(s, "Winded prone severity", 0.7f,
+                "Winded severity from which it goes to the ground when no cover is near.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            NearCoverRadiusM = Bind(s, "Near cover radius, m", 20f,
+                "How far a bot that cannot sprint — winded or limping — looks for cover.",
+                new AcceptableValueRange<float>(1f, 60f), true);
+            WindedProneCoverBeyondM = Bind(s, "Winded prone if cover beyond, m", 8f,
+                "Cover farther than this is too far for a heavily winded bot: it lies down.",
+                new AcceptableValueRange<float>(0f, 60f), true);
+            SuppressCoverRadiusM = Bind(s, "Under fire cover radius, m", 30f,
+                "How far a bot shot at from nowhere looks for cover.",
+                new AcceptableValueRange<float>(1f, 100f), true);
+            SuppressRepeatSec = Bind(s, "Suppression repeat, s", 10f,
+                "Shortest pause between two bursts of suppressive fire.",
+                new AcceptableValueRange<float>(1f, 60f), true);
+            SuppressQuietSec = Bind(s, "Under fire quiet, s", 5f,
+                "Seconds without being shot at after which the bot goes back to its business.",
+                new AcceptableValueRange<float>(0f, 60f), true);
+            SuppressMinMagazine = Bind(s, "Suppression min magazine", 0.33f,
+                "Share of the magazine a bot must have left to spend it on suppression.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            ExfilReachM = Bind(s, "Exfil reach, m", 2f,
+                "How close to an exit point counts as there.",
+                new AcceptableValueRange<float>(0.5f, 10f), true);
+            ExfilFightDistanceM = Bind(s, "Exfil fight distance, m", 50f,
+                "On the way out a bot stops to shoot at an enemy it sees closer than this.",
+                new AcceptableValueRange<float>(0f, 200f), true);
+            ExfilFightSec = Bind(s, "Exfil fight, s", 4f,
+                "How long it stands and shoots before running on.",
+                new AcceptableValueRange<float>(0f, 30f), true);
+            WalkSpeedMps = Bind(s, "Walking speed, m per s", 1.5f,
+                "Used to judge whether an exit is reachable before bleeding out, on legs " +
+                "that cannot sprint.",
+                new AcceptableValueRange<float>(0.3f, 4f), true);
+            SprintSpeedMps = Bind(s, "Sprinting speed, m per s", 5.5f,
+                "The same on legs that can.",
+                new AcceptableValueRange<float>(1f, 10f), true);
+            TiredOfThisDistanceM = Bind(s, "Tired of this distance, m", 10f,
+                "How close an enemy must be for the grenade (the game's own self-detonation " +
+                "distance).",
+                new AcceptableValueRange<float>(1f, 50f), true);
+            DazedSec = Bind(s, "Dazed, s", 3f,
+                "How long the disorientation lasts.",
+                new AcceptableValueRange<float>(0f, 15f), true);
+            DazedAimRadiusM = Bind(s, "Dazed aim circle, m", 1f,
+                "Radius of the circle around the shooter's torso the mag-dump anchor is " +
+                "drawn on.",
+                new AcceptableValueRange<float>(0f, 5f), true);
+            DazedSprayM = Bind(s, "Dazed spray, m", 0.5f,
+                "Scatter of the mag-dump around its anchor — the panic fan.",
+                new AcceptableValueRange<float>(0f, 3f), true);
+            DazedRetreatM = Bind(s, "Dazed retreat, m", 6f,
+                "How far away from the shooter the dazed bot tries to fall back.",
+                new AcceptableValueRange<float>(0f, 20f), true);
+
+            // fear: no published curve exists for any of this; the numbers are the shape
+            // of a minute of contact, chosen so the thresholds below are crossed by what
+            // should cross them (see docs/MODEL.md, "Wounded bot behaviour")
+            FearDecaySec = Bind(s, "Fear fade, s", 40f,
+                "Time constant of the fade: after this long without anything new, fear is " +
+                "down to about a third.",
+                new AcceptableValueRange<float>(1f, 600f), true);
+            FearPerHit = Bind(s, "Fear per hit", 0.25f,
+                "Fear a hit on the bot adds.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            FearPerNearMiss = Bind(s, "Fear per near miss", 0.05f,
+                "Fear a bullet past the bot adds.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            FearPerFallen = Bind(s, "Fear per fallen comrade", 0.3f,
+                "Fear a comrade killed adds.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            FearPerTier = Bind(s, "Fear per blood-loss stage", 0.15f,
+                "Floor under fear per blood-loss stage: a body losing its blood does not calm down.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            FearOutnumbered = Bind(s, "Fear when outnumbered", 0.5f,
+                "Floor under fear while the enemies the group has seen recently outnumber " +
+                "its living members.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            FearTemperPmc = Bind(s, "Temper: PMC", 1f,
+                "Multiplier on what raises a PMC's fear.",
+                new AcceptableValueRange<float>(0f, 5f), true);
+            FearTemperScav = Bind(s, "Temper: Scav", 1.3f,
+                "Multiplier on what raises a scav's fear — a bandit with a shotgun is not a " +
+                "contractor.",
+                new AcceptableValueRange<float>(0f, 5f), true);
+            FearTemperTimid = Bind(s, "Temper: timid personality", 1.5f,
+                "Under SAIN: a further multiplier for its timid personalities (Rat, Timmy, Coward).",
+                new AcceptableValueRange<float>(0f, 5f), true);
+            FearTemperBold = Bind(s, "Temper: bold personality", 0.6f,
+                "Under SAIN: the same for its bold ones (GigaChad, Chad, Wreckless).",
+                new AcceptableValueRange<float>(0f, 5f), true);
+            FearCautious = Bind(s, "Fear: caution", 0.4f,
+                "From this fear a bot in a fight holds from cover instead of going after an " +
+                "enemy it cannot see.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            FearWithdraw = Bind(s, "Fear: withdraw", 0.7f,
+                "From this fear it falls back; it stays back until fear drops under caution.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            FearPanic = Bind(s, "Fear: panic", 0.9f,
+                "From this fear it goes flat for the panic time.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            PanicSec = Bind(s, "Panic, s", 3f,
+                "How long a panic keeps it flat.",
+                new AcceptableValueRange<float>(0f, 30f), true);
+            PanicCooldownSec = Bind(s, "Panic cooldown, s", 30f,
+                "Shortest time between two panics.",
+                new AcceptableValueRange<float>(0f, 300f), true);
+            WithdrawDistanceM = Bind(s, "Withdraw distance, m", 25f,
+                "Cover closer than this to the nearest enemy does not count when falling back.",
+                new AcceptableValueRange<float>(0f, 100f), true);
+            EnemySeenRecentSec = Bind(s, "Enemy seen recently, s", 10f,
+                "An enemy seen within this long counts when sizing up the odds.",
+                new AcceptableValueRange<float>(0f, 120f), true);
+            SniperCrawlAfterSec = Bind(s, "Unseen sniper crawl after, s", 4f,
+                "How long the bot lies still before it starts crawling to cover.",
+                new AcceptableValueRange<float>(0f, 30f), true);
+            FallenRadiusM = Bind(s, "Fallen comrade radius, m", 15f,
+                "A comrade killed within this distance is one to get away from.",
+                new AcceptableValueRange<float>(0f, 100f), true);
+            FallenRecentSec = Bind(s, "Fallen comrade recent, s", 10f,
+                "For this long after he fell.",
+                new AcceptableValueRange<float>(0f, 120f), true);
+            MedicRadiusM = Bind(s, "Medic radius, m", 40f,
+                "How far a bot goes to treat a comrade.",
+                new AcceptableValueRange<float>(1f, 200f), true);
+            MedicEnemyClearM = Bind(s, "Medic enemy clearance, m", 30f,
+                "No treating a comrade with an enemy in sight closer than this to either of them.",
+                new AcceptableValueRange<float>(0f, 200f), true);
+            MedicReachM = Bind(s, "Medic reach, m", 1.5f,
+                "How close the medic has to be to work on the comrade.",
+                new AcceptableValueRange<float>(0.5f, 5f), true);
+            MedicGiveUpSec = Bind(s, "Medic gives up after, s", 45f,
+                "A medic that has not reached and treated its comrade in this long gives up " +
+                "the job (the path was blocked, the comrade moved off).",
+                new AcceptableValueRange<float>(5f, 300f), true);
+            BluntReflexSeverity = Bind(s, "Blunt reflex severity", 0.5f,
+                "Position of a blocked hit in the BABT band (0 = BC1, 1 = BC2) from which it " +
+                "makes the bot duck.",
+                new AcceptableValueRange<float>(0f, 1f), true);
+            BluntReflexSec = Bind(s, "Blunt reflex, s", 5f,
+                "How long that duck lasts.",
+                new AcceptableValueRange<float>(0f, 60f), true);
+            HelpRequestSec = Bind(s, "Cover fire request, s", 15f,
+                "A wounded bot in cover or on the ground asks its group to put fire on the " +
+                "enemy, no more often than this (the game's own request: a comrade answers " +
+                "with suppressive fire).",
+                new AcceptableValueRange<float>(1f, 120f), true);
         }
 
         /// <summary>
@@ -1665,8 +2233,55 @@ namespace PLATE.Client
                 OrganKBrain.Value = LegacyVitalBrainMult.Value;
             }
 
+            // v25: the winded disorientation of section 3 became the "Dazed" scenario of
+            // "9. Bot behaviour", run by the bot's decision layer instead of a ticker of
+            // its own. The four numbers carry across; the old switch does not — the
+            // scenario is on with the module, as every other scenario is. Its own block.
+            if (ConfigVersion.Value < 25)
+            {
+                Migrate(DazedSec, 3f, LegacyWindedDisorientSec.Value);
+                Migrate(DazedAimRadiusM, 1f, LegacyDisorientAimRadiusM.Value);
+                Migrate(DazedSprayM, 0.5f, LegacyDisorientSprayM.Value);
+                Migrate(DazedRetreatM, 6f, LegacyDisorientRetreatM.Value);
+            }
+
+            // v26: the circulation model (docs/MODEL.md, Blood and trauma → Circulation).
+            // The vessel and organ rates are re-anchored on measurements; a rate the player
+            // had changed stays theirs. The cardiac-output cap became the output at rest,
+            // the BABT body mass the one body mass of section 3, the femoral rate a resting
+            // flow times the open vessel gain — a value the player had moved carries
+            // across. The blood volume is derived now and carries nothing.
+            if (ConfigVersion.Value < 26)
+            {
+                Migrate(OrganBleedMlSec, 80f, 3f);
+                Migrate(StomachDestroyedBleed, 80f, 40f);
+                Migrate(CardiacOutputMlSec, 85f, LegacyCardiacOutputCap.Value);
+                Migrate(BodyMassKg, 85.5f, LegacyBabtBodyMassKg.Value == 80f
+                    ? BodyMassKg.Value
+                    : LegacyBabtBodyMassKg.Value);
+                if (LegacyFemoralBleedMlSec.Value != 75f && OpenVesselFlowGain.Value > 0f)
+                {
+                    Migrate(FemoralRestingFlowMlSec, 6.67f,
+                        LegacyFemoralBleedMlSec.Value / OpenVesselFlowGain.Value);
+                }
+            }
+
+            // v27: the HUD writes the volume in litres to the hundredth, as the Health tab
+            // does; millilitres were the default and stay a choice.
+            if (ConfigVersion.Value < 27 && HudUnits != null && HudUnits.Value == BloodUnits.Milliliters)
+            {
+                HudUnits.Value = BloodUnits.Liters;
+            }
+
+            // v28: the mod writes no logs by default; the event journal is switched on to
+            // reproduce a problem. A journal left at its old default goes off.
+            if (ConfigVersion.Value < 28)
+            {
+                Migrate(OverlayLogHits, true, false);
+            }
+
             ConfigVersion.Value = CurrentConfigVersion;
-            Plugin.Log.LogInfo($"[PLATE] Config migrated to v{CurrentConfigVersion}");
+            Plugin.Verbose($"[PLATE] Config migrated to v{CurrentConfigVersion}");
         }
 
         private static void Migrate<T>(ConfigEntry<T> entry, T oldDefault, T newDefault)

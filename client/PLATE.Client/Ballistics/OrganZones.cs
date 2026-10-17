@@ -171,7 +171,6 @@ namespace PLATE.Client.Ballistics
             public float KSpine;
             public float KBrain;
             public float KSpleen;
-            public float KLumbar;
 
             /// <summary>Channel inside the brain's core that is death, mm.</summary>
             public float BrainLethalMm;
@@ -327,7 +326,12 @@ namespace PLATE.Client.Ballistics
             if (!crossed)
             {
                 result.NeedMm = Criterion(zone.Kind, depthMm, 0f, tuning);
-                result.Multiplier = Reached(zone.Kind, tuning, result.Overlap);
+
+                // how much of the stretch is left where the zone begins: the channel is
+                // the cavity's axis, and the farther the zone lies from it the less of the
+                // organ's severity the stretch brings (see Falloff)
+                result.Multiplier = Reached(zone.Kind, tuning,
+                    result.Overlap * Falloff(result.DistanceMm, result.TcRadiusMm));
 
                 // the channel went past, so whatever of the organ was involved was
                 // reached by the cavity and by nothing else
@@ -511,16 +515,35 @@ namespace PLATE.Client.Ballistics
                 case OrganZone.Liver: return t.KLiver;
                 case OrganZone.Spine:
                 case OrganZone.Cord: return t.KSpine;
-                case OrganZone.Lumbar: return t.KLumbar;
                 case OrganZone.Brain: return t.KBrain;
                 case OrganZone.Spleen: return t.KSpleen;
-                default: return 1f; // a vessel's cost is the bleed, not a multiplier
+                // a vessel's cost is the bleed, and the lumbar spine's the legs (paralysis):
+                // neither is a multiplier on the wound
+                default: return 1f;
             }
         }
 
         private static float Reached(OrganZone kind, in Tuning t, float overlap)
         {
             return 1f + (K(kind, t) - 1f) * Mathf.Clamp01(overlap);
+        }
+
+        /// <summary>
+        /// What the stretch still does at <paramref name="distanceMm"/> from the channel,
+        /// as a share of what it does on the channel: <c>1 − (d/r)²</c>, one on the channel,
+        /// none at the cavity's wall <paramref name="cavityRadiusMm"/>. The tissue nearest
+        /// the bullet is driven farthest; a zone the cavity only grazes at its edge is
+        /// barely moved. A zone the channel entered is at distance zero and keeps all of it.
+        /// </summary>
+        public static float Falloff(float distanceMm, float cavityRadiusMm)
+        {
+            if (!(cavityRadiusMm > 0f))
+            {
+                return 0f;
+            }
+
+            var share = Mathf.Max(distanceMm, 0f) / cavityRadiusMm;
+            return Mathf.Clamp01(1f - share * share);
         }
 
         /// <summary>

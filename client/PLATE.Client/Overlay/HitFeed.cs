@@ -108,6 +108,7 @@ namespace PLATE.Client.Overlay
             public string Flags;   // AVOID / DELAY — diagnostic bullet flags
             public string Tag;     // "", "OVERPEN k=0.82", "FRAG x3"
             public HitRole Role;   // which projectile of the shot, for the ledger
+            public int Pellets;    // projectiles the cartridge fires, for the ledger's volleys
             public float Time;
             public HitReader ReadBy; // who has already taken it
         }

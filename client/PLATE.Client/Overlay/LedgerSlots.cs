@@ -23,6 +23,7 @@ namespace PLATE.Client.Overlay
         {
             public int OrganFrame = -1;
             public OrganZone Organ;
+            public bool OrganDirect;
             public HitReader OrganReadBy;
 
             public int StaminaFrame = -1;
@@ -40,7 +41,8 @@ namespace PLATE.Client.Overlay
         /// The organ this hit reached, or None. Every hit the wound model handles writes
         /// it, None included, so a hit without an organ cannot pick up the one before it.
         /// </summary>
-        public static void SetOrgan(string victimId, OrganZone organ, int frame)
+        public static void SetOrgan(string victimId, OrganZone organ, int frame,
+            bool direct = true)
         {
             var e = EntryOf(victimId);
             if (e == null)
@@ -50,13 +52,23 @@ namespace PLATE.Client.Overlay
 
             e.OrganFrame = frame;
             e.Organ = organ;
+            e.OrganDirect = organ != OrganZone.None && direct;
             e.OrganReadBy = 0;
         }
 
         public static bool TakeOrgan(string victimId, HitReader reader, int frame,
             out OrganZone organ)
         {
+            return TakeOrgan(victimId, reader, frame, out organ, out _);
+        }
+
+        /// <summary>The organ and whether the channel itself struck it (false: only the
+        /// temporary cavity reached it).</summary>
+        public static bool TakeOrgan(string victimId, HitReader reader, int frame,
+            out OrganZone organ, out bool direct)
+        {
             organ = OrganZone.None;
+            direct = false;
             if (victimId == null || !Entries.TryGetValue(victimId, out var e) ||
                 e.OrganFrame != frame || (e.OrganReadBy & reader) != 0)
             {
@@ -65,6 +77,7 @@ namespace PLATE.Client.Overlay
 
             e.OrganReadBy |= reader;
             organ = e.Organ;
+            direct = e.OrganDirect;
             return organ != OrganZone.None;
         }
 

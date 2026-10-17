@@ -97,5 +97,29 @@ namespace PLATE.Tests
             Assert.False(ProjectileState.IsContinuationOf(shot, Victim, 2));
             Assert.False(ProjectileState.TryGetX(shot, out _));
         }
+
+        /// <summary>
+        /// Out through the back face of one box of a part, the bullet is still the crossing
+        /// of that part: its child meeting another box of it (the pelvis under the abdomen's
+        /// halves) is the same wound (docs/MODEL.md, rule 5). A parent that was crossing
+        /// nothing passes nothing on.
+        /// </summary>
+        [Fact]
+        public void The_child_of_an_exit_carries_the_crossing_on()
+        {
+            const int stomach = 2;
+            var entering = new object();
+            var exiting = new object();
+            var after = new object();
+            ProjectileState.SetContinuation(exiting, Victim, stomach);
+
+            ProjectileState.InheritContinuation(exiting, after);
+            Assert.True(ProjectileState.IsContinuationOf(after, Victim, stomach));
+
+            var fresh = new object();
+            ProjectileState.InheritContinuation(entering, fresh);
+            Assert.False(ProjectileState.IsContinuationOf(fresh, Victim, stomach));
+            Assert.False(ProjectileState.TryGetX(fresh, out _));
+        }
     }
 }

@@ -506,6 +506,7 @@ namespace PLATE.Client.Overlay
                 var natural = ((RectTransform)template.transform).rect.size;
                 _view = Instantiate(template, area, false);
                 _view.gameObject.name = "PLATE_CorpseHealth";
+                WidgetCopy.StripMod(_view.gameObject);
                 Fit((RectTransform)_view.transform, area, natural);
 
                 var history = CorpseDamageHistory.HasAny(_bot.ProfileId)
@@ -563,6 +564,18 @@ namespace PLATE.Client.Overlay
                 }
             }
 
+            _natural = natural;
+            _scale = FitInto(view, area, natural, top);
+            _inset = top;
+        }
+
+        /// <summary>
+        /// A widget copy laid in <paramref name="area"/>, <paramref name="top"/> units below
+        /// its top edge, centred, at its natural size scaled down to fit and never up. The
+        /// kill list lays its copy the same way. Returns the scale.
+        /// </summary>
+        internal static float FitInto(RectTransform view, RectTransform area, Vector2 natural, float top)
+        {
             var room = area.rect.size - new Vector2(0f, top);
             var scale = 1f;
             if (natural.x > 0f && natural.y > 0f && room.x > 0f && room.y > 0f)
@@ -577,9 +590,7 @@ namespace PLATE.Client.Overlay
             view.anchoredPosition = new Vector2(0f, -top);
             view.localScale = new Vector3(scale, scale, 1f);
             view.SetAsLastSibling();
-            _natural = natural;
-            _scale = scale;
-            _inset = top;
+            return scale;
         }
 
         /// <summary>Back to the game's own state: loot shown, its header back, no copy.</summary>

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 using PLATE.Client.Overlay;
@@ -35,6 +36,46 @@ namespace PLATE.Tests
             };
         }
 
+        /// <summary>
+        /// Pellets of one cartridge from one shooter within the window of the volley's first
+        /// are that volley; a later pellet, another shooter's, another cartridge's opens its
+        /// own. A bullet and what a pellet spilled into another part are no volley.
+        /// </summary>
+        [Fact]
+        public void Pellets_within_the_window_share_a_volley()
+        {
+            VictimLedger.Hit Pellet(float at, string by = "shooter", string src = "buck")
+            {
+                var h = Shot("Stomach", 2f);
+                h.SourceId = src;
+                h.AggressorId = by;
+                h.Pellets = 8;
+                h.CreatedAt = h.EffectiveAt = at;
+                return h;
+            }
+
+            VictimLedger.Clear();
+            var first = VictimLedger.Add("bot", Pellet(10f), 64);
+            var same = VictimLedger.Add("bot", Pellet(10.05f), 64);
+            var spill = VictimLedger.AddOverflow("bot", same, "Chest", 1f, 64);
+            var bullet = Shot("Head", 5f);
+            bullet.CreatedAt = 10.06f;
+            VictimLedger.Add("bot", bullet, 64);
+            var last = VictimLedger.Add("bot", Pellet(10.09f), 64);
+            var late = VictimLedger.Add("bot", Pellet(10.2f), 64);
+            var other = VictimLedger.Add("bot", Pellet(10.21f, by: "someone else"), 64);
+            var slug = VictimLedger.Add("bot", Pellet(10.22f, by: "someone else", src: "slug"), 64);
+
+            Assert.Equal(first.Seq, first.Volley);
+            Assert.Equal(first.Seq, same.Volley);
+            Assert.Equal(first.Seq, last.Volley);
+            Assert.Equal(0, spill.Volley);
+            Assert.Equal(0, bullet.Volley);
+            Assert.Equal(late.Seq, late.Volley);
+            Assert.Equal(other.Seq, other.Volley);
+            Assert.Equal(slug.Seq, slug.Volley);
+        }
+
         [Fact]
         public void Hits_are_kept_in_order_and_numbered_from_one()
         {
@@ -48,6 +89,36 @@ namespace PLATE.Tests
             Assert.Equal(new[] { "Chest", "Head", "LeftLeg" },
                 new[] { hits[0].Part, hits[1].Part, hits[2].Part });
             Assert.Equal(new[] { 1, 2, 3 }, new[] { hits[0].Seq, hits[1].Seq, hits[2].Seq });
+        }
+
+        /// <summary>
+        /// Raid end keeps the dead the kill list can show, as they were, and only them; the
+        /// next raid's start clears everything.
+        /// </summary>
+        [Fact]
+        public void Retain_keeps_the_named_victims_untouched_and_drops_the_rest()
+        {
+            VictimLedger.Clear();
+            VictimLedger.Add("killed", Shot("Chest", 10f), 64);
+            VictimLedger.Add("killed", Shot("Head", 35f), 64);
+            VictimLedger.MarkLethal("killed");
+            VictimLedger.Add("other", Shot("LeftLeg", 5f), 64);
+            var before = VictimLedger.Get("killed");
+
+            VictimLedger.Retain(new[] { "killed", "never-shot", null });
+
+            Assert.Same(before, VictimLedger.Get("killed"));
+            Assert.Equal(2, VictimLedger.HitsOf("killed").Count);
+            Assert.NotNull(VictimLedger.Get("killed").LethalHit);
+            Assert.Null(VictimLedger.Get("other"));
+            Assert.Null(VictimLedger.Get("never-shot"));
+
+            VictimLedger.Retain(null);
+            Assert.Null(VictimLedger.Get("killed"));
+
+            VictimLedger.Add("killed", Shot("Chest", 10f), 64);
+            VictimLedger.Clear();
+            Assert.Null(VictimLedger.Get("killed"));
         }
 
         [Fact]
@@ -64,17 +135,18 @@ namespace PLATE.Tests
         }
 
         /// <summary>
-        /// The cap bounds memory in a long raid; it drops from the front, says how many it
-        /// dropped, and never renumbers what is left — "#41" means the same hit in the
-        /// tooltip and in the summary whatever the cap did in between.
+        /// The cap bounds memory in a long raid, and only with what changed nothing: the
+        /// oldest such records go, it says how many, and it never renumbers what is left —
+        /// "#41" means the same hit in the tooltip and in the summary whatever the cap did
+        /// in between.
         /// </summary>
         [Fact]
-        public void The_cap_drops_the_oldest_and_keeps_the_numbers()
+        public void The_cap_drops_the_oldest_idle_records_and_keeps_the_numbers()
         {
             VictimLedger.Clear();
             for (var i = 0; i < 10; i++)
             {
-                VictimLedger.Add("bot", Shot("Chest", i), 4);
+                VictimLedger.Add("bot", Shot("LeftLeg", 0f, 8f), 4); // a leg already shot away
             }
 
             var v = VictimLedger.Get("bot");
@@ -83,6 +155,56 @@ namespace PLATE.Tests
             Assert.Equal(7, v.Hits[0].Seq);
             Assert.Equal(10, v.Hits[3].Seq);
             Assert.Contains("6 earlier not kept", VictimLedger.Summary("bot")[0]);
+        }
+
+        /// <summary>
+        /// The body keeps everything that brought it down: the hits that took the leg stay
+        /// however many rounds went into it afterwards (raid of 2026-10-15: 242 hits on one
+        /// bot, and the cap of 64 had dropped the very ones that blacked the leg out).
+        /// What the cap thins, it thins from the rounds that left nothing at all before the
+        /// ones that at least cost the armour.
+        /// </summary>
+        [Fact]
+        public void The_cap_never_drops_what_changed_the_body()
+        {
+            VictimLedger.Clear();
+            var took = VictimLedger.Add("bot", Shot("LeftLeg", 40f), 4);
+            var pending = VictimLedger.Add("bot", Shot("LeftLeg", 0f, 30f), 4);
+            pending.PendingHp = 30f; // the damage lag: on its way
+            var bled = VictimLedger.Add("bot", Shot("RightArm", 0f, 5f), 4);
+            bled.Effects = HitEffect.LightBleeding;
+            var stop = Shot("Chest", 0f, 0f);
+            stop.Blocked = true;
+            stop.ArmorLoss = 3f;
+            VictimLedger.Add("bot", stop, 4);
+            for (var i = 0; i < 20; i++)
+            {
+                VictimLedger.Add("bot", Shot("LeftLeg", 0f, 8f), 4);
+            }
+
+            var hits = VictimLedger.HitsOf("bot");
+            Assert.Contains(took, hits);
+            Assert.Contains(pending, hits);
+            Assert.Contains(bled, hits);
+            Assert.Contains(stop, hits); // the empty rounds went first
+            Assert.Equal(3 + 4, hits.Count);
+            Assert.Equal(17, VictimLedger.Get("bot").Dropped);
+
+            for (var i = 0; i < 4; i++)
+            {
+                VictimLedger.Add("bot", Stop(), 4);
+            }
+
+            Assert.DoesNotContain(stop, VictimLedger.HitsOf("bot")); // then the oldest stop
+            Assert.Contains(took, VictimLedger.HitsOf("bot"));
+        }
+
+        private static VictimLedger.Hit Stop()
+        {
+            var h = Shot("Chest", 0f, 0f);
+            h.Blocked = true;
+            h.ArmorLoss = 2f;
+            return h;
         }
 
         [Fact]
@@ -344,6 +466,82 @@ namespace PLATE.Tests
         }
 
         /// <summary>
+        /// The Ledger pattern's two times: a delayed hit keeps when it happened and takes
+        /// when its health landed from the delivery; a spill row carries its hit's times; a
+        /// delivery without a time leaves effective_at as it was.
+        /// </summary>
+        [Fact]
+        public void A_delivery_sets_effective_at_and_keeps_created_at()
+        {
+            VictimLedger.Clear();
+            var hit = Shot("LeftArm", 0f, 20f);
+            hit.CreatedAt = 10f;
+            hit.EffectiveAt = float.NaN;
+            hit.PendingHp = 20f;
+            VictimLedger.Add("bot", hit, 64);
+
+            var spill = VictimLedger.AddOverflow("bot", hit, "Chest", 4f, 64);
+            Assert.Equal(10f, spill.CreatedAt);
+            Assert.True(float.IsNaN(spill.EffectiveAt));
+
+            VictimLedger.Deliver("bot", hit.Seq, 20f, 20f, 12.5f);
+            Assert.Equal(10f, hit.CreatedAt);
+            Assert.Equal(12.5f, hit.EffectiveAt);
+            Assert.Contains(" landed +2.50s", VictimLedger.Line(hit));
+
+            VictimLedger.Deliver("bot", hit.Seq, 0f);
+            Assert.Equal(12.5f, hit.EffectiveAt);
+
+            // a hit that landed when it happened says nothing more on its line
+            var plain = Shot("Chest", 10f, 10f);
+            plain.CreatedAt = plain.EffectiveAt = 11f;
+            Assert.DoesNotContain("landed", VictimLedger.Line(plain));
+        }
+
+        /// <summary>
+        /// Healing is recorded on a part a hit took health from, and only there; a run of it
+        /// is one record whose effective_at moves on with each tick, broken by a hit in
+        /// between. It keeps the part's hit icon (HasDamage), is never what killed, and the
+        /// diagnostic line and the summary name it apart from the hits.
+        /// </summary>
+        [Fact]
+        public void Healing_is_one_record_per_run_on_a_wounded_part()
+        {
+            VictimLedger.Clear();
+            Assert.Null(VictimLedger.AddHeal("bot", "LeftLeg", 5f, 1f, 64)); // nobody on record
+
+            var hit = Shot("LeftLeg", 43.3f, 43.3f);
+            hit.CreatedAt = hit.EffectiveAt = 1f;
+            VictimLedger.Add("bot", hit, 64);
+            Assert.Null(VictimLedger.AddHeal("bot", "RightLeg", 5f, 2f, 64)); // not wounded there
+            Assert.False(VictimLedger.HasDamage("bot", "RightLeg"));
+            Assert.True(VictimLedger.HasDamage("bot", "LeftLeg"));
+
+            var heal = VictimLedger.AddHeal("bot", "LeftLeg", 10f, 5f, 64);
+            Assert.True(VictimLedger.IsHeal(heal));
+            Assert.Same(heal, VictimLedger.AddHeal("bot", "LeftLeg", 12f, 6f, 64));
+            Assert.Equal(22f, heal.HealedHp);
+            Assert.Equal(5f, heal.CreatedAt);
+            Assert.Equal(6f, heal.EffectiveAt);
+            Assert.True(VictimLedger.ChangedBody(heal));
+
+            var again = Shot("LeftLeg", 20f, 20f);
+            again.CreatedAt = again.EffectiveAt = 7f;
+            VictimLedger.Add("bot", again, 64);
+            var second = VictimLedger.AddHeal("bot", "LeftLeg", 3f, 8f, 64);
+            Assert.NotSame(heal, second);
+
+            Assert.True(VictimLedger.MarkLethal("bot"));
+            Assert.True(again.Lethal);
+            Assert.False(second.Lethal);
+
+            Assert.Equal("#4 heal: +3 HP", VictimLedger.Line(second));
+            var summary = VictimLedger.Summary("bot")[0];
+            Assert.StartsWith("2 hits", summary);
+            Assert.Contains("healed +25 HP", summary);
+        }
+
+        /// <summary>
         /// A delivery to a part already destroyed takes nothing, and is over all the same:
         /// what was parked stops being pending (raid 2026-10-14: "0…" rows on an arm shot
         /// away, pending for ever).
@@ -391,10 +589,89 @@ namespace PLATE.Tests
             hit.PendingHp = 40f;
             Assert.Contains(" LAG 40", VictimLedger.Line(hit));
 
-            VictimLedger.Abandon("bot", hit.Seq);
+            hit.ArmorLoss = 2f; // something of it did land, so the record stays
+            Assert.Equal(VictimLedger.Abandoned.Kept, VictimLedger.Abandon("bot", hit.Seq));
             Assert.Equal(0f, hit.PendingHp);
             Assert.Equal(0f, hit.AppliedHp);
+            Assert.True(hit.Undelivered);
             Assert.DoesNotContain("LAG", VictimLedger.Line(hit));
+            Assert.Contains("UNDELIVERED", VictimLedger.Line(hit));
+        }
+
+        /// <summary>The ledger is what was applied: a delayed hit that landed nothing and
+        /// left nothing else is not in it.</summary>
+        [Fact]
+        public void A_delayed_hit_that_never_landed_and_left_nothing_is_removed()
+        {
+            VictimLedger.Clear();
+            var before = VictimLedger.Add("bot", Shot("Chest", 10f), 64);
+            var hit = VictimLedger.Add("bot", Shot("Stomach", 0f, 9.9f), 64);
+            hit.PendingHp = 9.9f;
+
+            Assert.Equal(VictimLedger.Abandoned.Removed, VictimLedger.Abandon("bot", hit.Seq, 9.9f));
+            Assert.Equal(new[] { before }, VictimLedger.HitsOf("bot"));
+            Assert.Equal(VictimLedger.Abandoned.None, VictimLedger.Abandon("bot", hit.Seq, 9.9f));
+        }
+
+        /// <summary>
+        /// A hit parks its own change and its spill; it is given up when the last of them
+        /// is, and a spill row that never landed takes its source's mark — and the source,
+        /// when that was all it still had.
+        /// </summary>
+        [Fact]
+        public void A_spill_that_never_landed_goes_with_its_source()
+        {
+            VictimLedger.Clear();
+            var hit = VictimLedger.Add("bot", Shot("Stomach", 0f, 100f), 64);
+            var spill = VictimLedger.AddOverflow("bot", hit, "Chest", 30f, 64);
+            spill.AppliedHp = 0f; // lagged: bound as nothing landed yet
+            hit.PendingHp = 100f;
+            spill.PendingHp = 30f;
+
+            Assert.Equal(VictimLedger.Abandoned.StillPending, VictimLedger.Abandon("bot", hit.Seq, 70f));
+            Assert.Equal(VictimLedger.Abandoned.Kept, VictimLedger.Abandon("bot", hit.Seq, 30f)); // its spill
+            Assert.Equal(VictimLedger.Abandoned.Removed, VictimLedger.Abandon("bot", spill.Seq, 30f));
+            Assert.Empty(VictimLedger.HitsOf("bot"));
+        }
+
+        [Fact]
+        public void A_delayed_hit_part_of_which_landed_stays_as_it_is()
+        {
+            VictimLedger.Clear();
+            var hit = VictimLedger.Add("bot", Shot("LeftArm", 0f, 40f), 64);
+            hit.PendingHp = 40f;
+            VictimLedger.Deliver("bot", hit.Seq, 20f, 20f);
+
+            Assert.Equal(VictimLedger.Abandoned.PartlyLanded, VictimLedger.Abandon("bot", hit.Seq, 20f));
+            Assert.False(hit.Undelivered);
+            Assert.Equal(20f, hit.AppliedHp);
+        }
+
+        /// <summary>
+        /// What a delayed hit's landing causes goes on the hit — the part it destroyed — or
+        /// on the spill row of the part it fell on.
+        /// </summary>
+        [Fact]
+        public void A_landing_s_debuffs_go_on_the_hit_or_its_spill_rows()
+        {
+            VictimLedger.Clear();
+            var hit = VictimLedger.Add("bot", Shot("LeftArm", 0f, 133.9f), 64);
+            VictimLedger.Add("bot", Shot("Chest", 5f), 64); // a later hit, not the landing's
+            var from = VictimLedger.Get("bot").NextSeq;
+            var spill = VictimLedger.AddOverflow("bot", hit, "Stomach", 30f, 64);
+
+            var placed = new List<LedgerEffects.Placed>
+            {
+                new LedgerEffects.Placed { Part = "LeftArm", Effect = HitEffect.PartDestroyed | HitEffect.HeavyBleeding },
+                new LedgerEffects.Placed { Part = "Stomach", Effect = HitEffect.PartDestroyed },
+                new LedgerEffects.Placed { Part = "Chest", Effect = HitEffect.Pain },
+            };
+            Assert.Same(hit, VictimLedger.AttachDelivered("bot", hit.Seq, hit.Seq, from, placed));
+
+            Assert.Equal(HitEffect.PartDestroyed | HitEffect.HeavyBleeding | HitEffect.Pain, hit.Effects);
+            Assert.Equal(HitEffect.PartDestroyed, spill.Effects);
+            Assert.Equal(HitEffect.None, VictimLedger.HitsOf("bot")[1].Effects);
+            Assert.Null(VictimLedger.AttachDelivered("bot", 99, 99, from, placed));
         }
     }
 }

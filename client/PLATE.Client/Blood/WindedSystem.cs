@@ -12,9 +12,9 @@ namespace PLATE.Client.Blood
     /// setter and restoration is held with the game's own DisableRestoration
     /// deadline, so heavy breathing, sway and the sprint gate all follow by
     /// themselves. A bot does not run on stamina, so it gets the mover's
-    /// sprint-pause deadline (same brake CrippleSystem uses), and a blow that
-    /// saturates the ramp hands it to DisorientationSystem — the custom fall-back +
-    /// mag-dump effect that replaced the vanilla flash and its side effects.
+    /// sprint-pause deadline (same brake CrippleSystem uses), and the blow is handed to
+    /// the bot's decision layer (Bots.BotBehaviour) — a crouch into cover, or at
+    /// full severity the daze that replaced the vanilla flash and its side effects.
     ///
     /// A volley is one blow: pellets landing in the same frame accumulate into a
     /// single severity, and each call upgrades the already-applied drain to the new
@@ -132,14 +132,13 @@ namespace PLATE.Client.Blood
                 bot.Mover?.Sprint(false, false);
                 bot.Mover?.SprintPause(lockSec);
 
-                // a blow that saturated the ramp scrambles the bot outright — our own
-                // disorientation (fall back + mag-dump at the remembered shooter), not
-                // the vanilla flash with its group-wide side effects
-                var disorientSec = PlateClientConfig.WindedDisorientSec.Value;
-                if (PlateClientConfig.WindedDisorientEnabled.Value && t >= 1f &&
-                    DisorientationSystem.Start(victim, attacker, disorientSec))
+                // what the bot does about it — a crouch out of the line of fire, or, at
+                // full severity, the daze (fall back + mag-dump at the remembered shooter;
+                // our own, not the vanilla flash with its group-wide side effects) — is the
+                // bot's decision layer's, which reads this blow from here
+                if (Bots.BotBehaviour.OnWinded(victim, attacker, t, lockSec))
                 {
-                    line += $", disoriented {disorientSec:0.#} s";
+                    line += $", dazed {PlateClientConfig.DazedSec.Value:0.#} s";
                 }
             }
 

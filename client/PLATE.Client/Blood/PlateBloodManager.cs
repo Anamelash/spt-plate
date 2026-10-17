@@ -10,8 +10,9 @@ namespace PLATE.Client.Blood
 {
     /// <summary>
     /// What opened an internal bleed. Every source here is a vessel inside a body
-    /// cavity: no dressing, tourniquet or hemostatic reaches those, which is what
-    /// separates them from the external bleeds vanilla already models.
+    /// cavity: no dressing or tourniquet reaches those, which is what separates them
+    /// from the external bleeds vanilla already models. Only a hemostatic drug in the
+    /// blood does (<see cref="PlateBloodManager.Hemostate"/>).
     /// </summary>
     internal enum EInternalBleedSource
     {
@@ -49,6 +50,20 @@ namespace PLATE.Client.Blood
         public float MlSec;
         public float StartedAt;
 
+        /// <summary>A hemostatic already acted on this bleed: what is left of it is what
+        /// the drug left, and a second dose does not take a share of the share.</summary>
+        public bool Hemostated;
+
+        /// <summary>
+        /// The bleed's own hemostasis — its class and its clot (<see cref="Hemostasis"/>).
+        /// Null lets the whole rate through, as a bleed made without one (the books' tests).
+        /// </summary>
+        public WoundFlow Wound;
+
+        /// <summary>The rate at this moment before the pressure: the resting rate times the
+        /// share the clot lets through.</summary>
+        public float FlowMlSec => MlSec * (Wound?.Share ?? 1f);
+
         /// <summary>
         /// Whichever of the two the source actually knew. Neither is derived from the
         /// other: the collider-to-part mapping is the game's, not ours, and a guess here
@@ -68,7 +83,8 @@ namespace PLATE.Client.Blood
         public float Cur;
         public float Max;
 
-        /// <summary>Open internal bleeds, one entry per causing hit. No field medicine closes these.</summary>
+        /// <summary>Open internal bleeds, one entry per causing hit. No dressing or tourniquet
+        /// closes these; a hemostatic drug does.</summary>
         public readonly List<InternalBleed> InternalBleeds = new List<InternalBleed>();
 
         /// <summary>Cached sum over <see cref="InternalBleeds"/> — the tick reads it every frame.</summary>
@@ -118,6 +134,42 @@ namespace PLATE.Client.Blood
 
         public float LastExternalDrainAt; // to pause passive regeneration
 
+        // --- circulation (Circulation, ShockDebt) ---
+
+        /// <summary>Sympathetic tone, 0..1 — follows the baroreflex with its lag.</summary>
+        public float Tone;
+
+        /// <summary>Mean arterial pressure over the resting one, as of the last tick.</summary>
+        public float Pressure = 1f;
+
+        /// <summary>Cardiac output over the resting one, as of the last tick.</summary>
+        public float Output = 1f;
+
+        /// <summary>Seconds the pressure has stayed under the collapse line.</summary>
+        public float CollapseClock;
+
+        /// <summary>Oxygen debt, ml/kg. Never paid back within a raid.</summary>
+        public float OxygenDebt;
+
+        /// <summary>The debt is past the coagulopathy share: clots form slower and hold worse.</summary>
+        public bool Coagulopathic;
+
+        /// <summary>What killed, once the circulation has.</summary>
+        public BloodDeath DeathCause;
+
+        /// <summary>Internal bleeding at this moment before the pressure, ml/s (clots applied).</summary>
+        public float InternalFlowMlSec;
+
+        public float NextCirculationLog;
+
+        /// <summary>Light bleeds that died down, for the tick to take off — never from inside
+        /// the game's own effect update, which is iterating the list they sit in.</summary>
+        public readonly List<object> StoppedBleeds = new List<object>();
+
+        /// <summary>Damage of the last penetrating hit per body part, HP — how long the light
+        /// bleed it opened takes to stop.</summary>
+        public readonly Dictionary<EBodyPart, float> LastHitDamage = new Dictionary<EBodyPart, float>();
+
         /// <summary>
         /// Blood actually leaving the body, ml/s, smoothed. The open bleeds' rates do not
         /// answer this on their own: they are throttled by hypotension and capped by
@@ -129,6 +181,7 @@ namespace PLATE.Client.Blood
         public int Tier;                  // 0..3
         public float NextEffectRefresh;
         public float NextCrippleCheck;
+        public float NextHemostaticCheck;
         public bool Crippled;
         public bool Dead;
         public bool DeathSuppressedLogged;
@@ -262,8 +315,8 @@ namespace PLATE.Client.Blood
                 s = new BloodState
                 {
                     Player = player,
-                    Max = PlateClientConfig.BloodMaxMl.Value,
-                    Cur = PlateClientConfig.BloodMaxMl.Value,
+                    Max = PlateClientConfig.BloodVolumeMl,
+                    Cur = PlateClientConfig.BloodVolumeMl,
                 };
                 States[player.ProfileId] = s;
             }
@@ -276,28 +329,71 @@ namespace PLATE.Client.Blood
             return profileId != null && States.TryGetValue(profileId, out var s) ? s : null;
         }
 
-        /// <summary>Flow self-limiting via hypotension: Q = Q0 * (V/Vmax)^beta.</summary>
-        public static float SelfLimit(BloodState s)
+        /// <summary>The circulation's constants from the config.</summary>
+        public static CirculationTuning CirculationTuning() => new CirculationTuning
         {
-            return Mathf.Pow(Mathf.Clamp01(s.Cur / s.Max), PlateClientConfig.SelfLimitBeta.Value);
-        }
+            StressedShare = PlateClientConfig.CircStressedShare.Value,
+            CollapseLoss = PlateClientConfig.CircCollapseLoss.Value,
+            ReflexTimeSec = PlateClientConfig.CircReflexTimeSec.Value,
+            VasoGain = PlateClientConfig.CircVasoGain.Value,
+            BaroSaturation = PlateClientConfig.CircBaroSaturation.Value,
+            CollapsePressure = PlateClientConfig.CircCollapseMap.Value,
+        };
+
+        /// <summary>The hemostasis constants from the config.</summary>
+        public static HemostasisTuning HemostasisTuning() => new HemostasisTuning
+        {
+            OozeShortestHp = PlateClientConfig.GuaranteedBleedMinDamage.Value,
+            OozeShortestSec = PlateClientConfig.OozeShortestStopSec.Value,
+            OozeLongestHp = PlateClientConfig.OozeLongestAtHp.Value,
+            OozeLongestSec = PlateClientConfig.OozeLongestStopSec.Value,
+            OozeStoppedAt = PlateClientConfig.OozeStoppedAt.Value,
+            ClotPressure = PlateClientConfig.ClotPressure.Value,
+            RebleedPressure = PlateClientConfig.RebleedPressure.Value,
+            ClotTimeSec = PlateClientConfig.ClotTimeSec.Value,
+            ClotResidual = PlateClientConfig.ClotResidual.Value,
+            CoagulopathyFactor = PlateClientConfig.CoagulopathyFactor.Value,
+        };
+
+        /// <summary>The shock constants from the config.</summary>
+        public static ShockTuning ShockTuning() => new ShockTuning
+        {
+            RestingVo2MlKgMin = PlateClientConfig.RestingVo2MlKgMin.Value,
+            CriticalDeliveryShare = PlateClientConfig.CriticalDeliveryShare.Value,
+            LethalDebtMlKg = PlateClientConfig.LethalOxygenDebtMlKg.Value,
+            CoagulopathyDebtShare = PlateClientConfig.CoagulopathyDebtShare.Value,
+            CollapsePressure = PlateClientConfig.CircCollapseMap.Value,
+            CollapseTimeSec = PlateClientConfig.CircCollapseTimeSec.Value,
+        };
 
         /// <summary>
-        /// "Blood pressure", %: 100 at full volume, 0 at the death point (ATLS-based
-        /// threshold from the config). One scale shared by the HUD, the Health tab
-        /// and the overlay.
+        /// The volume share the countdowns run to as "OUT": the circulation's collapse
+        /// under full tone, or the backstop if that comes first.
         /// </summary>
-        public static float PressurePct(BloodState s)
+        public static float OutShare()
         {
-            var death = PlateClientConfig.DeathThreshold.Value;
-            var frac = Mathf.Clamp01(s.Cur / s.Max);
-            return Mathf.Clamp01((frac - death) / (1f - death)) * 100f;
+            return Mathf.Max(Circulation.CollapseVolumeShare(CirculationTuning()),
+                PlateClientConfig.DeathThreshold.Value);
+        }
+
+        /// <summary>The shock line as a share of the resting pressure — where the shown
+        /// pressure turns into a warning.</summary>
+        public static float ShockLineShare()
+        {
+            var rest = PlateClientConfig.MapAtRestMmHg.Value;
+            return rest > 0f ? PlateClientConfig.ShockLineMmHg.Value / rest : 0f;
+        }
+
+        /// <summary>Mean arterial pressure in mmHg, for the journal.</summary>
+        public static float MapMmHg(float pressureShare)
+        {
+            return pressureShare * PlateClientConfig.MapAtRestMmHg.Value;
         }
 
         /// <summary>
         /// The next threshold below the current tier, as a fraction of maximum volume,
-        /// with the tag the HUD prints for it. Below tier 3 there is nothing left but the
-        /// death point, so that is what the countdown runs to.
+        /// with the tag the HUD prints for it. A tier the circulation collapses before is
+        /// never reached alive, so past the collapse the countdown runs to "OUT".
         /// </summary>
         public static void NextThreshold(int tier, out float fraction, out string label)
         {
@@ -306,19 +402,26 @@ namespace PLATE.Client.Blood
                 case 0:
                     fraction = PlateClientConfig.ThresholdTier1.Value;
                     label = "T1";
-                    return;
+                    break;
                 case 1:
                     fraction = PlateClientConfig.ThresholdTier2.Value;
                     label = "T2";
-                    return;
+                    break;
                 case 2:
                     fraction = PlateClientConfig.ThresholdTier3.Value;
                     label = "T3";
-                    return;
+                    break;
                 default:
-                    fraction = PlateClientConfig.DeathThreshold.Value;
+                    fraction = 0f;
                     label = "OUT";
-                    return;
+                    break;
+            }
+
+            var outShare = OutShare();
+            if (fraction <= outShare)
+            {
+                fraction = outShare;
+                label = "OUT";
             }
         }
 
@@ -371,8 +474,53 @@ namespace PLATE.Client.Blood
             }
         }
 
+        /// <summary>
+        /// Shows internal bleeding on its part in the health panel — the game's kind of
+        /// effect, one per part (<see cref="PlateInternalBleeding"/>). The blood it costs is
+        /// this manager's either way; without the effect registered the panel only shows
+        /// nothing, as it used to. A part without a known source is the chest's.
+        /// </summary>
+        private static void ShowInternal(Player player, EBodyPart part)
+        {
+            var ahc = player?.ActiveHealthController;
+            if (!CustomEffects.InternalBleedingRegistered || ahc == null || !ahc.IsAlive)
+            {
+                return;
+            }
+
+            try
+            {
+                foreach (var effect in ahc.GetAllActiveEffects())
+                {
+                    if (effect is PlateInternalBleeding shown && shown.BodyPart == part)
+                    {
+                        return;
+                    }
+                }
+
+                CustomEffects.EnsureIcon();
+                ahc.AddEffect<PlateInternalBleeding>(part);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning($"[PLATE] Internal bleeding effect not shown: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// How an internal bleed of this source stops: the cavity vessels of a destroyed
+        /// abdomen as a vessel; a torn or contused organ, blunt trauma and blast as an organ.
+        /// An organ bleed names its own class (the aorta and the heart are vessels).
+        /// </summary>
+        public static WoundClass ClassOf(EInternalBleedSource source)
+        {
+            return source == EInternalBleedSource.PartDestroyed ? WoundClass.Vessel
+                : WoundClass.Parenchyma;
+        }
+
         public static void AddInternal(Player player, float mlSec, EInternalBleedSource source,
-            EBodyPart? part = null, EBodyPartColliderType? collider = null)
+            EBodyPart? part = null, EBodyPartColliderType? collider = null,
+            WoundClass? woundClass = null)
         {
             var s = GetOrCreate(player);
             if (s == null || s.Dead)
@@ -393,6 +541,20 @@ namespace PLATE.Client.Blood
                 return;
             }
 
+            // a hemostatic in the blood: the bleed opens already treated — at the residual
+            // share, or not at all, as the game's stimulant refuses a new external bleed
+            var hemostated = HemostaticActive(player.ActiveHealthController);
+            if (hemostated)
+            {
+                mlSec *= PlateClientConfig.HemostaticInternalResidual.Value;
+                if (mlSec <= 0f)
+                {
+                    HitFeed.PushPanel($"{OverlayHud.NameOf(player)} internal bleeding " +
+                                      $"({source}) held by a hemostatic");
+                    return;
+                }
+            }
+
             var bleed = new InternalBleed
             {
                 Source = source,
@@ -400,16 +562,162 @@ namespace PLATE.Client.Blood
                 Collider = collider,
                 MlSec = mlSec,
                 StartedAt = Time.time,
+                Hemostated = hemostated,
+                Wound = new WoundFlow { Class = woundClass ?? ClassOf(source), RateMlSec = mlSec },
             };
             s.InternalBleeds.Add(bleed);
             s.InternalMlSec += mlSec;
+            s.InternalFlowMlSec += mlSec;
 
-            // not an effect of the game's, so the hit ledger cannot see it in the effect
-            // list; it reads it from here when this frame's hit lands
+            // the hit ledger is told rather than left to find the effect: a second bleed into
+            // a part that already shows one adds no effect, and is still this hit's
             LedgerSlots.AddEffect(player.ProfileId, HitEffect.InternalBleeding, Time.frameCount);
+            ShowInternal(player, part ?? EBodyPart.Chest);
 
             HitFeed.PushPanel($"{OverlayHud.NameOf(player)} +internal bleeding {bleed} " +
                               $"(total {s.InternalMlSec:0.#} ml/s)");
+        }
+
+        /// <summary>How often an open internal bleed looks for a hemostatic in the blood, s.
+        /// The drug's own onset is not modelled finer than the game's buff tick.</summary>
+        private const float HemostaticCheckSec = 0.5f;
+
+        /// <summary>
+        /// Whether a hemostatic acts in this body now: a stimulant buff that stops all
+        /// blood loss (the game's RemoveAllBloodLosses — Zagustin, AHF1-M, Perfotoran),
+        /// asked the way the game asks it before it lets a bleed open.
+        /// </summary>
+        public static bool HemostaticActive(ActiveHealthController ahc)
+        {
+            if (ahc == null || !PlateClientConfig.HemostaticStopsInternal.Value)
+            {
+                return false;
+            }
+
+            try
+            {
+                return ahc.HasBloodLossBlockers();
+            }
+            catch (Exception ex)
+            {
+                LogError(ex);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// What a hemostatic does to the open internal bleeds: each not yet treated keeps
+        /// <paramref name="residual"/> of its rate, for good, and one left at nothing is
+        /// closed. The game's stimulant closes every external bleed the same way the moment
+        /// it acts, and a closed bleed does not come back when the drug wears off — the clot
+        /// has formed. Returns how many bleeds the call changed; the cached sum follows.
+        /// </summary>
+        internal static int Hemostate(List<InternalBleed> bleeds, ref float sumMlSec,
+            float residual)
+        {
+            var changed = 0;
+            for (var i = bleeds.Count - 1; i >= 0; i--)
+            {
+                var bleed = bleeds[i];
+                if (bleed.Hemostated)
+                {
+                    continue;
+                }
+
+                changed++;
+                bleed.MlSec *= residual;
+                bleed.Hemostated = true;
+                if (bleed.MlSec <= 0f)
+                {
+                    bleeds.RemoveAt(i);
+                }
+                else
+                {
+                    bleeds[i] = bleed;
+                }
+            }
+
+            if (changed > 0)
+            {
+                sumMlSec = 0f;
+                foreach (var bleed in bleeds)
+                {
+                    sumMlSec += bleed.MlSec;
+                }
+            }
+
+            return changed;
+        }
+
+        private static void ApplyHemostatic(BloodState s)
+        {
+            if (!HemostaticActive(s.Player?.ActiveHealthController))
+            {
+                return;
+            }
+
+            var before = InternalSummary(s);
+            if (Hemostate(s.InternalBleeds, ref s.InternalMlSec,
+                    PlateClientConfig.HemostaticInternalResidual.Value) == 0)
+            {
+                return;
+            }
+
+            HideClosedInternal(s);
+            HitFeed.PushPanel($"{OverlayHud.NameOf(s.Player)} hemostatic: internal bleeding " +
+                              $"{before} -> {InternalSummary(s)}");
+        }
+
+        /// <summary>
+        /// Takes the internal-bleeding effect off every part that no longer bleeds inside —
+        /// the panel shows what bleeds, and after a hemostatic that may be nothing.
+        /// </summary>
+        private static void HideClosedInternal(BloodState s)
+        {
+            var ahc = s.Player?.ActiveHealthController;
+            if (!CustomEffects.InternalBleedingRegistered || ahc == null)
+            {
+                return;
+            }
+
+            try
+            {
+                List<PlateInternalBleeding> closed = null;
+                foreach (var effect in ahc.GetAllEffects())
+                {
+                    if (effect is PlateInternalBleeding shown && !BleedsInside(s, shown.BodyPart))
+                    {
+                        (closed ??= new List<PlateInternalBleeding>()).Add(shown);
+                    }
+                }
+
+                if (closed != null)
+                {
+                    foreach (var shown in closed)
+                    {
+                        shown.ForceRemove();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning($"[PLATE] Internal bleeding effect not removed: {ex.Message}");
+            }
+        }
+
+        /// <summary>Whether an open internal bleed sits in this part — a bleed without a known
+        /// part is the chest's, as <see cref="ShowInternal"/> shows it.</summary>
+        private static bool BleedsInside(BloodState s, EBodyPart part)
+        {
+            foreach (var bleed in s.InternalBleeds)
+            {
+                if ((bleed.Part ?? EBodyPart.Chest) == part)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -475,7 +783,6 @@ namespace PLATE.Client.Blood
             States.Clear();
             CrippleSystem.Clear();
             WindedSystem.Clear();
-            DisorientationSystem.Clear();
         }
 
         /// <summary>
@@ -685,14 +992,17 @@ namespace PLATE.Client.Blood
         /// One frame of blood leaving the body: what the open wounds ask for, what the
         /// cardiac output lets through, and where it is charged. Free of the clock and the
         /// config so it can be checked at a desk — the caller hands in the rate multiplier,
-        /// the internal rate it allows, the hypotension factor and the cap.
+        /// the internal rate it allows, the pressure term and the cap.
         /// </summary>
+        /// <param name="pressureFactor">The wound flow's pressure term, p^gamma — external
+        /// bleeds arrive with theirs already applied.</param>
+        /// <param name="capMl">What the heart pumps this frame — no wound bleeds more.</param>
         /// <returns>Millilitres that actually left.</returns>
         internal static float Drain(BloodState s, float mult, float internalMlSec,
-            float selfLimit, float capMl, float dt, float[] drainedByRegion)
+            float pressureFactor, float capMl, float dt, float[] drainedByRegion)
         {
-            // total blood loss per frame is capped by cardiac output (~5 L/min):
-            // no matter how many wounds there are, blood physically cannot drain faster.
+            // total blood loss per frame is capped by the live cardiac output: no matter
+            // how many wounds there are, blood cannot leave faster than the heart pumps it.
             // The cap is scaled by the same multiplier — otherwise a raised bleed rate
             // would do nothing for anyone already bleeding at the physiological ceiling
             var external = 0f;
@@ -701,7 +1011,7 @@ namespace PLATE.Client.Blood
                 external += s.PendingExternalMl[i] * mult;
             }
 
-            var internalMl = internalMlSec * selfLimit * dt;
+            var internalMl = internalMlSec * pressureFactor * dt;
             var drain = external + internalMl;
             var applied = Mathf.Min(drain, capMl);
             s.Cur = Mathf.Max(0f, s.Cur - applied);
@@ -740,16 +1050,23 @@ namespace PLATE.Client.Blood
             }
 
             // the internal side arrives as one number; split it across the open bleeds in
-            // proportion to their rates, which is what made it that number
+            // proportion to their rates as their clots let them through, which is what made
+            // it that number
             var internalApplied = (wanted - externalWanted) * scale;
-            if (internalApplied <= 0f || s.InternalMlSec <= 1e-6f)
+            var flowSum = 0f;
+            foreach (var bleed in s.InternalBleeds)
+            {
+                flowSum += bleed.FlowMlSec;
+            }
+
+            if (internalApplied <= 0f || flowSum <= 1e-6f)
             {
                 return;
             }
 
             foreach (var bleed in s.InternalBleeds)
             {
-                var share = internalApplied * bleed.MlSec / s.InternalMlSec;
+                var share = internalApplied * bleed.FlowMlSec / flowSum;
                 drainedByRegion[(int)RegionOf(bleed)] += share;
                 s.LostInternalMl[PartSlot(bleed.Part)] += share;
             }
@@ -803,13 +1120,32 @@ namespace PLATE.Client.Blood
             CrippleSystem.TickFall(s, dt);
             PerfTrace.End("cripple.fall", tf);
 
+            if (s.InternalBleeds.Count > 0 && Time.time >= s.NextHemostaticCheck)
+            {
+                s.NextHemostaticCheck = Time.time + HemostaticCheckSec;
+                ApplyHemostatic(s);
+            }
+
+            // the circulation first: what the volume can hold decides the output that caps
+            // the drain and the pressure that drives every wound
+            var circulation = CirculationTuning();
+            var reading = Circulation.Step(ref s.Tone, s.Max > 0f ? s.Cur / s.Max : 0f, dt,
+                circulation);
+            s.Pressure = reading.Pressure;
+            s.Output = reading.Output;
+
+            TakeOffStoppedBleeds(s);
+            StepInternalHemostasis(s, dt);
+
             // read through the toggle and the multiplier rather than the stored rate, so
             // both take effect immediately in F12 instead of after the raid
             var mult = BleedRateMult(s.Player);
-            var internalMlSec = InternalAllowed(s.Player) ? s.InternalMlSec * mult : 0f;
+            var internalMlSec = InternalAllowed(s.Player) ? s.InternalFlowMlSec * mult : 0f;
             SnapshotParts(s);
-            var applied = Drain(s, mult, internalMlSec, SelfLimit(s),
-                PlateClientConfig.CardiacOutputMlSec.Value * mult * dt, dt, DrainedByRegion);
+            var applied = Drain(s, mult, internalMlSec,
+                Circulation.FlowFactor(s.Pressure, PlateClientConfig.WoundFlowExponent.Value),
+                PlateClientConfig.CardiacOutputMlSec.Value * s.Output * mult * dt, dt,
+                DrainedByRegion);
 
             // The same number as a rate, low-passed for the HUD: external bleeding lands
             // in bursts, and an unsmoothed reading flickers between zero and a spike.
@@ -825,38 +1161,64 @@ namespace PLATE.Client.Blood
                 s.Cur = Mathf.Min(s.Max, s.Cur + PlateClientConfig.PassiveRegenMlMin.Value / 60f * dt);
             }
 
+            // what the failing circulation owes: the collapse clock and the oxygen debt
+            var shock = ShockTuning();
+            s.CollapseClock = ShockDebt.CollapseClock(s.CollapseClock, s.Pressure, dt, shock);
+            s.OxygenDebt = ShockDebt.Accrue(s.OxygenDebt, s.Output, dt, shock);
+            var coagulopathic = ShockDebt.Coagulopathic(s.OxygenDebt, shock);
+            if (coagulopathic != s.Coagulopathic)
+            {
+                s.Coagulopathic = coagulopathic;
+                HitFeed.PushPanel($"{OverlayHud.NameOf(s.Player)} coagulopathy " +
+                                  (coagulopathic ? "ON" : "off") + $": {DebtLine(s, shock)}");
+            }
+
+            LogCirculation(s, applied, shock);
+
             var frac = s.Cur / s.Max;
             var pinned = false;
 
             // death from blood loss (per category — see the Death from bleeding flags)
-            if (frac <= PlateClientConfig.DeathThreshold.Value)
+            var verdict = ShockDebt.Verdict(frac, PlateClientConfig.DeathThreshold.Value,
+                s.CollapseClock, s.OxygenDebt, shock);
+            if (verdict != BloodDeath.None)
             {
                 if (DeathAllowed(s.Player))
                 {
                     s.Dead = true;
+                    s.DeathCause = verdict;
                     HitFeed.PushPanel($"{OverlayHud.NameOf(s.Player)} EXSANGUINATED " +
-                                      $"({s.Cur:0}/{s.Max:0} ml)");
+                                      $"({s.Cur:0}/{s.Max:0} ml): {DeathLine(s, shock)}");
                     if (PlateClientConfig.CorpseHealthTab.Value)
                     {
-                        VictimLedger.MarkExsanguination(s.Player.ProfileId, s.Cur, s.Max);
+                        VictimLedger.MarkExsanguination(s.Player.ProfileId, s.Cur, s.Max, verdict);
                         LedgerDiagnostics.Death(OverlayHud.NameOf(s.Player), s.Player.ProfileId,
-                            "bled out");
+                            "bled out: " + DeathLine(s, shock));
                     }
 
                     s.Player.ActiveHealthController?.Kill(EDamageType.HeavyBleeding);
                     return;
                 }
 
-                // death disabled for this category: pressure bottoms out at 0%,
-                // volume is held at the threshold, tier 3 debuffs remain
-                s.Cur = s.Max * PlateClientConfig.DeathThreshold.Value;
-                frac = PlateClientConfig.DeathThreshold.Value;
+                // death disabled for this category: the volume is held where the
+                // circulation still stands, the clock and the debt stop short of killing,
+                // the tier debuffs remain
+                var floor = Mathf.Max(PlateClientConfig.DeathThreshold.Value,
+                    Circulation.CollapseVolumeShare(circulation));
+                if (frac < floor)
+                {
+                    s.Cur = s.Max * floor;
+                    frac = floor;
+                }
+
+                s.CollapseClock = 0f;
+                s.OxygenDebt = Mathf.Min(s.OxygenDebt, shock.LethalDebtMlKg);
                 pinned = true;
                 if (!s.DeathSuppressedLogged)
                 {
                     s.DeathSuppressedLogged = true;
-                    HitFeed.PushPanel($"{OverlayHud.NameOf(s.Player)} BP 0% — death disabled " +
-                                      "for this category, pinned at threshold");
+                    HitFeed.PushPanel($"{OverlayHud.NameOf(s.Player)} {verdict} — death " +
+                                      "disabled for this category, pinned");
                 }
             }
 
@@ -886,6 +1248,121 @@ namespace PLATE.Client.Blood
             }
 
             UpdateHeartbeat(s, tier);
+        }
+
+        /// <summary>
+        /// Takes off the game's effect of every light bleed that died down since the last
+        /// tick. Done here and not where the bleed noticed it: that is inside the game's own
+        /// effect update, which is walking the list the effect sits in.
+        /// </summary>
+        private static void TakeOffStoppedBleeds(BloodState s)
+        {
+            if (s.StoppedBleeds.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var effect in s.StoppedBleeds)
+            {
+                try
+                {
+                    (effect as ActiveHealthController.Effect)?.ForceRemove();
+                }
+                catch (Exception ex)
+                {
+                    Plugin.Log.LogWarning($"[PLATE] Stopped bleed not removed: {ex.Message}");
+                }
+            }
+
+            s.StoppedBleeds.Clear();
+        }
+
+        /// <summary>
+        /// The clot of every open internal bleed at the pressure of this tick, and the
+        /// bleeding as their clots let it through. A bleed a hemostatic acted on keeps what
+        /// the drug left and is torn by no pressure.
+        /// </summary>
+        private static void StepInternalHemostasis(BloodState s, float dt)
+        {
+            var tuning = HemostasisTuning();
+            var flow = 0f;
+            foreach (var bleed in s.InternalBleeds)
+            {
+                var wound = bleed.Wound;
+                if (wound != null && !bleed.Hemostated)
+                {
+                    var e = Hemostasis.Step(wound, s.Pressure, dt, tuning, s.Coagulopathic);
+                    wound.Share = Hemostasis.Factor(wound, tuning, s.Coagulopathic);
+                    LogClot(s, e, bleed.Zone, $"internal {bleed.Source}", wound);
+                }
+
+                flow += bleed.FlowMlSec;
+            }
+
+            s.InternalFlowMlSec = flow;
+        }
+
+        /// <summary>A clot that formed or burst, or a light bleed that stopped — one journal line.</summary>
+        internal static void LogClot(BloodState s, ClotEvent e, string where, string what,
+            WoundFlow wound)
+        {
+            switch (e)
+            {
+                case ClotEvent.Forming:
+                    HitFeed.PushPanel($"{OverlayHud.NameOf(s.Player)} clot: {where} {what} " +
+                                      $"forming (p {s.Pressure:0.00})");
+                    break;
+                case ClotEvent.Burst:
+                    HitFeed.PushPanel($"{OverlayHud.NameOf(s.Player)} clot: {where} {what} " +
+                                      $"burst (p {s.Pressure:0.00})");
+                    break;
+                case ClotEvent.Stopped:
+                    HitFeed.PushPanel($"{OverlayHud.NameOf(s.Player)} bleed stopped: {where} " +
+                                      $"{what}, {wound.LostMl:0} ml in {wound.Age:0} s");
+                    break;
+            }
+        }
+
+        /// <summary>How often the circulation is written to the journal while blood is leaving, s.</summary>
+        private const float CirculationLogSec = 10f;
+
+        private static void LogCirculation(BloodState s, float appliedMl, in ShockTuning shock)
+        {
+            if (appliedMl <= 0f || Time.time < s.NextCirculationLog)
+            {
+                return;
+            }
+
+            s.NextCirculationLog = Time.time + CirculationLogSec;
+            HitFeed.PushPanel($"{OverlayHud.NameOf(s.Player)} {CirculationLine(s)}, " +
+                              DebtLine(s, shock));
+        }
+
+        /// <summary><c>circ: V 72% tone 0.86 CO 37 ml/s MAP 0.80 (74 mmHg)</c></summary>
+        public static string CirculationLine(BloodState s)
+        {
+            var volume = s.Max > 0f ? s.Cur / s.Max * 100f : 0f;
+            return $"circ: V {volume:0}% tone {s.Tone:0.00} " +
+                   $"CO {PlateClientConfig.CardiacOutputMlSec.Value * s.Output:0} ml/s " +
+                   $"MAP {s.Pressure:0.00} ({MapMmHg(s.Pressure):0} mmHg)";
+        }
+
+        private static string DebtLine(BloodState s, in ShockTuning shock)
+        {
+            return $"shock debt {s.OxygenDebt:0}/{shock.LethalDebtMlKg:0} ml/kg";
+        }
+
+        private static string DeathLine(BloodState s, in ShockTuning shock)
+        {
+            switch (s.DeathCause)
+            {
+                case BloodDeath.Collapse:
+                    return $"collapse (MAP {s.Pressure:0.00} for {s.CollapseClock:0} s)";
+                case BloodDeath.OxygenDebt:
+                    return $"oxygen debt ({DebtLine(s, shock)})";
+                default:
+                    return "volume below the death threshold";
+            }
         }
 
         /// <summary>
@@ -1034,13 +1511,15 @@ namespace PLATE.Client.Blood
             s.Tier = newTier;
             ApplyStamina(s);
 
-            var bp = (int)PressurePct(s);
-            HitFeed.PushPanel($"{OverlayHud.NameOf(s.Player)} BP {bp}% ({s.Cur:0} ml) -> tier {newTier}" +
+            var map = MapMmHg(s.Pressure);
+            HitFeed.PushPanel($"{OverlayHud.NameOf(s.Player)} MAP {map:0} mmHg ({s.Cur:0} ml) " +
+                              $"-> tier {newTier}" +
                               (s.InternalBleeds.Count > 0 ? $", internal: {InternalSummary(s)}" : ""));
+            HitFeed.PushPanel($"  {CirculationLine(s)}");
             if (!s.Player.IsYourPlayer)
             {
                 HitFeed.PushFloat(s.Player.ProfileId, s.Player.Position + Vector3.up * 1.6f,
-                    $"BP {bp}%", new Color(0.85f, 0.2f, 0.2f));
+                    $"MAP {map:0}", new Color(0.85f, 0.2f, 0.2f));
             }
         }
 

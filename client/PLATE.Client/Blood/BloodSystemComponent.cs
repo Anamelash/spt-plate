@@ -54,11 +54,13 @@ namespace PLATE.Client.Blood
                 _synced = true;
                 var state = PlateBloodManager.GetOrCreate(gw.MainPlayer);
                 var saved = BloodSync.GetCached();
-                if (state != null && saved != null)
+                if (state != null && saved != null && saved.Max > 0)
                 {
-                    state.Max = (float)saved.Max;
-                    state.Cur = Mathf.Clamp((float)saved.Cur, 0f, state.Max);
-                    Plugin.Log.LogInfo($"[PLATE] Blood restored from profile: " +
+                    // the profile keeps the share, not the body: the volume is derived
+                    // from the body mass, and a record written under another one (5000 ml
+                    // before the body mass) carries over as the share of it that was left
+                    state.Cur = state.Max * Mathf.Clamp01((float)(saved.Cur / saved.Max));
+                    Plugin.Verbose($"[PLATE] Blood restored from profile: " +
                                        $"{state.Cur:0}/{state.Max:0} ml");
                 }
             }
@@ -120,7 +122,7 @@ namespace PLATE.Client.Blood
             if (!_controlLogged)
             {
                 _controlLogged = true;
-                Plugin.Log.LogInfo($"[PLATE] HUD shown: InRaid={game.InRaid}, " +
+                Plugin.Verbose($"[PLATE] HUD shown: InRaid={game.InRaid}, " +
                                    $"status={game.Status}, timer={timer.StartDateTime}");
             }
 

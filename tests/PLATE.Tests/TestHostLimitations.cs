@@ -84,6 +84,11 @@ namespace PLATE.Tests
                     failures);
                 ProbeEcall("ledger:StashClosePrefix", PatchTargets.ComplexStashPanel_Close,
                     failures);
+                ProbeEcall("ledger:KillListShowPostfix", PatchTargets.KillList_Show, failures);
+                ProbeEcall("ledger:KillRowShowPostfix", PatchTargets.KillListVictim_Show,
+                    failures);
+                ProbeEcall("ledger:ConfigurePostfix", PatchTargets.ItemUiContext_Configure,
+                    failures);
                 _ledgerUiFailures = failures;
             }
         }

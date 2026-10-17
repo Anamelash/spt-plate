@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using PLATE.Client.Ballistics;
 
@@ -52,6 +53,9 @@ namespace PLATE.Client.Overlay
         /// <summary>Nothing lost.</summary>
         public const string NoDamageColor = "#7FC46A";
 
+        /// <summary>Health given back: a row of healing.</summary>
+        public const string HealColor = "#7FC46A";
+
         /// <summary>Debuffs that bleed or destroy.</summary>
         public const string EffectRedColor = OrganColor;
 
@@ -61,17 +65,10 @@ namespace PLATE.Client.Overlay
         /// <summary>Stamina, as the game's own bar.</summary>
         public const string StaminaColor = "#64B5F6";
 
-        public const string LethalColor = "#FFFFFF";
-
         /// <summary>Alpha of what is service text or a gap rather than data.</summary>
         public const string DimAlpha = "#66";
 
         public const string FullAlpha = "#FF";
-
-        /// <summary>Size of the legend and the column header against the rows, %.</summary>
-        public const int LegendSizePct = 75;
-
-        public const int PercentScale = 100;
 
         /// <summary>
         /// A tooltip is a column of lines under the cursor; past a screen of them it is no
@@ -107,9 +104,6 @@ namespace PLATE.Client.Overlay
         /// <summary>After the health lost: part of what was dealt spilled into other parts.</summary>
         public const string OverflowOutGlyph = "+";
 
-        /// <summary>Health still on its way: the damage lag has not delivered it.</summary>
-        public const string PendingGlyph = "…";
-
         /// <summary>Before the health lost: what spilled over here from another part.</summary>
         public const string OverflowInGlyph = "←";
 
@@ -124,12 +118,6 @@ namespace PLATE.Client.Overlay
 
         /// <summary>Between items of one line.</summary>
         public const string Separator = " · ";
-
-        /// <summary>Between the glyph entries of the legend.</summary>
-        public const string LegendGap = "  ";
-
-        /// <summary>The header's size against the rows', as a factor.</summary>
-        public static float HeaderScale => LegendSizePct / (float)PercentScale;
 
         /// <summary>How far an icon advances the text, em: the picture is one em tall and
         /// as wide as its own proportions, and this leaves a little air after it.</summary>
@@ -225,6 +213,10 @@ namespace PLATE.Client.Overlay
         /// <summary>How wide plain text sets at the rows' size, em.</summary>
         public Func<string, float> TextEm;
 
+        /// <summary>How wide an icon tag sets, em, measured by the label that draws it;
+        /// null = <see cref="LedgerStyle.IconEm"/>.</summary>
+        public Func<string, float> IconEm;
+
         /// <summary>The table alone in <paramref name="culture"/>, with parts and damage
         /// types as the ledger stores them, glyphs for icons, and widths estimated
         /// by length — what a test can build without a game.</summary>
@@ -251,10 +243,11 @@ namespace PLATE.Client.Overlay
     /// Which shot each record belongs to. A bullet that crosses two hitboxes, its
     /// fragments, the central wound it carries on to the chest, what its excess spilled
     /// into other parts — all one shot. A record continues a shot when it is the central
-    /// wound or the overflow of an earlier record, or when it came from the same
-    /// projectile chain (the chain's root serial, the part of the journal's chain id
-    /// before the slash). A record with no chain — a fall, a blast nobody saw arrive — is
-    /// a shot of its own.
+    /// wound or the overflow of an earlier record, when it is a pellet of the same volley
+    /// (<see cref="VictimLedger.Hit.Volley"/>: a shell is one shot, however many pellets
+    /// it put into the body), or when it came from the same projectile chain (the chain's
+    /// root serial, the part of the journal's chain id before the slash). A record with
+    /// no chain — a fall, a blast nobody saw arrive — is a shot of its own.
     /// </summary>
     internal sealed class ShotKeys
     {
@@ -290,10 +283,20 @@ namespace PLATE.Client.Overlay
             var unique = 0;
             foreach (var h in v.Hits)
             {
+                if (VictimLedger.IsHeal(h))
+                {
+                    continue; // healing is not a shot: no key, a row of its own
+                }
+
                 string key = null;
                 if (h.CentralOf > 0)
                 {
                     bySeq.TryGetValue(h.CentralOf, out key);
+                }
+
+                if (key == null && h.Volley > 0)
+                {
+                    key = "v" + h.Volley.ToString(CultureInfo.InvariantCulture);
                 }
 
                 if (key == null)
@@ -345,12 +348,50 @@ namespace PLATE.Client.Overlay
 
         public string Key;
 
+        /// <summary>The row is healing given back to the part, not a shot.</summary>
+        public bool Heal => VictimLedger.IsHeal(First);
+
         /// <summary>
-        /// The rows of <paramref name="part"/>, in the order of their first records: the
-        /// records of one shot gather into one row wherever they lie in the list (a
-        /// fragment can land after other shots), a spill of overflow is a row by itself.
+        /// When the row's result first took effect on the body (the earliest
+        /// <c>effective_at</c> of its records); infinity while none of it has.
+        /// </summary>
+        public float EffectiveAt
+        {
+            get
+            {
+                var at = float.PositiveInfinity;
+                foreach (var h in Records)
+                {
+                    if (!float.IsNaN(h.EffectiveAt) && h.EffectiveAt < at)
+                    {
+                        at = h.EffectiveAt;
+                    }
+                }
+
+                return at;
+            }
+        }
+
+        /// <summary>
+        /// The rows of <paramref name="part"/>, in the order their results took effect on
+        /// the body (<see cref="EffectiveAt"/>) — the ledger's posting order, which with the
+        /// damage lag is not the order of the shots: a shot whose health landed after the
+        /// part was gone stands after the one that took it. Rows with the same time, or
+        /// with none, keep the order of their first records. The records of one shot
+        /// gather into one row wherever they lie in the list (a fragment can land after
+        /// other shots); a spill of overflow and a run of healing are rows by themselves.
         /// </summary>
         public static List<ShotRow> Of(VictimLedger.Victim v, string part, ShotKeys keys)
+        {
+            var rows = Gather(v, part, keys);
+
+            // stable: equal times keep the list's order
+            return rows.Select((row, i) => (row, i))
+                .OrderBy(x => x.row.EffectiveAt).ThenBy(x => x.i)
+                .Select(x => x.row).ToList();
+        }
+
+        private static List<ShotRow> Gather(VictimLedger.Victim v, string part, ShotKeys keys)
         {
             var rows = new List<ShotRow>();
             if (v == null || part == null)
@@ -393,16 +434,16 @@ namespace PLATE.Client.Overlay
     /// What a row — or a run of rows shown as one — adds up to. Health lost is the sum of
     /// what every record cost; the wound and the blunt trauma likewise; the armour is
     /// pierced only where a wound channel came out of it (no channel, not pierced) and met
-    /// when any record touched it; the energy is the projectile's on arrival at the part,
-    /// from the first record that saw it; the organ is the first one struck; debuffs are
-    /// every record's.
+    /// when any record touched it; the energy is what the projectiles brought on arrival at
+    /// the part — each projectile chain counted once, from its first record that saw it, so
+    /// a bullet's is its own and a volley's is the sum of its pellets'; the organ is the
+    /// first one struck; debuffs are every record's.
     /// </summary>
     internal struct Figures
     {
         public float Lost;
 
         /// <summary>Health the rows have cost but the body has not given up yet (damage lag).</summary>
-        public float Pending;
         public float? Wound;
         public float? Blunt;
         public float ArmourLoss;
@@ -410,6 +451,14 @@ namespace PLATE.Client.Overlay
         public bool ArmourMet;
         public float? EnergyJ;
         public OrganZone Organ;
+
+        /// <summary>The channel itself struck <see cref="Organ"/>; false when only the
+        /// temporary cavity reached it.</summary>
+        public bool OrganDirect;
+
+        /// <summary>Health given back by the healing among the records.</summary>
+        public float Healed;
+
         public bool Lethal;
         public bool OverflowOut;
         public bool OverflowIn;
@@ -418,7 +467,14 @@ namespace PLATE.Client.Overlay
         /// <summary>A wound channel was cut.</summary>
         public bool Channel => Wound.HasValue && Wound.Value > 0f;
 
-        public bool Pierced => ArmourMet && Channel;
+        /// <summary>A channel was cut whose health never landed (the victim died first):
+        /// not shown as a wound, but the armour was pierced all the same.</summary>
+        public bool UndeliveredChannel;
+
+        public bool Pierced => ArmourMet && (Channel || UndeliveredChannel);
+
+        /// <summary>The projectile chains whose energy on arrival is already counted.</summary>
+        private HashSet<string> _energyChains;
 
         public static Figures Of(IEnumerable<ShotRow> rows)
         {
@@ -446,8 +502,10 @@ namespace PLATE.Client.Overlay
         private void Add(VictimLedger.Hit h)
         {
             Lost += LedgerFormat.Finite(h.AppliedHp);
-            Pending += LedgerFormat.Finite(h.PendingHp);
+            Healed += LedgerFormat.Finite(h.HealedHp);
             ArmourLoss += LedgerFormat.Finite(h.ArmorLoss);
+            UndeliveredChannel |= h.Undelivered && !h.Blocked &&
+                                  (h.HasBabt ? h.WoundHp > 0f : h.RawHp > 0f);
 
             var wound = LedgerFormat.WoundOf(h);
             if (wound.HasValue)
@@ -487,14 +545,22 @@ namespace PLATE.Client.Overlay
                 }
             }
 
-            if (!EnergyJ.HasValue && h.HasImpact)
+            // each projectile once, on its arrival: a bullet's later records (its exit
+            // through another hitbox, its fragments) share its chain and add nothing; a
+            // volley's pellets are chains of their own and add up
+            if (h.HasImpact)
             {
-                EnergyJ = LedgerFormat.Finite(h.EnergyJ);
+                var chain = ShotKeys.ChainRoot(h.ChainId);
+                if (chain == null ? !EnergyJ.HasValue : (_energyChains ??= new HashSet<string>()).Add(chain))
+                {
+                    EnergyJ = (EnergyJ ?? 0f) + LedgerFormat.Finite(h.EnergyJ);
+                }
             }
 
             if (Organ == OrganZone.None)
             {
                 Organ = h.Organ;
+                OrganDirect = h.OrganDirect;
             }
 
             Lethal |= h.Lethal;
@@ -559,12 +625,14 @@ namespace PLATE.Client.Overlay
         // ------------------------------------------------------------------ tooltip
 
         /// <summary>
-        /// The tooltip of one hit icon: one row per shot on <paramref name="part"/>, in
-        /// order, or only the shot that killed when the icon is the lethal one. Basic is
-        /// "how much, did the armour hold, what it left"; extended adds the wound and the
-        /// blunt trauma it was dealt as, the armour's slots and the energy on arrival. A run
-        /// of alike rows that did nothing shows as one (<see cref="Group"/>). Null when
-        /// there is nothing to say, so the caller can leave the game's own text in place.
+        /// The tooltip of one hit icon: a header, then one row per shot on
+        /// <paramref name="part"/>, in order, or only the shot that killed when the icon is
+        /// the lethal one. Basic is "how much, did the armour hold, what it left"; extended
+        /// adds the wound and the blunt trauma it was dealt as, the armour's slots and the
+        /// energy on arrival. A run of alike rows that did nothing shows as one
+        /// (<see cref="Group"/>). No legend: the marks are explained once, on the health
+        /// screen (<see cref="Legend"/>). Null when there is nothing to say, so the caller
+        /// can leave the game's own text in place.
         /// </summary>
         public static string Tooltip(VictimLedger.Victim v, string part, bool lethalIcon,
             bool extended, LedgerWords w)
@@ -591,32 +659,22 @@ namespace PLATE.Client.Overlay
             }
 
             var lines = new List<string>();
-
-            // how wide the lines other than the table and the legend come out: the window
-            // is at least that wide anyway, so the legend may use it
-            var serviceEm = 0f;
-            void Service(string text)
-            {
-                lines.Add(Dim(text));
-                serviceEm = Math.Max(serviceEm, Measure(text, w));
-            }
-
             if (lethalIcon)
             {
                 var shotsHere = 0;
                 foreach (var row in all)
                 {
-                    if (!row.OverflowIn)
+                    if (!row.OverflowIn && !row.Heal)
                     {
                         shotsHere++;
                     }
                 }
 
-                Service(string.Format(CultureInfo.InvariantCulture, w.Text("lethal.of"),
-                            Num(keys.Position(rows[rows.Count - 1].Key)), Num(keys.Count)) +
-                        LedgerStyle.Separator +
-                        string.Format(CultureInfo.InvariantCulture, w.Text("lethal.part"),
-                            Num(shotsHere)));
+                lines.Add(Dim(string.Format(CultureInfo.InvariantCulture, w.Text("lethal.of"),
+                                  Num(keys.Position(rows[rows.Count - 1].Key)), Num(keys.Count)) +
+                              LedgerStyle.Separator +
+                              string.Format(CultureInfo.InvariantCulture, w.Text("lethal.part"),
+                                  Num(shotsHere))));
             }
 
             var groups = Group(rows);
@@ -629,147 +687,47 @@ namespace PLATE.Client.Overlay
                     hidden += groups[i].Count;
                 }
 
-                Service(string.Format(CultureInfo.InvariantCulture, w.Text("earlier"), Num(hidden)));
+                lines.Add(Dim(string.Format(CultureInfo.InvariantCulture, w.Text("earlier"), Num(hidden))));
                 groups = groups.GetRange(skip, groups.Count - skip);
             }
 
+            var spec = extended ? ExtendedSpec : BasicSpec;
+            var cells = new List<Cell[]>(groups.Count);
             var figures = new List<Figures>(groups.Count);
-            var spills = false;
             foreach (var g in groups)
             {
                 var f = Figures.Of(g);
                 figures.Add(f);
-                spills |= f.OverflowOut;
+                cells.Add(RowCells(g, f, extended, w));
             }
 
-            var cells = new List<Cell[]>(groups.Count);
-            for (var i = 0; i < groups.Count; i++)
-            {
-                cells.Add(extended
-                    ? ExtendedRow(groups[i], figures[i], spills, w)
-                    : BasicRow(groups[i], figures[i], spills, w));
-            }
-
-            var header = extended ? ExtendedHeader(w) : BasicHeader(w);
-            var columns = Layout(cells, header, w);
+            var header = HeaderCells(extended, w);
+            var columns = Layout(spec, cells, header, w);
 
             string lastLabel = null;
-            var headerDone = header == null;
+            var headerDone = false;
             for (var i = 0; i < groups.Count; i++)
             {
+                // what did it — the cartridge, the blade, the fall — once per run of the same
                 var first = groups[i][0].First;
-                if (string.IsNullOrEmpty(first.SourceId))
+                var label = VictimLedger.IsHeal(first) ? w.Text("heal")
+                    : string.IsNullOrEmpty(first.Label) ? "?" : first.Label;
+                if (label != lastLabel)
                 {
-                    lastLabel = null; // a fall or a blast breaks the run of one cartridge
-                }
-                else if (first.Label != lastLabel)
-                {
-                    lastLabel = first.Label;
-                    Service(string.IsNullOrEmpty(first.Label) ? "?" : first.Label);
+                    lastLabel = label;
+                    lines.Add(Dim(label));
                 }
 
                 if (!headerDone)
                 {
-                    lines.Add(Small(Dim(RenderHeader(header, columns))));
+                    lines.Add(Dim(RenderHeader(header, columns, w)));
                     headerDone = true;
                 }
 
-                var line = Render(cells[i], columns, w);
-                lines.Add(figures[i].Lethal ? Lethal(line) : line);
-            }
-
-            // the legend wraps inside what the table and the lines above it already take
-            // up, so it never makes the window wider than the data it explains
-            var width = Math.Max(TableWidth(columns), serviceEm);
-            foreach (var legend in Wrap(Legend(groups, figures, extended, w), width, w))
-            {
-                lines.Add(Small(Dim(legend)));
+                lines.Add(Render(cells[i], columns));
             }
 
             return string.Join("\n", lines.ToArray());
-        }
-
-        /// <summary>From the first column's start to the last one's end, em.</summary>
-        private static float TableWidth(Columns columns)
-        {
-            var end = columns.X[columns.X.Length - 1];
-            return end > 0f ? end - LedgerStyle.ColumnGapEm : 0f;
-        }
-
-        /// <summary>A legend entry, what separates it from the one before, and the icon it
-        /// opens with when the icon can be drawn (its glyph is then not in the text).</summary>
-        private struct Chunk
-        {
-            public string Gap;
-            public string Lead;
-            public string Text;
-        }
-
-        /// <summary>
-        /// The legend's entries laid into lines no wider than <paramref name="widthEm"/> at
-        /// the legend's size: a line breaks between entries, and an entry wider than a
-        /// whole line breaks between its words. A line always takes at least one word.
-        /// Widths are its text measured plus its icons counted, the way a row's are.
-        /// </summary>
-        private static List<string> Wrap(List<Chunk> chunks, float widthEm, LedgerWords w)
-        {
-            var lines = new List<string>();
-            var line = "";
-            var plain = "";
-            var icons = 0;
-
-            bool Fits(string text, int count) =>
-                (Measure(text, w) + count * LedgerStyle.IconEm) * LedgerStyle.HeaderScale <= widthEm;
-
-            void Put(string gap, string lead, string text)
-            {
-                var piece = (lead ?? "") + text;
-                var count = lead != null ? 1 : 0;
-                if (line.Length == 0)
-                {
-                    line = piece;
-                    plain = text;
-                    icons = count;
-                }
-                else if (Fits(plain + gap + text, icons + count))
-                {
-                    line += gap + piece;
-                    plain += gap + text;
-                    icons += count;
-                }
-                else
-                {
-                    lines.Add(line);
-                    line = piece;
-                    plain = text;
-                    icons = count;
-                }
-            }
-
-            foreach (var chunk in chunks)
-            {
-                if (Fits(chunk.Text, chunk.Lead != null ? 1 : 0))
-                {
-                    Put(chunk.Gap, chunk.Lead, chunk.Text);
-                    continue;
-                }
-
-                // wider than a line by itself: word by word, the first word keeping the gap
-                // and the icon
-                var words = chunk.Text.Split(' ');
-                Put(chunk.Gap, chunk.Lead, words[0]);
-                for (var i = 1; i < words.Length; i++)
-                {
-                    Put(" ", null, words[i]);
-                }
-            }
-
-            if (line.Length > 0)
-            {
-                lines.Add(line);
-            }
-
-            return lines;
         }
 
         /// <summary>
@@ -779,8 +737,7 @@ namespace PLATE.Client.Overlay
         /// and left nothing behind (no organ, no death, no debuff, no spill of its own), is
         /// one row: a limb already shot away taking the rest of a burst, a plate stopping
         /// round after round. A spill and a shot never share a run, nor do rows whose armour
-        /// did different things (<see cref="Alike"/>). Anything else is a row
-        /// of its own.
+        /// did different things (<see cref="Alike"/>). Anything else is a row of its own.
         /// </summary>
         internal static List<List<ShotRow>> Group(List<ShotRow> rows)
         {
@@ -828,8 +785,7 @@ namespace PLATE.Client.Overlay
         private static bool Negligible(ShotRow r)
         {
             var f = Figures.Of(r);
-            return (f.Lost <= LedgerStyle.MergeNegligibleHp || r.OverflowIn) &&
-                   !(f.Pending > 0f) &&
+            return !r.Heal && (f.Lost <= LedgerStyle.MergeNegligibleHp || r.OverflowIn) &&
                    f.Organ == OrganZone.None && !f.Lethal && !f.OverflowOut &&
                    f.Effects == HitEffect.None;
         }
@@ -848,209 +804,204 @@ namespace PLATE.Client.Overlay
             return fa.ArmourMet == fb.ArmourMet && fa.Pierced == fb.Pierced;
         }
 
-        /// <summary>
-        /// Death, a spill from elsewhere, health lost (coloured by what cost it) with a
-        /// plus when some of it spilled on, the run's count, the armour, the debuffs, the
-        /// organ.
-        /// </summary>
-        private static Cell[] BasicRow(List<ShotRow> g, Figures f, bool spills, LedgerWords w)
-        {
-            return new[]
-            {
-                f.Lethal ? Mark(LedgerStyle.LethalIcon, LedgerStyle.LethalGlyph, null, w) : Text(""),
-                f.OverflowIn ? Mark(LedgerStyle.OverflowInIcon, LedgerStyle.OverflowInGlyph, null, w) : Text(""),
-                HpCell(f, spills, w),
-                Text(g.Count > 1 ? LedgerStyle.MergeGlyph + Num(g.Count) : ""),
-                f.ArmourMet ? ArmourCell(f, w) : Text(""),
-                EffectsCell(f.Effects, w),
-                OrganCell(f.Organ, w),
-            };
-        }
-
-        /// <summary>The basic view's header: only the columns that are not explained by
-        /// their own marks — the health, the armour.</summary>
-        private static Cell[] BasicHeader(LedgerWords w)
-        {
-            return new[]
-            {
-                Text(""),
-                Text(""),
-                Text(w.Hp),
-                Text(""),
-                Text(w.Text("col.armour")),
-                Text(""),
-                Text(""),
-            };
-        }
+        // ------------------------------------------------------------------ the table's columns
 
         /// <summary>
-        /// The basic row with what was dealt split into wound and blunt trauma, the armour's
-        /// slots and the energy on arrival between the armour and the debuffs. Dealt is not
-        /// a column of its own — it is the wound and the blunt trauma.
+        /// What a column holds, which decides how it is laid: words from its left edge,
+        /// numbers to its right edge (padded inside the monospaced run, so they line up by
+        /// construction), marks — the game's icons or the glyphs that stand in for them —
+        /// from its left edge, each mark in a column of its own so that nothing measured
+        /// wrong in one can push anything else.
         /// </summary>
-        private static Cell[] ExtendedRow(List<ShotRow> g, Figures f, bool spills, LedgerWords w)
+        private enum ColumnKind
         {
-            return new[]
-            {
-                f.Lethal ? Mark(LedgerStyle.LethalIcon, LedgerStyle.LethalGlyph, null, w) : Text(""),
-                f.OverflowIn ? Mark(LedgerStyle.OverflowInIcon, LedgerStyle.OverflowInGlyph, null, w) : Text(""),
-                HpCell(f, spills, w),
-                Text(g.Count > 1 ? LedgerStyle.MergeGlyph + Num(g.Count) : ""),
-                f.Wound.HasValue ? Number(Dec(f.Wound.Value)) : Gap(),
-                f.Blunt.HasValue ? Number(Dec(f.Blunt.Value)) : Gap(),
-                f.ArmourMet ? ArmourCell(f, w) : Gap(),
-                SlotCell(f, w),
-                g.Count > 1 ? Range(g) : f.EnergyJ.HasValue ? Number(Whole(f.EnergyJ.Value)) : Gap(),
-                EffectsCell(f.Effects, w),
-                OrganCell(f.Organ, w),
-            };
+            Text,
+            Number,
+            Mark,
         }
 
-        /// <summary>Short headers — a word no wider than the numbers under it; the
-        /// abbreviated ones are spelled out in the legend.</summary>
-        private static Cell[] ExtendedHeader(LedgerWords w)
+        /// <summary>A column: its kind, and whether it hangs on the one before it with only
+        /// a mark's gap (the armour's mark and what it lost, the organ's icon and its word,
+        /// the health and its spill).</summary>
+        private struct ColumnSpec
         {
-            return new[]
+            public ColumnKind Kind;
+            public bool Tight;
+
+            public static ColumnSpec Of(ColumnKind kind, bool tight = false)
             {
-                Text(""),
-                Text(""),
-                Text(w.Hp),
-                Text(""),
-                Text(w.Text("col.wound")),
-                HeaderMark(LedgerStyle.BluntIcon, "col.blunt", w),
-                Text(w.Text("col.armour")),
-                Text(w.Text("col.slot")),
-                HeaderMark(LedgerStyle.EnergyIcon, "col.energy", w),
-                Text(""),
-                Text(""),
-            };
+                return new ColumnSpec { Kind = kind, Tight = tight };
+            }
+        }
+
+        // the basic row: death, a spill from elsewhere, health (and its spill on), the run's
+        // count, the armour's mark and loss, the debuffs, the organ's icon and word
+        private const int BLethal = 0, BInflow = 1, BHp = 2, BSpill = 3, BRun = 4,
+            BArmourMark = 5, BArmour = 6, BEffects = 7, BOrganMark = 8, BOrgan = 9;
+
+        private static readonly ColumnSpec[] BasicSpec =
+        {
+            ColumnSpec.Of(ColumnKind.Mark),
+            ColumnSpec.Of(ColumnKind.Mark),
+            ColumnSpec.Of(ColumnKind.Number),
+            ColumnSpec.Of(ColumnKind.Mark, tight: true),
+            ColumnSpec.Of(ColumnKind.Text),
+            ColumnSpec.Of(ColumnKind.Mark),
+            ColumnSpec.Of(ColumnKind.Number, tight: true),
+            ColumnSpec.Of(ColumnKind.Mark),
+            ColumnSpec.Of(ColumnKind.Mark),
+            ColumnSpec.Of(ColumnKind.Text, tight: true),
+        };
+
+        // the extended row: the basic one with the wound and the blunt trauma after the run,
+        // the slots after the armour's loss and the energy after the slots
+        private const int XLethal = 0, XInflow = 1, XHp = 2, XSpill = 3, XRun = 4, XWound = 5,
+            XBlunt = 6, XArmourMark = 7, XArmour = 8, XSlot = 9, XEnergy = 10, XEffects = 11,
+            XOrganMark = 12, XOrgan = 13;
+
+        private static readonly ColumnSpec[] ExtendedSpec =
+        {
+            ColumnSpec.Of(ColumnKind.Mark),
+            ColumnSpec.Of(ColumnKind.Mark),
+            ColumnSpec.Of(ColumnKind.Number),
+            ColumnSpec.Of(ColumnKind.Mark, tight: true),
+            ColumnSpec.Of(ColumnKind.Text),
+            ColumnSpec.Of(ColumnKind.Number),
+            ColumnSpec.Of(ColumnKind.Number),
+            ColumnSpec.Of(ColumnKind.Mark),
+            ColumnSpec.Of(ColumnKind.Number, tight: true),
+            ColumnSpec.Of(ColumnKind.Text, tight: true),
+            ColumnSpec.Of(ColumnKind.Number),
+            ColumnSpec.Of(ColumnKind.Mark),
+            ColumnSpec.Of(ColumnKind.Mark),
+            ColumnSpec.Of(ColumnKind.Text, tight: true),
+        };
+
+        private static Cell[] RowCells(List<ShotRow> g, Figures f, bool extended, LedgerWords w)
+        {
+            var cells = new Cell[extended ? ExtendedSpec.Length : BasicSpec.Length];
+            for (var i = 0; i < cells.Length; i++)
+            {
+                cells[i] = Empty();
+            }
+
+            cells[extended ? XLethal : BLethal] = f.Lethal
+                ? MarkCell(w, (LedgerStyle.LethalIcon, LedgerStyle.LethalGlyph, null))
+                : Empty();
+            cells[extended ? XInflow : BInflow] = f.OverflowIn
+                ? MarkCell(w, (LedgerStyle.OverflowInIcon, LedgerStyle.OverflowInGlyph, null))
+                : Empty();
+            cells[extended ? XHp : BHp] = HpCell(f);
+            cells[extended ? XSpill : BSpill] = f.OverflowOut
+                ? MarkCell(w, (LedgerStyle.OverflowOutIcon, LedgerStyle.OverflowOutGlyph, null))
+                : Empty();
+            cells[extended ? XRun : BRun] = g.Count > 1
+                ? Text(LedgerStyle.MergeGlyph + Num(g.Count))
+                : Empty();
+
+            if (f.ArmourMet)
+            {
+                cells[extended ? XArmourMark : BArmourMark] = f.Pierced
+                    ? MarkCell(w, (LedgerStyle.PiercedIcon, LedgerStyle.PiercedGlyph, null))
+                    : MarkCell(w, (LedgerStyle.HeldIcon, LedgerStyle.HeldGlyph, null));
+                cells[extended ? XArmour : BArmour] = Number(Dec(f.ArmourLoss));
+            }
+            else if (extended)
+            {
+                cells[XArmour] = Gap();
+            }
+
+            cells[extended ? XEffects : BEffects] = EffectsCell(f.Effects, w);
+            if (f.Organ != OrganZone.None)
+            {
+                cells[extended ? XOrganMark : BOrganMark] =
+                    MarkCell(w, (LedgerStyle.OrganIcon, null, null));
+                cells[extended ? XOrgan : BOrgan] = Text(OrganWord(f.Organ, w),
+                    f.OrganDirect ? LedgerStyle.OrganColor : LedgerStyle.PiercedColor);
+            }
+
+            if (extended)
+            {
+                cells[XWound] = f.Wound.HasValue ? Number(Dec(f.Wound.Value)) : Gap();
+                cells[XBlunt] = f.Blunt.HasValue ? Number(Dec(f.Blunt.Value)) : Gap();
+                cells[XSlot] = SlotCell(f, w);
+                cells[XEnergy] = g.Count > 1
+                    ? Range(g)
+                    : f.EnergyJ.HasValue ? Number(Whole(f.EnergyJ.Value)) : Gap();
+            }
+
+            return cells;
         }
 
         /// <summary>
-        /// Health lost, coloured by what cost it: an organ red, a wound channel orange, a
-        /// blow with no channel yellow, nothing green. A plus after it when some of what
-        /// was dealt spilled into other parts; where any row of the table has one, the
-        /// rest keep its place, so the figures stay aligned.
+        /// The header, in both views and at the rows' own size: short words over what is not
+        /// self-evident — the health, the armour; in the extended view the wound, the blunt
+        /// trauma and the energy (their icons, where the game's or the mod's exist), the
+        /// slot. Marks and the organ name themselves.
         /// </summary>
-        private static Cell HpCell(Figures f, bool spills, LedgerWords w)
+        private static Cell[] HeaderCells(bool extended, LedgerWords w)
         {
+            var cells = new Cell[extended ? ExtendedSpec.Length : BasicSpec.Length];
+            for (var i = 0; i < cells.Length; i++)
+            {
+                cells[i] = Empty();
+            }
+
+            cells[extended ? XHp : BHp] = Text(w.Hp);
+            cells[extended ? XArmour : BArmour] = Text(w.Text("col.armour"));
+            if (extended)
+            {
+                cells[XWound] = Text(w.Text("col.wound"));
+                cells[XBlunt] = HeaderMark(LedgerStyle.BluntIcon, "col.blunt", w);
+                cells[XEnergy] = HeaderMark(LedgerStyle.EnergyIcon, "col.energy", w);
+            }
+
+            return cells;
+        }
+
+        /// <summary>
+        /// Health lost, coloured by what cost it: an organ the channel struck red, a wound
+        /// channel orange — an organ only the temporary cavity reached among them — a blow
+        /// with no channel yellow, nothing green. Nothing else shares its cell — the spill on
+        /// is a column of its own, so every figure ends on the same line.
+        /// </summary>
+        private static Cell HpCell(Figures f)
+        {
+            if (f.Healed > 0f && f.Lost <= 0f)
+            {
+                return Number("+" + Dec(f.Healed), LedgerStyle.HealColor);
+            }
+
             var text = Dec(f.Lost);
             var color = text == "0" ? LedgerStyle.NoDamageColor
-                : f.Organ != OrganZone.None ? LedgerStyle.OrganColor
-                : f.Channel ? LedgerStyle.PiercedColor
+                : f.Organ != OrganZone.None && f.OrganDirect ? LedgerStyle.OrganColor
+                : f.Channel || f.Organ != OrganZone.None ? LedgerStyle.PiercedColor
                 : LedgerStyle.HeldColor;
-            var cell = Number(text, color);
-
-            // a hit whose health is still on its way (the damage lag) says so beside the
-            // figure: what it shows is what has landed
-            if (f.Pending > 0f)
-            {
-                cell.Rich += LedgerStyle.PendingGlyph;
-                cell.Plain += LedgerStyle.PendingGlyph;
-            }
-
-            if (!spills)
-            {
-                return cell;
-            }
-
-            var icon = w.Icon?.Invoke(LedgerStyle.OverflowOutIcon);
-            if (icon != null)
-            {
-                // the icon after the number, the place kept by an equal space elsewhere
-                cell.Tail = f.OverflowOut
-                    ? icon
-                    : "<space=" + Em(LedgerStyle.IconEm) + "em>";
-                cell.TailEm = LedgerStyle.IconEm;
-                return cell;
-            }
-
-            var tail = f.OverflowOut ? LedgerStyle.OverflowOutGlyph : " ";
-            cell.Rich += tail;
-            cell.Plain += tail;
-            return cell;
+            return Number(text, color);
         }
 
-        /// <summary>What the armour did — its icon, or its glyph — and the durability lost
-        /// over every piece the shot met.</summary>
-        private static Cell ArmourCell(Figures f, LedgerWords w)
-        {
-            var icon = f.Pierced ? LedgerStyle.PiercedIcon : LedgerStyle.HeldIcon;
-            var glyph = f.Pierced ? LedgerStyle.PiercedGlyph : LedgerStyle.HeldGlyph;
-            var tag = w.Icon?.Invoke(icon);
-            if (tag == null)
-            {
-                return Number(glyph + " " + Dec(f.ArmourLoss));
-            }
-
-            var cell = Number(Dec(f.ArmourLoss));
-            cell.Lead = tag;
-            cell.LeadEm = LedgerStyle.IconEm;
-            return cell;
-        }
-
-        /// <summary>The debuffs in their fixed order: the game's icon for each that has one,
-        /// the glyph in its colour for the rest.</summary>
+        /// <summary>The debuffs in their fixed order: the icon for each that has one, the
+        /// glyph in its colour for the rest.</summary>
         private static Cell EffectsCell(HitEffect effects, LedgerWords w)
         {
-            var lead = new StringBuilder();
-            var em = 0f;
+            var marks = new List<(string Icon, string Glyph, string Color)>();
             foreach (var effect in LedgerEffects.Order)
             {
-                if ((effects & effect) == 0)
+                if ((effects & effect) != 0)
                 {
-                    continue;
-                }
-
-                if (lead.Length > 0)
-                {
-                    lead.Append("<space=").Append(Em(LedgerStyle.MarkGapEm)).Append("em>");
-                    em += LedgerStyle.MarkGapEm;
-                }
-
-                var tag = w.Icon?.Invoke(LedgerStyle.IconOf(effect));
-                if (tag != null)
-                {
-                    lead.Append(tag);
-                    em += LedgerStyle.IconEm;
-                }
-                else
-                {
-                    var glyph = LedgerStyle.EffectGlyph(effect);
-                    lead.Append(Paint(glyph, LedgerStyle.EffectColor(effect)));
-                    em += Measure(glyph, w);
+                    marks.Add((LedgerStyle.IconOf(effect), LedgerStyle.EffectGlyph(effect),
+                        LedgerStyle.EffectColor(effect)));
                 }
             }
 
-            return new Cell { Rich = "", Plain = "", Lead = lead.ToString(), LeadEm = em };
-        }
-
-        /// <summary>The organ: its icon, when it can be drawn, and its word in red.</summary>
-        private static Cell OrganCell(OrganZone organ, LedgerWords w)
-        {
-            if (organ == OrganZone.None)
-            {
-                return Text("");
-            }
-
-            var cell = Text(OrganWord(organ, w), LedgerStyle.OrganColor);
-            var icon = w.Icon?.Invoke(LedgerStyle.OrganIcon);
-            if (icon != null)
-            {
-                cell.Lead = icon;
-                cell.LeadEm = LedgerStyle.IconEm;
-            }
-
-            return cell;
+            return marks.Count == 0 ? Empty() : MarkCell(w, marks.ToArray());
         }
 
         /// <summary>A header: the column's icon when it can be drawn, else its word.</summary>
         private static Cell HeaderMark(string icon, string key, LedgerWords w)
         {
             var tag = w.Icon?.Invoke(icon);
-            return tag != null
-                ? new Cell { Rich = "", Plain = "", Lead = tag, LeadEm = LedgerStyle.IconEm }
-                : Text(w.Text(key));
+            return tag != null ? MarkCell(w, (icon, null, null)) : Text(w.Text(key));
         }
 
         /// <summary>
@@ -1062,7 +1013,7 @@ namespace PLATE.Client.Overlay
         internal static float? WoundOf(VictimLedger.Hit h)
         {
             var kind = KindOf(h);
-            if (kind != HitKind.Wound && kind != HitKind.Blunt)
+            if (h.Undelivered || (kind != HitKind.Wound && kind != HitKind.Blunt))
             {
                 return null;
             }
@@ -1073,7 +1024,7 @@ namespace PLATE.Client.Overlay
         internal static float? BluntOf(VictimLedger.Hit h)
         {
             var kind = KindOf(h);
-            if (kind != HitKind.Wound && kind != HitKind.Blunt)
+            if (h.Undelivered || (kind != HitKind.Wound && kind != HitKind.Blunt))
             {
                 return null;
             }
@@ -1081,107 +1032,112 @@ namespace PLATE.Client.Overlay
             return h.HasBabt ? h.BabtHp : h.Blocked ? h.RawHp : (float?)null;
         }
 
+        // ------------------------------------------------------------------ legend
+
         /// <summary>
-        /// The legend's entries: the marks that are in the rows, in groups — the debuffs,
-        /// the armour, the spills, the run, death — the abbreviated headers of the extended
-        /// view, and what Shift does; laid into lines by <see cref="Wrap"/>. Colour is
-        /// never the only carrier: everything coloured has its mark or word explained here
-        /// or in the row. A mark drawn as the game's icon is explained by that icon.
+        /// The legend of the health screen, shown beside the tooltips rather than inside
+        /// them: one line per mark the tooltips of this body can show — the debuffs it
+        /// took, what the armour did, the spills, the folded runs, death, the organ, and
+        /// the extended view's icon headers. Colour is never the only carrier: everything
+        /// coloured has its mark or word explained here or in the row. Empty when there is
+        /// nothing on record.
         /// </summary>
-        private static List<Chunk> Legend(List<List<ShotRow>> groups, List<Figures> figures,
-            bool extended, LedgerWords w)
+        public static List<string> Legend(VictimLedger.Victim v, LedgerWords w)
         {
-            var effects = HitEffect.None;
-            bool held = false, pierced = false, spillOut = false, spillIn = false, pending = false;
-            bool merged = false, lethal = false, blunt = false, energy = false, organ = false;
-            for (var i = 0; i < groups.Count; i++)
+            var lines = new List<string>();
+            if (v == null || w == null || v.Hits.Count == 0)
             {
-                var f = figures[i];
-                effects |= f.Effects;
-                held |= f.ArmourMet && !f.Pierced;
-                pierced |= f.Pierced;
-                spillOut |= f.OverflowOut;
-                spillIn |= f.OverflowIn;
-                pending |= f.Pending > 0f;
-                merged |= groups[i].Count > 1;
-                lethal |= f.Lethal;
-                organ |= f.Organ != OrganZone.None;
-                blunt |= f.Blunt.HasValue;
-                energy |= f.EnergyJ.HasValue;
+                return lines;
             }
 
-            Chunk Entry(string icon, string glyph, string text)
+            var keys = ShotKeys.Of(v);
+            var effects = HitEffect.None;
+            bool held = false, pierced = false, spillOut = false, spillIn = false;
+            bool merged = false, lethal = false, organ = false, blunt = false, energy = false;
+
+            var parts = new HashSet<string>();
+            foreach (var h in v.Hits)
+            {
+                parts.Add(h.Part);
+            }
+
+            foreach (var part in parts)
+            {
+                foreach (var g in Group(ShotRow.Of(v, part, keys)))
+                {
+                    var f = Figures.Of(g);
+                    effects |= f.Effects;
+                    held |= f.ArmourMet && !f.Pierced;
+                    pierced |= f.Pierced;
+                    spillOut |= f.OverflowOut;
+                    spillIn |= f.OverflowIn;
+                    merged |= g.Count > 1;
+                    lethal |= f.Lethal;
+                    organ |= f.Organ != OrganZone.None;
+                    blunt |= f.Blunt.HasValue;
+                    energy |= f.EnergyJ.HasValue;
+                }
+            }
+
+            void Entry(string icon, string glyph, string text)
             {
                 var tag = icon != null ? w.Icon?.Invoke(icon) : null;
-                return tag != null
-                    ? new Chunk { Lead = tag, Text = text }
-                    : new Chunk { Text = glyph + " " + text };
+                if (tag != null)
+                {
+                    lines.Add(tag + " " + text);
+                }
+                else if (glyph != null)
+                {
+                    lines.Add(glyph + " " + text);
+                }
             }
 
-            var sections = new List<List<Chunk>>();
-            var debuffs = new List<Chunk>();
             foreach (var effect in LedgerEffects.Order)
             {
                 if ((effects & effect) != 0)
                 {
-                    debuffs.Add(Entry(LedgerStyle.IconOf(effect), LedgerStyle.EffectGlyph(effect),
-                        w.Text("effect." + effect.ToString().ToLowerInvariant())));
+                    Entry(LedgerStyle.IconOf(effect), LedgerStyle.EffectGlyph(effect),
+                        w.Text("effect." + effect.ToString().ToLowerInvariant()));
                 }
             }
 
-            sections.Add(debuffs);
+            if (held) Entry(LedgerStyle.HeldIcon, LedgerStyle.HeldGlyph, w.Text("armour.held"));
+            if (pierced) Entry(LedgerStyle.PiercedIcon, LedgerStyle.PiercedGlyph, w.Text("armour.pierced"));
+            if (spillOut) Entry(LedgerStyle.OverflowOutIcon, LedgerStyle.OverflowOutGlyph, w.Text("overflow.out"));
+            if (spillIn) Entry(LedgerStyle.OverflowInIcon, LedgerStyle.OverflowInGlyph, w.Text("overflow.in"));
+            if (merged) lines.Add(LedgerStyle.MergeGlyph + "N " + w.Text("merged"));
+            if (lethal) Entry(LedgerStyle.LethalIcon, LedgerStyle.LethalGlyph, w.Text("lethal"));
+            if (organ) Entry(LedgerStyle.OrganIcon, null, w.Text("organ.hit"));
 
-            var armour = new List<Chunk>();
-            if (held) armour.Add(Entry(LedgerStyle.HeldIcon, LedgerStyle.HeldGlyph, w.Text("armour.held")));
-            if (pierced) armour.Add(Entry(LedgerStyle.PiercedIcon, LedgerStyle.PiercedGlyph, w.Text("armour.pierced")));
-            if (held || pierced) armour.Add(new Chunk { Text = w.Text("armour.loss") });
-            sections.Add(armour);
 
-            var spill = new List<Chunk>();
-            if (spillOut) spill.Add(Entry(LedgerStyle.OverflowOutIcon, LedgerStyle.OverflowOutGlyph, w.Text("overflow.out")));
-            if (spillIn) spill.Add(Entry(LedgerStyle.OverflowInIcon, LedgerStyle.OverflowInGlyph, w.Text("overflow.in")));
-            sections.Add(spill);
-
-            var rest = new List<Chunk>();
-            if (merged) rest.Add(new Chunk { Text = LedgerStyle.MergeGlyph + "N " + w.Text("merged") });
-            if (pending) rest.Add(new Chunk { Text = LedgerStyle.PendingGlyph + " " + w.Text("lag.pending") });
-            if (lethal) rest.Add(Entry(LedgerStyle.LethalIcon, LedgerStyle.LethalGlyph, w.Text("lethal")));
-
-            // the organ's word is in the row; only its icon needs saying
-            var organIcon = w.Icon?.Invoke(LedgerStyle.OrganIcon);
-            if (organ && organIcon != null) rest.Add(new Chunk { Lead = organIcon, Text = w.Text("organ.hit") });
-            sections.Add(rest);
-
-            // a header drawn as an icon is named by it, one written as a word is spelled out
-            Chunk Header(string icon, string full, string spelled)
+            // the extended view's headers: an icon is named here, a short word spelled out
+            if (blunt)
             {
-                var tag = w.Icon?.Invoke(icon);
-                return tag != null
-                    ? new Chunk { Lead = tag, Text = w.Text(full) }
-                    : new Chunk { Text = w.Text(spelled) };
-            }
-
-            var headers = new List<Chunk>();
-            if (extended && blunt) headers.Add(Header(LedgerStyle.BluntIcon, "legend.blunt.full", "legend.blunt"));
-            if (extended && energy) headers.Add(Header(LedgerStyle.EnergyIcon, "legend.energy.full", "legend.energy"));
-            sections.Add(headers);
-
-            sections.Add(new List<Chunk> { new Chunk { Text = w.Text(extended ? "hint.basic" : "hint.details") } });
-
-            var chunks = new List<Chunk>();
-            foreach (var section in sections)
-            {
-                for (var i = 0; i < section.Count; i++)
+                if (w.Icon?.Invoke(LedgerStyle.BluntIcon) != null)
                 {
-                    var chunk = section[i];
-                    chunk.Gap = chunks.Count == 0 ? ""
-                        : i == 0 ? LedgerStyle.Separator
-                        : LedgerStyle.LegendGap;
-                    chunks.Add(chunk);
+                    Entry(LedgerStyle.BluntIcon, null, w.Text("legend.blunt.full"));
+                }
+                else
+                {
+                    lines.Add(w.Text("legend.blunt"));
                 }
             }
 
-            return chunks;
+            if (energy)
+            {
+                if (w.Icon?.Invoke(LedgerStyle.EnergyIcon) != null)
+                {
+                    Entry(LedgerStyle.EnergyIcon, null, w.Text("legend.energy.full"));
+                }
+                else
+                {
+                    lines.Add(w.Text("legend.energy"));
+                }
+            }
+
+            lines.Add(w.Text("hint.basic"));
+
+            return lines;
         }
 
         // ------------------------------------------------------------------ armour
@@ -1195,13 +1151,13 @@ namespace PLATE.Client.Overlay
         {
             if (f.Layers == null || f.Layers.Count == 0)
             {
-                return Gap();
+                return TextGap();
             }
 
             if (f.Layers.Count == 1)
             {
                 var only = SlotWord(f.Layers[0].Slot, w);
-                return only != null ? Text(only) : Gap();
+                return only != null ? Text(only) : TextGap();
             }
 
             var parts = new string[f.Layers.Count];
@@ -1370,10 +1326,26 @@ namespace PLATE.Client.Overlay
             else if (v != null && v.Exsanguinated)
             {
                 lines.Add(LedgerStyle.BledOutGlyph + " " + w.Text("bledOut") + " " +
-                          Whole(v.DeathCurMl) + "/" + Whole(v.DeathMaxMl) + " " + w.Text("ml"));
+                          Whole(v.DeathCurMl) + "/" + Whole(v.DeathMaxMl) + " " + w.Text("ml") +
+                          BloodDeathWord(v.BloodDeath, w));
             }
 
             return lines;
+        }
+
+        /// <summary>Which death of the circulation it was, after a separator; nothing for the
+        /// volume backstop, which the volume beside it already says.</summary>
+        private static string BloodDeathWord(Blood.BloodDeath cause, LedgerWords w)
+        {
+            switch (cause)
+            {
+                case Blood.BloodDeath.Collapse:
+                    return LedgerStyle.Separator + w.Text("bledOut.collapse");
+                case Blood.BloodDeath.OxygenDebt:
+                    return LedgerStyle.Separator + w.Text("bledOut.debt");
+                default:
+                    return "";
+            }
         }
 
         /// <summary>The first organ the killing shot struck anywhere on the body — the
@@ -1470,17 +1442,27 @@ namespace PLATE.Client.Overlay
         /// the screen names them, by slot; <paramref name="rateNow"/> is the body's whole
         /// loss right now, null for a dead body.
         /// </summary>
+        private static readonly ColumnSpec[] BloodSpec =
+        {
+            ColumnSpec.Of(ColumnKind.Text),
+            ColumnSpec.Of(ColumnKind.Number),
+            ColumnSpec.Of(ColumnKind.Number),
+            ColumnSpec.Of(ColumnKind.Number),
+            ColumnSpec.Of(ColumnKind.Number),
+        };
+
         public static string BloodTooltip(List<BleedRow> rows, IReadOnlyList<string> names,
-            float? rateNow, LedgerWords w)
+            float? rateNow, LedgerWords w, string vitals = null)
         {
             if (w == null)
             {
                 return null;
             }
 
+            var head = string.IsNullOrEmpty(vitals) ? "" : vitals + "\n";
             if (rows == null || rows.Count == 0)
             {
-                return Dim(w.Text("blood.none"));
+                return head + Dim(w.Text("blood.none"));
             }
 
             var cells = new List<Cell[]>(rows.Count + 1);
@@ -1519,16 +1501,38 @@ namespace PLATE.Client.Overlay
                 Text(w.Text("blood.col.int")),
             };
 
-            var columns = Layout(cells, header, w);
-            var lines = new List<string> { Small(Dim(RenderHeader(header, columns))) };
+            var columns = Layout(BloodSpec, cells, header, w);
+            var lines = new List<string> { Dim(RenderHeader(header, columns, w)) };
             for (var i = 0; i < cells.Count; i++)
             {
-                var row = Render(cells[i], columns, w);
+                var row = Render(cells[i], columns);
                 lines.Add(i == cells.Count - 1 ? Dim(row) : row);
             }
 
-            return string.Join("\n", lines.ToArray());
+            return head + string.Join("\n", lines.ToArray());
         }
+
+        /// <summary>
+        /// The blood tooltip's head line — the two resources side by side, as the Health tab
+        /// shows them: <c>blood 4.50/5.99 L · pressure 95%</c>, the volume in litres to the
+        /// hundredth, the pressure in percent of the resting one and painted as a warning
+        /// under the shock line.
+        /// </summary>
+        public static string Vitals(float curMl, float maxMl, float pressureShare, float shockShare,
+            LedgerWords w)
+        {
+            if (w == null)
+            {
+                return null;
+            }
+
+            var pressure = Whole(pressureShare * PercentScale) + "%";
+            return w.Text("blood.volume") + " " + Blood.BloodReadout.Liters(curMl) + "/" +
+                   Blood.BloodReadout.Liters(maxMl) + " " + w.Text("l") + LedgerStyle.Separator + w.Text("blood.pressure") + " " +
+                   (pressureShare < shockShare ? Paint(pressure, LedgerStyle.OrganColor) : pressure);
+        }
+
+        private const float PercentScale = 100f;
 
         /// <summary>Minutes and seconds, "0:41", "12:05".</summary>
         internal static string Clock(float seconds)
@@ -1547,36 +1551,36 @@ namespace PLATE.Client.Overlay
         // ------------------------------------------------------------------ columns
 
         /// <summary>
-        /// One cell: its rich text, the text that shows, whether it is a number
-        /// (monospaced, right-aligned), whether it only says "no data" — and a lead drawn
-        /// before it outside the monospaced run: icons, which a monospaced advance would
-        /// squeeze, with how wide the lead sets.
+        /// One cell: its rich text and the text that shows (what a word is measured by, what
+        /// a number is padded by); for a mark cell, how wide its marks set, worked out where
+        /// they were made; whether it only says "no data".
         /// </summary>
         private struct Cell
         {
             public string Rich;
             public string Plain;
-            public bool Mono;
+            public float MarkEm;
             public bool Gap;
-            public string Lead;
-            public float LeadEm;
 
-            /// <summary>Drawn after the cell, outside the monospaced run: an icon after a
-            /// number.</summary>
-            public string Tail;
-            public float TailEm;
-
-            public bool HasContent => !string.IsNullOrEmpty(Plain) || !string.IsNullOrEmpty(Lead) ||
-                                      !string.IsNullOrEmpty(Tail);
+            public bool HasContent => !string.IsNullOrEmpty(Rich);
         }
 
-        /// <summary>Where each column starts, how wide it is, which way it aligns, em.</summary>
+        /// <summary>Where each column starts, how wide it is, em; how many characters a
+        /// number column's figures are padded to; the header's width and where its span
+        /// starts (a column hung on the one before shares its header room).</summary>
         private sealed class Columns
         {
+            public ColumnSpec[] Spec;
             public float[] X;
             public float[] Width;
-            public bool[] Right;
+            public int[] Chars;
             public float[] HeaderWidth;
+            public int[] SpanStart;
+        }
+
+        private static Cell Empty()
+        {
+            return new Cell { Rich = "", Plain = "" };
         }
 
         private static Cell Text(string text, string color = null)
@@ -1589,42 +1593,88 @@ namespace PLATE.Client.Overlay
         {
             text = text ?? "";
             var rich = dim ? Dim(text) : text;
-            return new Cell { Rich = Paint(rich, color), Plain = text, Mono = true };
+            return new Cell { Rich = Paint(rich, color), Plain = text };
         }
 
+        /// <summary>No data, in a number column: a dash, padded like a figure.</summary>
         private static Cell Gap()
         {
             return new Cell
             {
                 Rich = Dim(LedgerStyle.Missing),
                 Plain = LedgerStyle.Missing,
-                Mono = true,
                 Gap = true,
             };
         }
 
-        /// <summary>A mark: the icon when it can be drawn, else its glyph in its colour.</summary>
-        private static Cell Mark(string icon, string glyph, string color, LedgerWords w)
+        /// <summary>No data, in a word column.</summary>
+        private static Cell TextGap()
         {
-            var tag = w.Icon?.Invoke(icon);
-            return tag != null
-                ? new Cell { Rich = "", Plain = "", Lead = tag, LeadEm = LedgerStyle.IconEm }
-                : Text(glyph, color);
+            var cell = Gap();
+            return cell;
         }
 
-        private static float WidthOf(Cell c, LedgerWords w)
+        /// <summary>
+        /// A cell of marks: each the icon when it can be drawn, else its glyph in its colour
+        /// (a mark with neither is left out), a mark's gap between them. Its width is the
+        /// icons as the tooltip's own label sets them (<see cref="LedgerWords.IconEm"/>) and
+        /// the glyphs measured.
+        /// </summary>
+        private static Cell MarkCell(LedgerWords w, params (string Icon, string Glyph, string Color)[] marks)
         {
-            return c.LeadEm + BodyEm(c, w) + c.TailEm;
+            var rich = new StringBuilder();
+            var em = 0f;
+            foreach (var mark in marks)
+            {
+                var tag = mark.Icon != null ? w.Icon?.Invoke(mark.Icon) : null;
+                if (tag == null && string.IsNullOrEmpty(mark.Glyph))
+                {
+                    continue;
+                }
+
+                if (rich.Length > 0)
+                {
+                    rich.Append("<space=").Append(Em(LedgerStyle.MarkGapEm)).Append("em>");
+                    em += LedgerStyle.MarkGapEm;
+                }
+
+                if (tag != null)
+                {
+                    rich.Append(tag);
+                    em += IconWidth(tag, w);
+                }
+                else
+                {
+                    rich.Append(Paint(mark.Glyph, mark.Color));
+                    em += Measure(mark.Glyph, w);
+                }
+            }
+
+            return new Cell { Rich = rich.ToString(), Plain = "", MarkEm = em };
         }
 
-        private static float BodyEm(Cell c, LedgerWords w)
+        private static float IconWidth(string tag, LedgerWords w)
         {
-            if (string.IsNullOrEmpty(c.Plain))
+            var em = w.IconEm != null ? w.IconEm(tag) : LedgerStyle.IconEm;
+            return float.IsNaN(em) || float.IsInfinity(em) || em <= 0f ? LedgerStyle.IconEm : em;
+        }
+
+        private static float WidthOf(Cell c, ColumnKind kind, LedgerWords w)
+        {
+            if (!c.HasContent)
             {
                 return 0f;
             }
 
-            return c.Mono ? c.Plain.Length * LedgerStyle.MonoEm : Measure(c.Plain, w);
+            switch (kind)
+            {
+                case ColumnKind.Number:
+                    return c.Plain.Length * LedgerStyle.MonoEm;
+                case ColumnKind.Mark:
+                    return c.MarkEm;
+                default:
+                    return c.MarkEm > 0f ? c.MarkEm : Measure(c.Plain, w);
+            }
         }
 
         private static float Measure(string text, LedgerWords w)
@@ -1636,69 +1686,123 @@ namespace PLATE.Client.Overlay
         }
 
         /// <summary>
-        /// The columns: each as wide as its widest entry plus a gap. A header does not
-        /// widen its column by more than it would otherwise stick out into the gap beside
-        /// it — leftwards for a number column, whose header ends where its numbers end,
-        /// rightwards for a text column — so a short word over short numbers costs nothing.
-        /// A column aligns right when every entry with data in it is a number (a gap is no
-        /// vote). A column no row has data in takes no room and loses its header too: a
-        /// column of dashes says nothing.
+        /// The columns: each as wide as its widest entry. A column no row has data in
+        /// takes no room and loses its header too — a column of dashes says nothing. A
+        /// header sits over its column and over the columns hung on it (the armour's mark
+        /// and its loss share "armour"); when it is wider than that span the column widens.
+        /// Columns are a column gap apart, a hung column a mark's gap from its neighbour.
         /// </summary>
-        private static Columns Layout(List<Cell[]> rows, Cell[] header, LedgerWords w)
+        private static Columns Layout(ColumnSpec[] spec, List<Cell[]> rows, Cell[] header, LedgerWords w)
         {
-            var count = header?.Length ?? (rows.Count > 0 ? rows[0].Length : 0);
+            var count = spec.Length;
             var width = new float[count];
-            var headerWidth = new float[count];
-            var right = new bool[count];
-            var text = new bool[count];
+            var chars = new int[count];
             var data = new bool[count];
             foreach (var row in rows)
             {
                 for (var i = 0; i < count && i < row.Length; i++)
                 {
-                    width[i] = Math.Max(width[i], WidthOf(row[i], w));
-                    var has = row[i].HasContent && !row[i].Gap;
-                    data[i] |= has;
-                    right[i] |= has && row[i].Mono;
-                    text[i] |= has && !row[i].Mono;
+                    var cell = row[i];
+                    if (!cell.HasContent)
+                    {
+                        continue;
+                    }
+
+                    data[i] |= !cell.Gap;
+                    width[i] = Math.Max(width[i], WidthOf(cell, spec[i].Kind, w));
+                    if (spec[i].Kind == ColumnKind.Number)
+                    {
+                        chars[i] = Math.Max(chars[i], cell.Plain.Length);
+                    }
                 }
             }
 
             for (var i = 0; i < count; i++)
             {
-                right[i] &= !text[i];
                 if (!data[i])
                 {
                     width[i] = 0f;
+                    chars[i] = 0;
                 }
             }
 
+            // a column hung on the one before shares its header room
+            var spanStart = new int[count];
             for (var i = 0; i < count; i++)
             {
-                if (!data[i] || header == null || !header[i].HasContent)
+                spanStart[i] = i;
+                for (var j = i; j > 0 && spec[j].Tight && data[j - 1]; j--)
                 {
+                    spanStart[i] = j - 1;
+                }
+            }
+
+            float GapBefore(int i, bool anyBefore) =>
+                !anyBefore ? 0f : spec[i].Tight ? LedgerStyle.MarkGapEm : LedgerStyle.ColumnGapEm;
+
+            var headerWidth = new float[count];
+            if (header != null)
+            {
+                for (var i = 0; i < count && i < header.Length; i++)
+                {
+                    if (!data[i] || !header[i].HasContent)
+                    {
+                        continue;
+                    }
+
+                    headerWidth[i] = WidthOf(header[i],
+                        header[i].MarkEm > 0f ? ColumnKind.Mark : ColumnKind.Text, w);
+                    var span = width[i];
+                    for (var j = spanStart[i]; j < i; j++)
+                    {
+                        span += width[j] + GapBefore(j + 1, true);
+                    }
+
+                    // a header may reach half a gap past its span on its free side — left of a
+                    // right-aligned one, right of a left-aligned one — and no further, so two
+                    // headers never meet; only what still does not fit widens the column
+                    var right = spec[i].Kind == ColumnKind.Number;
+                    var room = (right ? AnyData(data, 0, spanStart[i]) : AnyData(data, i + 1, count))
+                        ? LedgerStyle.ColumnGapEm / 2f
+                        : 0f;
+                    if (headerWidth[i] > span + room)
+                    {
+                        width[i] += headerWidth[i] - span - room;
+                    }
+                }
+            }
+
+            var x = new float[count];
+            var at = 0f;
+            var any = false;
+            for (var i = 0; i < count; i++)
+            {
+                if (!data[i])
+                {
+                    x[i] = at;
                     continue;
                 }
 
-                headerWidth[i] = WidthOf(header[i], w) * LedgerStyle.HeaderScale;
-                var room = (right[i] ? AnyData(data, 0, i) : AnyData(data, i + 1, count))
-                    ? LedgerStyle.ColumnGapEm
-                    : 0f;
-                width[i] = Math.Max(width[i], headerWidth[i] - room);
+                at += GapBefore(i, any);
+                x[i] = at;
+                at += width[i];
+                any = true;
             }
 
-            var x = new float[count + 1];
-            for (var i = 0; i < count; i++)
+            return new Columns
             {
-                x[i + 1] = x[i] + (width[i] > 0f ? width[i] + LedgerStyle.ColumnGapEm : 0f);
-            }
-
-            return new Columns { X = x, Width = width, Right = right, HeaderWidth = headerWidth };
+                Spec = spec,
+                X = x,
+                Width = width,
+                Chars = chars,
+                HeaderWidth = headerWidth,
+                SpanStart = spanStart,
+            };
         }
 
         private static bool AnyData(bool[] data, int from, int to)
         {
-            for (var i = from; i < to; i++)
+            for (var i = from; i < to && i < data.Length; i++)
             {
                 if (data[i])
                 {
@@ -1709,8 +1813,12 @@ namespace PLATE.Client.Overlay
             return false;
         }
 
-        /// <summary>A row of cells at their columns.</summary>
-        private static string Render(Cell[] cells, Columns columns, LedgerWords w)
+        /// <summary>
+        /// A row of cells, each placed at its column's left edge. A figure is padded on
+        /// the left inside its monospaced run to its column's character count, so every
+        /// figure of a column ends on the same line whatever the font does.
+        /// </summary>
+        private static string Render(Cell[] cells, Columns columns)
         {
             var sb = new StringBuilder();
             for (var i = 0; i < cells.Length && i < columns.Width.Length; i++)
@@ -1721,43 +1829,33 @@ namespace PLATE.Client.Overlay
                     continue;
                 }
 
-                var at = columns.Right[i] && c.Mono
-                    ? columns.X[i] + columns.Width[i] - WidthOf(c, w)
-                    : columns.X[i];
-                if (at > 0f)
+                if (columns.X[i] > 0f)
                 {
-                    sb.Append("<pos=").Append(Em(at)).Append("em>");
+                    sb.Append("<pos=").Append(Em(columns.X[i])).Append("em>");
                 }
 
-                sb.Append(c.Lead);
-                if (!string.IsNullOrEmpty(c.Rich))
+                if (columns.Spec[i].Kind == ColumnKind.Number)
                 {
-                    if (c.Mono)
-                    {
-                        sb.Append("<mspace=").Append(Em(LedgerStyle.MonoEm)).Append("em>")
-                            .Append(c.Rich).Append("</mspace>");
-                    }
-                    else
-                    {
-                        sb.Append(c.Rich);
-                    }
+                    var pad = Math.Max(0, columns.Chars[i] - c.Plain.Length);
+                    sb.Append("<mspace=").Append(Em(LedgerStyle.MonoEm)).Append("em>")
+                        .Append(' ', pad).Append(c.Rich).Append("</mspace>");
                 }
-
-                sb.Append(c.Tail);
+                else
+                {
+                    sb.Append(c.Rich);
+                }
             }
 
             return sb.ToString();
         }
 
         /// <summary>
-        /// The header line, drawn smaller: its positions are in its own, smaller em, so
-        /// the row's are divided by the scale. Over a number column the header ends where
-        /// the numbers end.
+        /// The header line, at the rows' own size: over a number column it ends where the
+        /// figures end, over anything else it starts where its span starts.
         /// </summary>
-        private static string RenderHeader(Cell[] header, Columns columns)
+        private static string RenderHeader(Cell[] header, Columns columns, LedgerWords w)
         {
             var sb = new StringBuilder();
-            var scale = LedgerStyle.HeaderScale;
             for (var i = 0; i < header.Length && i < columns.Width.Length; i++)
             {
                 var c = header[i];
@@ -1766,15 +1864,15 @@ namespace PLATE.Client.Overlay
                     continue;
                 }
 
-                var at = columns.Right[i]
+                var at = columns.Spec[i].Kind == ColumnKind.Number
                     ? columns.X[i] + columns.Width[i] - columns.HeaderWidth[i]
-                    : columns.X[i];
+                    : columns.X[columns.SpanStart[i]];
                 if (at > 0f)
                 {
-                    sb.Append("<pos=").Append(Em(at / scale)).Append("em>");
+                    sb.Append("<pos=").Append(Em(at)).Append("em>");
                 }
 
-                sb.Append(c.Lead).Append(c.Rich);
+                sb.Append(c.Rich);
             }
 
             return sb.ToString();
@@ -1795,16 +1893,6 @@ namespace PLATE.Client.Overlay
         private static string Dim(string text)
         {
             return "<alpha=" + LedgerStyle.DimAlpha + ">" + text + "<alpha=" + LedgerStyle.FullAlpha + ">";
-        }
-
-        private static string Small(string text)
-        {
-            return "<size=" + Num(LedgerStyle.LegendSizePct) + "%>" + text + "</size>";
-        }
-
-        private static string Lethal(string row)
-        {
-            return "<b><color=" + LedgerStyle.LethalColor + ">" + row + "</color></b>";
         }
 
         private static string Em(float value)

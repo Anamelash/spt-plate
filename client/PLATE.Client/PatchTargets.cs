@@ -24,6 +24,10 @@ namespace PLATE.Client
         public static Type Shot => FindType("EFT.Ballistics.Shot");
         public static Type BodyPartCollider => FindType("BodyPartCollider");
 
+        /// <summary>The ballistic tick: every projectile in flight moved, every hit handled.
+        /// Timed by the perf trace, nothing else.</summary>
+        public static MethodBase BallisticsCalculator_ManualUpdate => Method(BallisticsCalculator, "ManualUpdate");
+
         /// <summary>Everything shootable in a scene that is not a person: walls, doors,
         /// sheet metal, glass. BodyPartCollider derives from it and overrides both of
         /// the virtuals below, so a patch here never reaches a body.</summary>
@@ -169,6 +173,27 @@ namespace PLATE.Client
         /// runs (ClientPlayerMovementContext overrides only ApplyMotion above it).</summary>
         public static MethodBase Player_DirectApplyMotion => Method(MovementContext, "DirectApplyMotion");
 
+        // --- Bot behaviour (BOT-SELF-PRESERVATION) ---
+        public static Type StandartBotBrain => FindType("StandartBotBrain");
+        public static Type BotFirstAid => FindType("BotFirstAid");
+        public static Type BotStimulators => FindType("BotStimulators");
+        public static Type BotAbstractMeds => FindType("BotAbstractMeds");
+        public static Type BotLay => FindType("BotLay");
+
+        /// <summary>The brain built for a bot: the layers exist, the agent has registered
+        /// them — where ours is added.</summary>
+        public static MethodBase BotBrain_Activate => Method(StandartBotBrain, "Activate");
+        /// <summary>First aid picks its item (the game keeps medkits only).</summary>
+        public static MethodBase BotFirstAid_RefreshMeds => Method(BotFirstAid, "RefreshMeds");
+        /// <summary>First aid picks the part, by what the picked item can treat.</summary>
+        public static MethodBase BotFirstAid_FindDamagedPart => Method(BotFirstAid, "FindDamagedPart");
+        /// <summary>The stimulant picked: the first one found, whatever it does.</summary>
+        public static MethodBase BotStimulators_FindMeds => Method(BotStimulators, "FindMeds");
+        /// <summary>Any hit drops a bot's treatment and makes it wait.</summary>
+        public static MethodBase BotMeds_OnBeingHit => Method(BotAbstractMeds, "OnBeingHitAction");
+        /// <summary>The one funnel every standing-up goes through.</summary>
+        public static MethodBase BotLay_GetUp => Method(BotLay, "GetUp");
+
         /// <summary>
         /// Whether the body has room to stand at a pose height — what the prone setter asks
         /// before letting a player up, and what the game answers "no" to while they use
@@ -176,6 +201,14 @@ namespace PLATE.Client
         /// </summary>
         public static MethodBase Movement_CanStandAt =>
             MovementContext == null ? null : AccessTools.Method(MovementContext, "CanStandAt", new[] { typeof(float) });
+
+        /// <summary>
+        /// Whether the body may go prone here: the prone setter refuses a bot (and the
+        /// state machine a player) when it says no — sprint disabled, healing, a slope, a
+        /// wall within a body's length. A paralysed body falls wherever it stands.
+        /// </summary>
+        public static MethodBase Movement_CanProne =>
+            MovementContext == null ? null : AccessTools.PropertyGetter(MovementContext, "CanProne");
 
         // --- Health ---
         public static Type ActiveHealthController => FindType("EFT.HealthSystem.ActiveHealthController");
@@ -307,6 +340,91 @@ namespace PLATE.Client
         /// <summary>The search screen closes (the corpse tab is torn down here).</summary>
         public static MethodBase ComplexStashPanel_Close => Method(ComplexStashPanel, "Close");
 
+        /// <summary>The after-raid list of the player's kills.</summary>
+        public static Type SessionResultKillList => FindType("EFT.UI.SessionEnd.SessionResultKillList");
+
+        /// <summary>One row of that list.</summary>
+        public static Type KillListVictim => FindType("EFT.UI.SessionEnd.KillListVictim");
+
+        /// <summary>
+        /// The kill list fills its rows (the dead bodies' health is offered here). The screen
+        /// has two Show methods; this is the one taking the victims and the dog tags — the
+        /// other only unpacks its controller into it.
+        /// </summary>
+        public static MethodBase KillList_Show
+        {
+            get
+            {
+                var type = SessionResultKillList;
+                if (type == null)
+                {
+                    return null;
+                }
+
+                foreach (var m in AccessTools.GetDeclaredMethods(type))
+                {
+                    var p = m.GetParameters();
+                    if (m.Name == "Show" && p.Length == 2 &&
+                        p[1].ParameterType == FindType("EFT.InventoryLogic.DogtagComponent")?.MakeArrayType())
+                    {
+                        return m;
+                    }
+                }
+
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// One row is bound to its victim; the row learns whose it is here. The parameter
+        /// NAME `victim` is part of the contract (PatchIntegrityTests pins it).
+        /// </summary>
+        public static MethodBase KillListVictim_Show => Method(KillListVictim, "Show");
+
+        /// <summary>
+        /// The game hands its item context a health controller; right after a raid the first
+        /// one is the player's after-raid health (the player's card binds to it). The
+        /// parameter NAME `healthController` is part of the contract.
+        /// </summary>
+        public static MethodBase ItemUiContext_Configure
+        {
+            get
+            {
+                // two overloads; the one that takes a health controller
+                var type = FindType("EFT.UI.ItemUiContext");
+                if (type == null)
+                {
+                    return null;
+                }
+
+                foreach (var m in AccessTools.GetDeclaredMethods(type))
+                {
+                    if (m.Name == "Configure" &&
+                        m.GetParameters().Any(p => p.Name == "healthController"))
+                    {
+                        return m;
+                    }
+                }
+
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The game's after-raid health controller, built from the profile form of health —
+        /// the kill list builds a dead body's from its card the same way. Not a patch
+        /// target; resolved so that a reshaped constructor is caught by the self-test.
+        /// </summary>
+        public static MethodBase OfflineHealth_Ctor =>
+            AccessTools.Constructor(typeof(EFT.HealthSystem.OfflineHealthController),
+                new[]
+                {
+                    typeof(EFT.Profile.HealthInfo),
+                    typeof(EFT.InventoryLogic.InventoryController),
+                    typeof(EFT.SkillManager),
+                    typeof(bool),
+                });
+
         /// <summary>
         /// The health widget is shown. In raid the game hands it no damage history, so
         /// the hit icons never appear; the ledger's history goes in here. The parameter
@@ -316,6 +434,11 @@ namespace PLATE.Client
 
         /// <summary>One hit icon builds its tooltip; the ledger's numbers replace it.</summary>
         public static MethodBase DamageIcon_Show => Method(DamageIcon, "Show");
+
+        /// <summary>Whether a part's hit panel hides itself: the game hides the hits of a
+        /// part healed back to full.</summary>
+        public static MethodBase DamagePanel_HealthIsAtMaximum =>
+            DamagePanel == null ? null : AccessTools.PropertyGetter(DamagePanel, "HealthIsAtMaximum");
 
         /// <summary>Final body-part damage (the guaranteed-LightBleeding and overlay hook).</summary>
         public static MethodBase Health_ApplyDamage => Method(ActiveHealthController, "ApplyDamage");
@@ -344,6 +467,7 @@ namespace PLATE.Client
         private static readonly Dictionary<string, Func<object>> All = new Dictionary<string, Func<object>>
         {
             { nameof(BallisticsCalculator), () => BallisticsCalculator },
+            { nameof(BallisticsCalculator_ManualUpdate), () => BallisticsCalculator_ManualUpdate },
             { nameof(Shot), () => Shot },
             { nameof(BodyPartCollider), () => BodyPartCollider },
             { nameof(BallisticCollider), () => BallisticCollider },
@@ -397,8 +521,15 @@ namespace PLATE.Client
             { nameof(DamageIcon), () => DamageIcon },
             { nameof(ComplexStashPanel_Show), () => ComplexStashPanel_Show },
             { nameof(ComplexStashPanel_Close), () => ComplexStashPanel_Close },
+            { nameof(SessionResultKillList), () => SessionResultKillList },
+            { nameof(KillListVictim), () => KillListVictim },
+            { nameof(KillList_Show), () => KillList_Show },
+            { nameof(KillListVictim_Show), () => KillListVictim_Show },
+            { nameof(OfflineHealth_Ctor), () => OfflineHealth_Ctor },
+            { nameof(ItemUiContext_Configure), () => ItemUiContext_Configure },
             { nameof(HealthScreenPanel_Show), () => HealthScreenPanel_Show },
             { nameof(DamageIcon_Show), () => DamageIcon_Show },
+            { nameof(DamagePanel_HealthIsAtMaximum), () => DamagePanel_HealthIsAtMaximum },
             { nameof(Health_ApplyDamage), () => Health_ApplyDamage },
             { nameof(Health_ChangeHealth), () => Health_ChangeHealth },
             { nameof(Bleeding_RegularUpdate), () => Bleeding_RegularUpdate },
@@ -416,6 +547,13 @@ namespace PLATE.Client
             { nameof(Bots_HearSound), () => Bots_HearSound },
             { nameof(Player_DirectApplyMotion), () => Player_DirectApplyMotion },
             { nameof(Movement_CanStandAt), () => Movement_CanStandAt },
+            { nameof(Movement_CanProne), () => Movement_CanProne },
+            { nameof(BotBrain_Activate), () => BotBrain_Activate },
+            { nameof(BotFirstAid_RefreshMeds), () => BotFirstAid_RefreshMeds },
+            { nameof(BotFirstAid_FindDamagedPart), () => BotFirstAid_FindDamagedPart },
+            { nameof(BotStimulators_FindMeds), () => BotStimulators_FindMeds },
+            { nameof(BotMeds_OnBeingHit), () => BotMeds_OnBeingHit },
+            { nameof(BotLay_GetUp), () => BotLay_GetUp },
             { nameof(Health_CanApplyItem), () => Health_CanApplyItem },
             { nameof(Health_ApplyItemOverloads), () =>
                 Health_ApplyItemOverloads.Count > 0 ? Health_ApplyItemOverloads : null },

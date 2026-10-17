@@ -636,6 +636,8 @@ namespace PLATE.Tests
         [InlineData(nameof(PatchTargets.DamageIcon_Show), "iconType")]
         [InlineData(nameof(PatchTargets.DamageIcon_Show), "damageList")]
         [InlineData(nameof(PatchTargets.HealthPanel_Show), "baseHealthController")]
+        [InlineData(nameof(PatchTargets.KillListVictim_Show), "victim")]
+        [InlineData(nameof(PatchTargets.ItemUiContext_Configure), "healthController")]
         [InlineData(nameof(PatchTargets.Health_ApplyDamage), "bodyPart")]
         [InlineData(nameof(PatchTargets.Health_ApplyDamage), "damage")]
         [InlineData(nameof(PatchTargets.Health_ApplyDamage), "damageInfo")]
@@ -651,6 +653,28 @@ namespace PLATE.Tests
             Assert.True(names.Contains(parameter),
                 $"{Describe(method)} no longer has a parameter called '{parameter}': " +
                 string.Join(", ", names));
+        }
+
+        /// <summary>
+        /// The kill list's dead are taken at death in the game's profile form and rebuilt
+        /// after the raid into the game's own after-raid controller. Both are plain calls,
+        /// not patches: a reshaped one would compile here and fail at the first kill list.
+        /// The list's Show is picked out of two by its parameters — the one with the tags.
+        /// </summary>
+        [Fact]
+        public void The_kill_list_finds_its_screen_and_the_health_round_trip()
+        {
+            if (Skip) return;
+
+            var show = PatchTargets.KillList_Show;
+            Assert.NotNull(show);
+            Assert.Equal(2, show.GetParameters().Length);
+            Assert.NotNull(PatchTargets.KillListVictim_Show);
+            Assert.NotNull(PatchTargets.OfflineHealth_Ctor);
+            Assert.NotNull(AccessTools.Method(typeof(EFT.HealthSystem.ActiveHealthController), "Store",
+                new[] { typeof(EFT.Profile.HealthInfo) }));
+            Assert.NotNull(AccessTools.Field(typeof(EFT.UI.UIInputNode), "UI"));
+            Assert.NotNull(AccessTools.Field(typeof(EFT.VictimStats), "ProfileId"));
         }
 
         /// <summary>

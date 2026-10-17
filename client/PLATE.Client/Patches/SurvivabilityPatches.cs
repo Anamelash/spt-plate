@@ -48,6 +48,31 @@ namespace PLATE.Client.Patches
                 prefix: nameof(ApplyDamagePrefix), finalizer: nameof(ApplyDamageFinalizer));
             PatchSafe(harmony, PatchTargets.Health_ChangeHealth,
                 prefix: nameof(ChangeHealthPrefix), finalizer: null);
+            PatchSafe(harmony, PatchTargets.Health_Kill,
+                prefix: nameof(KillPrefix), finalizer: null);
+        }
+
+        /// <summary>
+        /// A death hands back what the damage lag still holds of the victim's health before
+        /// it happens (<see cref="DamageLagSystem.FlushOnDeath"/>): the corpse shows every
+        /// wound it took. The game calls Kill twice; the second finds nothing parked.
+        /// </summary>
+        private static void KillPrefix(ActiveHealthController __instance, EDamageType damageType)
+        {
+            if (DamageLagSystem.Pending == 0)
+            {
+                return;
+            }
+
+            PatchStats.Hit(nameof(KillPrefix));
+            try
+            {
+                DamageLagSystem.FlushOnDeath(__instance, damageType);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogError($"[PLATE] Damage lag: delivery at death failed: {ex}");
+            }
         }
 
         // --- The overflow window (option: "Damage overflow", everyone) ---

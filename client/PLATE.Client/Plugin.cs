@@ -17,6 +17,18 @@ namespace PLATE.Client
         internal static ManualLogSource Log;
         internal static Harmony HarmonyInstance;
 
+        /// <summary>
+        /// An informational line, written only with `Verbose logging` on. The mod logs
+        /// nothing by default; what reports a failure goes through LogWarning/LogError.
+        /// </summary>
+        internal static void Verbose(string message)
+        {
+            if (PlateClientConfig.VerboseLog != null && PlateClientConfig.VerboseLog.Value)
+            {
+                Log.LogInfo(message);
+            }
+        }
+
         /// <summary>Patches that could not be applied; reported once after startup.</summary>
         internal static int PatchFailures => PatchStats.Failures;
 
@@ -50,7 +62,7 @@ namespace PLATE.Client
             // Before anything can add one, and whatever the modules are set to: a
             // registered effect nothing adds costs nothing.
             Blood.CustomEffects.Register();
-            Log.LogInfo("[PLATE] " + Blood.CustomEffects.Describe());
+            Verbose("[PLATE] " + Blood.CustomEffects.Describe());
 
             // EFT treats armorClass == 0 as "not armour" while constructing items and
             // omits the Armor and Repairable components. In PLATE it is the intentional
@@ -72,10 +84,7 @@ namespace PLATE.Client
             {
                 BallisticsPatches.Apply(HarmonyInstance);
                 GrenadePatches.Apply(HarmonyInstance); // grenade fragment range per config
-                // drives the winded disorientation of bots (retreat + magdump) — the
-                // trigger sits in the wound model, so the ticker follows this module
-                gameObject.AddComponent<Blood.DisorientationTicker>();
-                Log.LogInfo("[PLATE] Ballistics enabled");
+                Verbose("[PLATE] Ballistics enabled");
             }
 
             // Environment barriers. Its own module: the walls do not need the wound
@@ -94,7 +103,7 @@ namespace PLATE.Client
                 HealthTabPatch.Apply(HarmonyInstance);
                 CripplePatches.Apply(HarmonyInstance);
                 gameObject.AddComponent<Blood.BloodSystemComponent>();
-                Log.LogInfo("[PLATE] Blood system enabled");
+                Verbose("[PLATE] Blood system enabled");
             }
             else
             {
@@ -103,6 +112,25 @@ namespace PLATE.Client
                     "server, bleedings currently deal no damage at all. Enable Blood system " +
                     "in F12 or disable BloodGlobals in the server config.jsonc.");
             }
+
+            // Bots acting on their own state: one decision layer in every eligible bot's
+            // brain, medicine chosen by what it treats, a treatment not dropped at every
+            // scratch. Reads the blood system when it runs and works without it on what is
+            // left (winded, limping, shot at). Section 9 is live; the layer is not — it is
+            // put into a brain when the brain is built.
+            if (PlateClientConfig.BotBehaviourEnabled.Value)
+            {
+                BotBehaviourPatches.Apply(HarmonyInstance);
+                Verbose("[PLATE] Bot behaviour enabled");
+            }
+
+            // A grenade held ready when its holder dies falls live. Applied whatever the
+            // modules are set to and gated at runtime by its own switch.
+            ArmedGrenadePatches.Apply(HarmonyInstance);
+
+            // The perf trace's clocks on the hit path (section 6). Applied always and
+            // gated at runtime, like the field tools below.
+            PerfPatches.Apply(HarmonyInstance);
 
             // Survivability overrides (section 7). Applied whatever the modules are set
             // to — they override the game as much as they override PLATE — and always,
@@ -127,7 +155,7 @@ namespace PLATE.Client
             {
                 OverlayPatches.Apply(HarmonyInstance);
                 gameObject.AddComponent<OverlayHud>();
-                Log.LogInfo("[PLATE] Overlay enabled");
+                Verbose("[PLATE] Overlay enabled");
             }
 
             // Hit and blood ledger: the recorder, the corpse health tab and the extras on
@@ -137,6 +165,7 @@ namespace PLATE.Client
             // numbers recorded are the corrected ones.
             VictimLedgerPatches.Apply(HarmonyInstance);
             HealthTabExtrasPatches.Apply(HarmonyInstance);
+            KillListPatches.Apply(HarmonyInstance);
 
             // a patch that fails to apply leaves a feature silently dead, which reads as
             // a broken mod rather than a broken hook — say it once, loudly, at the end
@@ -148,8 +177,7 @@ namespace PLATE.Client
                     "the mod version and your SPT/EFT versions.");
             }
 
-            Log.LogInfo($"{Name} {Version} loaded" +
-                        (PatchFailures > 0 ? $" WITH {PatchFailures} FAILED PATCH(ES)" : ""));
+            Verbose($"{Name} {Version} loaded");
         }
 
         /// <summary>
@@ -160,10 +188,12 @@ namespace PLATE.Client
         /// </summary>
         private void Update()
         {
+            PerfTrace.Frame(UnityEngine.Time.unscaledDeltaTime, UnityEngine.Time.time);
             HitFeed.FlushTick(UnityEngine.Time.time);
             LedgerDiagnostics.FlushTick(UnityEngine.Time.unscaledTime);
             LedgerIcons.DumpOnce();
             Blood.CustomEffects.EnsureIcon();
+            Blood.CustomEffects.RefreshNames();
 
             // the damage lag hands back what fell due; whatever modules are on, since the
             // health it parked is the game's
@@ -172,6 +202,14 @@ namespace PLATE.Client
             // raid end: dump the hook telemetry while the session is still fresh
             var world = Comfort.Common.Singleton<EFT.GameWorld>.Instance;
             var inRaid = world != null;
+            if (!_wasInRaid && inRaid)
+            {
+                // raid start: the last raid's dead were kept for its kill list, which has
+                // been shown by now
+                Aftermath.Clear();
+                VictimLedger.Clear();
+            }
+
             if (_wasInRaid && !inRaid)
             {
                 HitFeed.WriteHookReport();
@@ -185,13 +223,16 @@ namespace PLATE.Client
                 // the hit ledger belongs to the world it was recorded in. Here rather than
                 // beside the blood state's own reset, which lives in the blood module and
                 // would leave the ledger growing across raids with that module off.
-                // The diagnostics' raid summary reads it first.
+                // The diagnostics' raid summary reads it first. The dead with a card stay
+                // for the after-raid kill list, until the next raid starts.
                 LedgerDiagnostics.RaidEnd();
-                VictimLedger.Clear();
+                KillListPatches.RaidEnd();
+                VictimLedger.Retain(Aftermath.Ids);
                 Blood.DamageLagSystem.Clear();
                 LedgerSlots.Clear();
                 VictimLedgerPatches.Clear();
                 HitboxLayoutLog.RaidEnd();
+                Bots.BotBehaviour.RaidEnd();
             }
 
             _wasInRaid = inRaid;
@@ -199,6 +240,7 @@ namespace PLATE.Client
             if (inRaid)
             {
                 WarmOneVictim(world);
+                KillListPatches.Tick();
                 HitboxLayoutLog.Tick(world, UnityEngine.Time.time);
             }
         }
@@ -244,7 +286,7 @@ namespace PLATE.Client
             List<string> failed = PatchTargets.SelfTest();
             if (failed.Count == 0)
             {
-                Log.LogInfo("[PLATE] Patch targets self-test: all targets resolved OK");
+                Verbose("[PLATE] Patch targets self-test: all targets resolved OK");
             }
             else
             {

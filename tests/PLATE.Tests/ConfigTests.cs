@@ -381,6 +381,75 @@ namespace PLATE.Tests
             Assert.True(PlateBloodManager.BleedRollPasses(null));
         }
 
+        /// <summary>
+        /// One body for the whole config: the blood volume is the body mass times the blood
+        /// per kilogram (ANSUR II 85.5 kg x 70 ml/kg), and the BABT mass that used to be a
+        /// second number for the same body is retired.
+        /// </summary>
+        [Fact]
+        public void One_body_mass_derives_the_blood_volume()
+        {
+            if (Skip) return;
+
+            Assert.Equal(85.5f, (float)PlateClientConfig.BodyMassKg.DefaultValue);
+            Assert.Equal(70f, (float)PlateClientConfig.BloodPerKgMl.DefaultValue);
+            Assert.Equal(PlateClientConfig.BodyMassKg.Value * PlateClientConfig.BloodPerKgMl.Value,
+                PlateClientConfig.BloodVolumeMl);
+
+            var keys = PlateClientConfig.BodyMassKg.ConfigFile.Keys
+                .Where(k => k.Key.IndexOf("body mass", StringComparison.OrdinalIgnoreCase) >= 0)
+                .Select(k => k.Key).ToList();
+            Assert.Contains("Body mass, kg", keys);
+            var changed = PlateClientConfig.ChangedSettings();
+            Assert.DoesNotContain("BABT body mass", changed);
+        }
+
+        /// <summary>
+        /// The circulation, hemostasis and shock tests run on tunings written out in the
+        /// tests; they are the shipped defaults, or the anchors they check are not the
+        /// model's.
+        /// </summary>
+        [Fact]
+        public void The_blood_model_tests_run_on_the_shipped_defaults()
+        {
+            if (Skip) return;
+
+            var c = CirculationTests.Shipped();
+            Assert.Equal(c.StressedShare, (float)PlateClientConfig.CircStressedShare.DefaultValue);
+            Assert.Equal(c.CollapseLoss, (float)PlateClientConfig.CircCollapseLoss.DefaultValue);
+            Assert.Equal(c.ReflexTimeSec, (float)PlateClientConfig.CircReflexTimeSec.DefaultValue);
+            Assert.Equal(c.VasoGain, (float)PlateClientConfig.CircVasoGain.DefaultValue);
+            Assert.Equal(c.BaroSaturation, (float)PlateClientConfig.CircBaroSaturation.DefaultValue);
+            Assert.Equal(c.CollapsePressure, (float)PlateClientConfig.CircCollapseMap.DefaultValue);
+
+            var h = HemostasisTests.Shipped();
+            Assert.Equal(h.OozeShortestHp, (float)PlateClientConfig.GuaranteedBleedMinDamage.DefaultValue);
+            Assert.Equal(h.OozeShortestSec, (float)PlateClientConfig.OozeShortestStopSec.DefaultValue);
+            Assert.Equal(h.OozeLongestHp, (float)PlateClientConfig.OozeLongestAtHp.DefaultValue);
+            Assert.Equal(h.OozeLongestSec, (float)PlateClientConfig.OozeLongestStopSec.DefaultValue);
+            Assert.Equal(h.OozeStoppedAt, (float)PlateClientConfig.OozeStoppedAt.DefaultValue);
+            Assert.Equal(h.ClotPressure, (float)PlateClientConfig.ClotPressure.DefaultValue);
+            Assert.Equal(h.RebleedPressure, (float)PlateClientConfig.RebleedPressure.DefaultValue);
+            Assert.Equal(h.ClotTimeSec, (float)PlateClientConfig.ClotTimeSec.DefaultValue);
+            Assert.Equal(h.ClotResidual, (float)PlateClientConfig.ClotResidual.DefaultValue);
+            Assert.Equal(h.CoagulopathyFactor, (float)PlateClientConfig.CoagulopathyFactor.DefaultValue);
+
+            var s = ShockDebtTests.Shipped();
+            Assert.Equal(s.RestingVo2MlKgMin, (float)PlateClientConfig.RestingVo2MlKgMin.DefaultValue);
+            Assert.Equal(s.CriticalDeliveryShare,
+                (float)PlateClientConfig.CriticalDeliveryShare.DefaultValue);
+            Assert.Equal(s.LethalDebtMlKg, (float)PlateClientConfig.LethalOxygenDebtMlKg.DefaultValue);
+            Assert.Equal(s.CoagulopathyDebtShare,
+                (float)PlateClientConfig.CoagulopathyDebtShare.DefaultValue);
+            Assert.Equal(s.CollapseTimeSec, (float)PlateClientConfig.CircCollapseTimeSec.DefaultValue);
+
+            // the vessel rates the whole-model tests bleed at
+            Assert.Equal(85f, (float)PlateClientConfig.CardiacOutputMlSec.DefaultValue);
+            Assert.Equal(6.67f, (float)PlateClientConfig.FemoralRestingFlowMlSec.DefaultValue);
+            Assert.Equal(3.5f, (float)PlateClientConfig.OpenVesselFlowGain.DefaultValue);
+            Assert.Equal(3f, (float)PlateClientConfig.OrganBleedMlSec.DefaultValue);
+        }
+
         private static void AssertRange(ConfigEntry<float> entry, float min, float max)
         {
             var range = entry.Description.AcceptableValues as AcceptableValueRange<float>;

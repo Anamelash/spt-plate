@@ -58,14 +58,17 @@ namespace PLATE.Client.Ballistics
             /// <summary>Impact velocity, m/s — the rolls scale with the high-velocity sigmoid.</summary>
             public float Velocity;
 
-            /// <summary>Bleed rate of an opened liver, ml/s — the scale every internal organ bleed is a share of.</summary>
+            /// <summary>Bleed rate of an opened liver at resting pressure, ml/s.</summary>
             public float OrganBleedMlSec;
 
-            /// <summary>Share of that rate an opened spleen bleeds at.</summary>
+            /// <summary>What a spleen torn at the hilum bleeds, ml/s — its artery opened up.</summary>
+            public float SpleenHilumMlSec;
+
+            /// <summary>Share of the hilum's rate an opened spleen bleeds at.</summary>
             public float SpleenBleedShare;
 
-            /// <summary>Share of that rate an opened aorta bleeds at.</summary>
-            public float AortaBleedShare;
+            /// <summary>What an opened aorta or a cardiac wound bleeds, ml/s: the cardiac output.</summary>
+            public float AortaBleedMlSec;
 
             /// <summary>Blood that can go before death, ml — for the journal's "dead in N s".</summary>
             public float ToEmptyMl;
@@ -84,6 +87,9 @@ namespace PLATE.Client.Ballistics
 
             /// <summary>An artery a tourniquet can reach: the heavy bleed of this wound runs at the arterial rate.</summary>
             public bool External;
+
+            /// <summary>How the internal bleed stops: a vessel (aorta, heart) or a torn organ.</summary>
+            public Blood.WoundClass Class;
         }
 
         /// <summary>A lethal zone: the damage is floored to what the part has left — the
@@ -108,6 +114,9 @@ namespace PLATE.Client.Ballistics
 
         public OrganZone MultiplierZone;
 
+        /// <summary>The multiplier's zone was crossed by the channel, not only reached by the cavity.</summary>
+        public bool MultiplierDirect;
+
         public readonly List<Bleed> Bleeds = new List<Bleed>();
 
         /// <summary>
@@ -126,6 +135,13 @@ namespace PLATE.Client.Ballistics
 
         /// <summary>The organ the ledger shows for this hit — the last one that changed it.</summary>
         public OrganZone Organ;
+
+        /// <summary>
+        /// That organ was struck by the channel itself; false when only the temporary
+        /// cavity reached it (a multiplier by overlap, a cardiac arrest beside the heart).
+        /// The ledger shows the two apart.
+        /// </summary>
+        public bool OrganDirect;
 
         /// <summary>Journal lines, in the order the zones were met.</summary>
         public readonly List<string> Log = new List<string>();
@@ -172,7 +188,7 @@ namespace PLATE.Client.Ballistics
                     d.Log.Add(head + " -> crits off for this target");
                     if (hit.Through)
                     {
-                        d.NoteOrgan(hit, options); // opened all the same, only not critical
+                        d.NoteOrgan(hit, options, true); // opened all the same, only not critical
                     }
 
                     d.OpenBleed(hit, memory, options, false);
@@ -223,7 +239,7 @@ namespace PLATE.Client.Ballistics
 
                 if (hit.Through)
                 {
-                    d.NoteOrgan(hit, options);
+                    d.NoteOrgan(hit, options, true);
                 }
 
                 // the lumbar spine: crossed, and what it costs is the legs
@@ -243,6 +259,7 @@ namespace PLATE.Client.Ballistics
                         {
                             d.Multiplier = hit.Multiplier;
                             d.MultiplierZone = hit.Kind;
+                            d.MultiplierDirect = hit.Through;
                         }
                     }
                     else
@@ -259,6 +276,7 @@ namespace PLATE.Client.Ballistics
             {
                 OrganZones.TallyMultiplier(d.MultiplierZone);
                 d.Organ = d.MultiplierZone;
+                d.OrganDirect = d.MultiplierDirect;
             }
 
             return d;
@@ -270,7 +288,9 @@ namespace PLATE.Client.Ballistics
             Cause = cause;
             LethalHit = hit;
             LethalElsewhere = hit.Part != o.Pool;
-            NoteOrgan(hit, o);
+
+            // an arrest is the cavity beside the heart; geometry and avulsion need the channel
+            NoteOrgan(hit, o, cause != LethalCause.Arrest);
             NoLag = true;
         }
 
@@ -279,11 +299,12 @@ namespace PLATE.Client.Ballistics
         /// charged to: a brain reached along a chest channel is the head's row, and a
         /// chest row that says "brain" while the head stays whole reads as a lie.
         /// </summary>
-        private void NoteOrgan(in OrganZones.Result hit, in Options o)
+        private void NoteOrgan(in OrganZones.Result hit, in Options o, bool direct)
         {
             if (hit.Part == o.Pool)
             {
                 Organ = hit.Kind;
+                OrganDirect = direct;
             }
         }
 
@@ -341,6 +362,7 @@ namespace PLATE.Client.Ballistics
                     if (hit.Part == o.Pool)
                     {
                         Organ = kind; // the row of the part the artery is in
+                        OrganDirect = true;
                     }
 
                     Bleeds.Add(new Bleed { Kind = kind, Part = hit.Part, External = true });
@@ -355,17 +377,26 @@ namespace PLATE.Client.Ballistics
                 return;
             }
 
+            // the organ's own rate at resting pressure: the liver's parenchyma, the spleen's
+            // share of its opened hilum (all of it when torn there), the cardiac output for
+            // the aorta and the heart — a vessel, which a clot closes less completely
+            float full;
             float own;
+            var cls = Blood.WoundClass.Parenchyma;
             switch (kind)
             {
-                case OrganZone.Liver:
-                case OrganZone.Heart: own = 1f; break;
-                case OrganZone.Spleen: own = o.SpleenBleedShare; break;
-                case OrganZone.Aorta: own = o.AortaBleedShare; break;
+                case OrganZone.Liver: full = o.OrganBleedMlSec; own = 1f; break;
+                case OrganZone.Spleen: full = o.SpleenHilumMlSec; own = o.SpleenBleedShare; break;
+                case OrganZone.Heart:
+                case OrganZone.Aorta:
+                    full = o.AortaBleedMlSec;
+                    own = 1f;
+                    cls = Blood.WoundClass.Vessel;
+                    break;
                 default: return; // the cord and the brain have no vessel of their own here
             }
 
-            var rate = o.OrganBleedMlSec * (fullRate ? 1f : own) * hit.Involvement;
+            var rate = full * (fullRate ? 1f : own) * hit.Involvement;
 
             // One organ can be met more than once by one shot. Only what this meeting
             // opens beyond what the shot has already opened, so a graze followed by a
@@ -376,7 +407,7 @@ namespace PLATE.Client.Ballistics
                 return;
             }
 
-            Bleeds.Add(new Bleed { Kind = kind, Part = hit.Part, ExtraMlSec = extra });
+            Bleeds.Add(new Bleed { Kind = kind, Part = hit.Part, ExtraMlSec = extra, Class = cls });
             Log.Add($"    + internal bleed {extra:0.#} ml/s" +
                     (extra < rate - 0.05f ? $" (up to {rate:0.#} for this organ)" : "") +
                     $" ({o.ToEmptyMl:0} ml in {o.ToEmptyMl / rate:0} s)");

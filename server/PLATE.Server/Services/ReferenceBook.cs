@@ -780,7 +780,7 @@ public class ReferenceBook(ISptLogger<ReferenceBook> logger)
             var kept = path + $".v{was}.bak";
             File.Copy(path, kept, overwrite: true);
             File.WriteAllText(path, DefaultReferenceJsonc);
-            logger.Info($"[PLATE] {FileName} was version {was}, the mod ships {ShippedVersion}. " +
+            logger.Debug($"[PLATE] {FileName} was version {was}, the mod ships {ShippedVersion}. " +
                         $"Rewritten; your previous copy is at {System.IO.Path.GetFileName(kept)}");
         }
         catch (Exception ex)

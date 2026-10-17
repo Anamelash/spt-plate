@@ -57,6 +57,10 @@ namespace PLATE.Client.Overlay
 
             /// <summary>The body part it is on, as the game names it.</summary>
             public string Part;
+
+            /// <summary>Over already (the game's residual state): kept in the list for a
+            /// moment, standing for nothing on the body.</summary>
+            public bool Over;
         }
 
         /// <summary>A debuff to put on a row: the row on its part, if the hit left one.</summary>
@@ -87,6 +91,8 @@ namespace PLATE.Client.Overlay
                 case "Tremor": return HitEffect.Tremor;
                 case "Pain": return HitEffect.Pain;
                 case "PlateParalysis": return HitEffect.Paralysis;
+                case "PlateInternalBleeding": return HitEffect.InternalBleeding;
+                case "StaminaZero": return HitEffect.Winded; // the game's, put on by the mod
                 default: return HitEffect.None;
             }
         }
@@ -99,6 +105,51 @@ namespace PLATE.Client.Overlay
         /// </summary>
         public static List<Placed> Diff(ICollection<int> before, IEnumerable<Seen> after,
             ICollection<int> claimed)
+        {
+            return Diff(before, null, after, claimed);
+        }
+
+        /// <summary>
+        /// As <see cref="Diff(ICollection{int}, IEnumerable{Seen}, ICollection{int})"/>, from
+        /// the effects as they were — and a debuff the part already carried is not one this hit
+        /// left, even under a new id. The game renews some debuffs on every blow by making a
+        /// new one (pain, on every hit): the raid of 2026-10-15 had pain on a thousand rows,
+        /// and every pellet of a burst into an arm already shot away stood as a row of its own,
+        /// since a row with a debuff never folds into a run. A renewed debuff is still claimed,
+        /// so no other window of the same moment takes it either.
+        /// </summary>
+        public static List<Placed> Diff(IEnumerable<Seen> before, IEnumerable<Seen> after,
+            ICollection<int> claimed)
+        {
+            var ids = new HashSet<int>();
+            var carried = new HashSet<string>();
+            if (before != null)
+            {
+                foreach (var e in before)
+                {
+                    ids.Add(e.Id);
+                    if (!e.Over && Of(e.Type) != HitEffect.None)
+                    {
+                        carried.Add(KindOf(e));
+                    }
+                }
+            }
+
+            return Diff(ids, carried, after, claimed);
+        }
+
+        private static string KindOf(Seen e)
+        {
+            return KindOf(e.Type, e.Part);
+        }
+
+        private static string KindOf(string type, string part)
+        {
+            return type + "|" + part;
+        }
+
+        private static List<Placed> Diff(ICollection<int> before, ICollection<string> carried,
+            IEnumerable<Seen> after, ICollection<int> claimed)
         {
             var found = new List<Placed>();
             if (after == null)
@@ -116,6 +167,21 @@ namespace PLATE.Client.Overlay
                 }
 
                 claimed?.Add(e.Id);
+                if (carried != null && carried.Contains(KindOf(e)))
+                {
+                    continue; // renewed on a part that already had it
+                }
+
+                // a light bleed laid on a part that already bleeds heavily: the game rolls
+                // one on every hit, and a limb shot away takes the rest of a burst each with
+                // a light bleed of its own (the raid of 2026-10-16: seven rows of an arm at
+                // 0 HP, none folding) — the heavy one is what the part carries
+                if (effect == HitEffect.LightBleeding && carried != null &&
+                    carried.Contains(KindOf("HeavyBleeding", e.Part)))
+                {
+                    continue;
+                }
+
                 found.Add(new Placed { Effect = effect, Part = e.Part });
             }
 

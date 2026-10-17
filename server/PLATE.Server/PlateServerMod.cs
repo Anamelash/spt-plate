@@ -79,8 +79,9 @@ public class PlateServerMod(
             }
         }
 
-        // One line on success; anything that went wrong has already logged itself as a
-        // warning or an error with the full detail. Per-module specifics are Debug.
+        // The mod logs nothing on success at the server's default level: the summary is
+        // Debug, like the per-module specifics. Anything that went wrong has already
+        // logged itself as a warning or an error with the full detail.
         var applied = new[]
             {
                 ammoNormalizer.Summary,
@@ -94,7 +95,7 @@ public class PlateServerMod(
             .ToList();
 
         var version = new PlateModMetadata().Version;
-        logger.Success(applied.Count > 0
+        logger.Debug(applied.Count > 0
             ? $"[PLATE] {version} loaded: {string.Join(", ", applied)}"
             : $"[PLATE] {version} loaded: all modules disabled in config.jsonc");
     }

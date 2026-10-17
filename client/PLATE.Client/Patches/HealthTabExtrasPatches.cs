@@ -47,31 +47,70 @@ namespace PLATE.Client.Patches
             Patch(harmony, PatchTargets.DamageIcon_Show, null, nameof(DamageIconShowPostfix));
             Patch(harmony, PatchTargets.ComplexStashPanel_Show, null, nameof(StashShowPostfix));
             Patch(harmony, PatchTargets.ComplexStashPanel_Close, nameof(StashClosePrefix), null);
+            Patch(harmony, PatchTargets.DamagePanel_HealthIsAtMaximum,
+                nameof(HealthAtMaximumPrefix), null);
+        }
+
+        /// <summary>
+        /// The game hides a part's hit icons once its health is back at maximum — at the
+        /// show and again on every health change. A part a hit on record took health from
+        /// keeps its icon: healed is part of its story (the ledger's healing rows), and a
+        /// whole part beside the pain and bleeding its hits left reads as debuffs from
+        /// nowhere.
+        /// </summary>
+        private static bool HealthAtMaximumPrefix(DamagePanel __instance, ref bool __result)
+        {
+            if (Off || PanelPartRef == null || PanelHealthRef == null)
+            {
+                return true;
+            }
+
+            try
+            {
+                var owner = SubjectOf(PanelHealthRef(__instance));
+                if (owner?.Id == null ||
+                    !VictimLedger.HasDamage(owner.Id, PanelPartRef(__instance).ToString()))
+                {
+                    return true;
+                }
+
+                PatchStats.Hit($"ledger:{nameof(HealthAtMaximumPrefix)}");
+                __result = false;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                LogError(nameof(HealthAtMaximumPrefix), ex);
+                return true;
+            }
         }
 
         private static bool Off => !PlateClientConfig.CorpseHealthTab.Value;
 
         /// <summary>
-        /// The history the game does not hand its own widget in raid. Only ever fills a
-        /// gap: a history the game did provide — the after-raid screen's — is left alone,
-        /// and the ledger is empty by then anyway.
+        /// The ledger's history in place of whatever the game hands its widget — nothing in
+        /// raid, the profile's own record on the after-raid screens — whenever the widget is
+        /// of someone the ledger has hits for: a corpse, the player in raid, the player's and
+        /// the kill list's dead after it. The icons then stand for the same hits the tooltips
+        /// list. A widget of no one the ledger knows (the menu's) keeps the game's.
         /// </summary>
-        private static void HealthPanelShowPrefix(IHealthController healthController,
-            ref DamageHistory damageHistory)
+        private static void HealthPanelShowPrefix(InventoryScreenHealthPanel __instance,
+            IHealthController healthController, ref DamageHistory damageHistory)
         {
             PatchStats.Hit($"ledger:{nameof(HealthPanelShowPrefix)}");
-            if (Off || damageHistory != null)
+            if (Off)
             {
                 return;
             }
 
             try
             {
-                var owner = OwnerOf(healthController);
-                if (owner?.ProfileId != null && CorpseDamageHistory.HasAny(owner.ProfileId))
+                var owner = SubjectOf(healthController);
+                if (owner?.Id != null && CorpseDamageHistory.HasAny(owner.Id))
                 {
-                    damageHistory = CorpseDamageHistory.Build(owner.ProfileId);
+                    damageHistory = CorpseDamageHistory.Build(owner.Id);
                     _injected = damageHistory;
+                    CloseHitIcons(__instance);
                     if (LedgerDiagnostics.On)
                     {
                         var parts = new List<string>();
@@ -84,7 +123,7 @@ namespace PLATE.Client.Patches
                         }
 
                         LedgerDiagnostics.Log(
-                            $"history handed to {OverlayHud.NameOf(owner)}'s widget: " +
+                            $"history handed to {owner.Name}'s widget: " +
                             $"{string.Join(" ", parts.ToArray())} lethal={damageHistory.LethalDamagePart}");
                     }
                 }
@@ -92,6 +131,57 @@ namespace PLATE.Client.Patches
             catch (Exception ex)
             {
                 LogError(nameof(HealthPanelShowPrefix), ex);
+            }
+        }
+
+        /// <summary>
+        /// Takes down the hit icons a previous Show of this widget left. The body-part view
+        /// does not dispose its icon panel with the rest of itself, and the panel's next Show
+        /// only clears its list, leaving the old icons standing beside the new ones — one more
+        /// set each time the widget is shown again. The game never meets this: in raid it
+        /// hands its reused widget no history, and its after-raid widgets are shown once. The
+        /// player's own tab in raid is shown on every opening of the inventory, with the
+        /// ledger's history every time.
+        /// </summary>
+        private static void CloseHitIcons(InventoryScreenHealthPanel panel)
+        {
+            if (panel == null)
+            {
+                return;
+            }
+
+            var closed = 0;
+            var strays = 0;
+            foreach (var icons in panel.GetComponentsInChildren<DamagePanel>(true))
+            {
+                if (icons == null)
+                {
+                    continue;
+                }
+
+                icons.Close();
+                closed++;
+
+                // A copy of the widget (the corpse tab's, the kill list's) is made from the
+                // game's own instance with whatever icons that one shows at the moment — the
+                // player's own, once the inventory has been opened — and those are plain
+                // objects in the copy, owned by no list that could take them down. Every icon
+                // under the panel but its template goes; the Show that follows makes its own.
+                foreach (var icon in icons.GetComponentsInChildren<DamageIcon>(true))
+                {
+                    if (icon != null && icon != icons._damageIconTemplate)
+                    {
+                        icon.gameObject.SetActive(false);
+                        UnityEngine.Object.Destroy(icon.gameObject);
+                        strays++;
+                    }
+                }
+            }
+
+            if (LedgerDiagnostics.On)
+            {
+                LedgerDiagnostics.Log($"hit icons of {LedgerDiagnostics.Where(panel.gameObject)}: " +
+                                      $"{closed} panels closed, {strays} icons left from before removed");
             }
         }
 
@@ -110,27 +200,26 @@ namespace PLATE.Client.Patches
                     return;
                 }
 
-                var owner = OwnerOf(healthController);
+                var owner = SubjectOf(healthController);
                 LedgerWidgetExtras.Attach(__instance, owner);
 
+                var main = Comfort.Common.Singleton<GameWorld>.Instance?.MainPlayer;
+                var mine = owner?.Player != null && main != null && owner.Id == main.ProfileId;
                 if (LedgerDiagnostics.On)
                 {
-                    var me = Comfort.Common.Singleton<GameWorld>.Instance?.MainPlayer;
                     LedgerDiagnostics.Log(
                         $"widget show: {LedgerDiagnostics.Where(__instance.gameObject)} " +
                         $"controller={healthController?.GetType().Name ?? "none"} " +
-                        $"owner={(owner != null ? OverlayHud.NameOf(owner) : "none")} " +
-                        $"mine={(owner != null && me != null && owner.ProfileId == me.ProfileId)} " +
+                        $"owner={owner?.Name ?? "none"}{(owner?.Card != null ? " (after-raid card)" : "")} " +
+                        $"mine={mine} " +
                         $"history={(damageHistory == null ? "none" : ReferenceEquals(damageHistory, _injected) ? "ledger" : "game")}");
                 }
 
                 // the player's own tab, measured and photographed once a raid (and once
                 // more when there are hits to show); the corpse copy is handled by the tab
-                var main = Comfort.Common.Singleton<GameWorld>.Instance?.MainPlayer;
-                if (LedgerDiagnostics.On && owner != null && main != null &&
-                    owner.ProfileId == main.ProfileId)
+                if (LedgerDiagnostics.On && mine)
                 {
-                    var withHits = CorpseDamageHistory.HasAny(owner.ProfileId);
+                    var withHits = CorpseDamageHistory.HasAny(owner.Id);
                     var photograph = LedgerDiagnostics.TakeSelfShot(withHits);
                     if (photograph)
                     {
@@ -166,15 +255,15 @@ namespace PLATE.Client.Patches
             try
             {
                 var panel = __instance.GetComponentInParent<DamagePanel>(true);
-                var owner = panel != null ? OwnerOf(PanelHealthRef(panel)) : null;
-                if (owner?.ProfileId == null)
+                var owner = panel != null ? SubjectOf(PanelHealthRef(panel)) : null;
+                if (owner?.Id == null)
                 {
                     LedgerTooltipSwitch.Detach(__instance);
                     return;
                 }
 
                 var part = PanelPartRef(panel).ToString();
-                var victim = VictimLedger.Get(owner.ProfileId);
+                var victim = VictimLedger.Get(owner.Id);
                 var lethal = iconType == DamageStats.EDamageResult.Lethal;
                 var measure = LedgerTooltipSwitch.Measure();
                 var words = LedgerLocale.Words(measure);
@@ -206,7 +295,7 @@ namespace PLATE.Client.Patches
                     }
 
                     LedgerDiagnostics.Log(
-                        $"tooltip {OverlayHud.NameOf(owner)} {part} {iconType}: game " +
+                        $"tooltip {owner.Name} {part} {iconType}: game " +
                         $"{damageList?.Count ?? 0} lines/{impacts:0} impacts, ledger " +
                         $"{(lines == null ? 0 : lines.Split('\n').Length)} lines, " +
                         $"{(lines != null ? "replaced" : "kept")}, widths " +
@@ -283,25 +372,34 @@ namespace PLATE.Client.Patches
         }
 
         /// <summary>
-        /// Whose widget this is. An in-raid controller knows its player; failing that, the
+        /// Whose widget this is. A controller the kill list built from a dead body's card
+        /// is that card's; an in-raid controller knows its player; failing both, the
         /// player's own controller is recognised by reference — the inventory screen is
         /// handed exactly the object the player carries, whatever its type.
         /// </summary>
-        private static Player OwnerOf(IHealthController controller)
+        private static LedgerSubject SubjectOf(IHealthController controller)
         {
             if (controller == null)
             {
                 return null;
             }
 
+            var card = Aftermath.ByController(controller);
+            if (card != null)
+            {
+                return LedgerSubject.Of(card);
+            }
+
             var owner = (controller as ActiveHealthController)?.Player;
             if (owner != null)
             {
-                return owner;
+                return LedgerSubject.Of(owner);
             }
 
             var me = Comfort.Common.Singleton<GameWorld>.Instance?.MainPlayer;
-            return me != null && ReferenceEquals(me.HealthController, controller) ? me : null;
+            return me != null && ReferenceEquals(me.HealthController, controller)
+                ? LedgerSubject.Of(me)
+                : null;
         }
 
         private static AccessTools.FieldRef<T, F> SafeRef<T, F>(string name)

@@ -505,6 +505,7 @@ namespace PLATE.Client.Patches
                     Flags = FlagsOf(__instance),
                     Tag = "",
                     Role = RoleOf(__instance, bpc.Player),
+                    Pellets = (__instance.Ammo?.Template as AmmoTemplate)?.ProjectileCount ?? 1,
                 });
             }
             catch (Exception ex)

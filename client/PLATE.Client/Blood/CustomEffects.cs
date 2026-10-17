@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using EFT;
@@ -38,61 +39,90 @@ namespace PLATE.Client.Blood
         /// <summary>The byte the effect is tagged with, once registered.</summary>
         public static byte ParalysisCode { get; private set; }
 
+        private static bool _internalRegistered;
+
+        public static bool InternalBleedingRegistered => _internalRegistered;
+
+        /// <summary>The byte the internal bleeding effect is tagged with, once registered.</summary>
+        public static byte InternalBleedingCode { get; private set; }
+
+        /// <summary>The internal bleeding icon, the ledger's own tile.</summary>
+        private const string InternalBleedingIconFile = "plate_internalbleeding.png";
+
         /// <summary>
-        /// Puts the effect in the game's registries. Called once from the plugin's start,
-        /// before any raid; safe to call again. Fails closed: an effect the game cannot
-        /// name is never added (see <see cref="CrippleSystem.Paralyse"/>).
+        /// Puts the effects in the game's registries — paralysis first, then internal
+        /// bleeding, so each takes the same code on every client. Called once from the
+        /// plugin's start, before any raid; safe to call again. Fails closed: an effect the
+        /// game cannot name is never added (see <see cref="CrippleSystem.Paralyse"/>,
+        /// <see cref="PlateBloodManager.AddInternal"/>).
         /// </summary>
         public static void Register()
         {
-            if (_registered)
+            if (!_registered && TryRegister<PlateParalysis>(PlateParalysis.TypeName,
+                    typeof(IPlateParalysis), "Paralysis", out var paralysis))
             {
-                return;
+                ParalysisCode = paralysis;
+                _registered = true;
             }
 
+            if (!_internalRegistered && TryRegister<PlateInternalBleeding>(PlateInternalBleeding.TypeName,
+                    typeof(IPlateInternalBleeding), "InternalBleeding", out var internalBleeding))
+            {
+                InternalBleedingCode = internalBleeding;
+                _internalRegistered = true;
+            }
+
+            // and the twins that show them after the raid
+            AfterRaidEffects.Register();
+        }
+
+        private static bool TryRegister<T>(string typeName, Type marker, string what, out byte code)
+            where T : ActiveHealthController.Effect, new()
+        {
+            code = 0;
             try
             {
                 var toByte = HealthHelper.EffectTypeCode._typeToByte;
                 var toType = HealthHelper.EffectTypeCode._byteToType;
-                if (toByte.TryGetValue(PlateParalysis.TypeName, out var existing))
+                if (toByte.TryGetValue(typeName, out var existing))
                 {
-                    ParalysisCode = existing; // registered already in this domain
+                    code = existing; // registered already in this domain
                 }
                 else
                 {
                     // the game numbers its effects from 0 upward by name; the mod's take
                     // the first free code from the top, where nothing of the game's will
                     // reach before it has twice as many effects as now
-                    var code = -1;
+                    var free = -1;
                     for (var c = byte.MaxValue; c > 0; c--)
                     {
                         if (!toType.ContainsKey((byte)c))
                         {
-                            code = c;
+                            free = c;
                             break;
                         }
                     }
 
-                    if (code < 0)
+                    if (free < 0)
                     {
-                        Plugin.Log.LogError("[PLATE] Paralysis: no free effect code, effect disabled");
-                        return;
+                        Plugin.Log.LogError($"[PLATE] {what}: no free effect code, effect disabled");
+                        return false;
                     }
 
-                    ParalysisCode = (byte)code;
-                    toByte[PlateParalysis.TypeName] = ParalysisCode;
-                    toType[ParalysisCode] = PlateParalysis.TypeName;
+                    code = (byte)free;
+                    toByte[typeName] = code;
+                    toType[code] = typeName;
                 }
 
-                HealthHelper.EffectActivator<ActiveHealthController>._constructors[PlateParalysis.TypeName] =
-                    () => new PlateParalysis();
-                HealthHelper._effectNames[typeof(IPlateParalysis)] = "Paralysis";
-                _registered = true;
-                Plugin.Log.LogInfo($"[PLATE] Paralysis registered as effect code {ParalysisCode}");
+                HealthHelper.EffectActivator<ActiveHealthController>._constructors[typeName] = () => new T();
+                HealthHelper._effectNames[marker] = what;
+                Plugin.Verbose($"[PLATE] {what} registered as effect code {code}");
+                return true;
             }
             catch (Exception ex)
             {
-                Plugin.Log.LogError($"[PLATE] Paralysis registration failed, effect disabled: {ex.Message}");
+                Plugin.Log.LogError($"[PLATE] {what} registration failed, effect disabled: {ex.Message}");
+                return false;
             }
         }
 
@@ -134,51 +164,148 @@ namespace PLATE.Client.Blood
             }
 
             _iconTried = true;
+            SetIcon(icons, typeof(IPlateParalysis), ParalysisIconFile, "Paralysis", replace: false);
+            SetIcon(icons, typeof(IPlateInternalBleeding), InternalBleedingIconFile, "InternalBleeding",
+                replace: false);
+
+            // the game's own StaminaZero — stamina to nothing, which the mod puts on a body
+            // winded by behind-armour trauma and on one short of blood — has neither an
+            // icon nor a name of its own in the game: the panel drew a placeholder and the
+            // class name. It is being winded, and shows as the ledger shows it
+            SetIcon(icons, typeof(IStaminaZeroEffect), WindedIconFile, "StaminaZero", replace: true);
+        }
+
+        /// <summary>The icon of being winded, the ledger's own tile.</summary>
+        private const string WindedIconFile = "plate_winded.png";
+
+        private static void SetIcon(System.Collections.Generic.Dictionary<Type, Sprite> icons,
+            Type effect, string file, string what, bool replace)
+        {
             try
             {
-                if (icons.ContainsKey(typeof(IPlateParalysis)))
+                if (!replace && icons.ContainsKey(effect))
                 {
                     return;
                 }
 
                 var log = new StringBuilder();
-                var tile = LedgerIcons.LoadTile(ParalysisIconFile, log);
+                var tile = LedgerIcons.LoadTile(file, log);
                 if (tile == null)
                 {
-                    Plugin.Log.LogWarning($"[PLATE] Paralysis icon not loaded ({ParalysisIconFile}){log}");
+                    Plugin.Log.LogWarning($"[PLATE] {what} icon not loaded ({file}){log}");
                     return;
                 }
 
-                icons[typeof(IPlateParalysis)] = Sprite.Create(tile,
+                icons[effect] = Sprite.Create(tile,
                     new Rect(0f, 0f, tile.width, tile.height), new Vector2(0.5f, 0.5f));
-                Plugin.Log.LogInfo("[PLATE] Paralysis icon registered");
+                Plugin.Verbose($"[PLATE] {what} icon registered");
             }
             catch (Exception ex)
             {
-                _iconTried = true;
-                Plugin.Log.LogWarning($"[PLATE] Paralysis icon failed: {ex.Message}");
+                Plugin.Log.LogWarning($"[PLATE] {what} icon failed: {ex.Message}");
+            }
+        }
+
+        private static string _namesCulture;
+        private static float _namesCheckedAt = float.NegativeInfinity;
+
+        /// <summary>
+        /// The panel names an effect by <c>HealthHelper._effectNames</c> passed through the
+        /// game's localization; StaminaZero's entry is a key the game never translated, so
+        /// it read "StaminaZeroEffect". The entry is given the ledger's word for being
+        /// winded in the client's language — a string the localization does not know comes
+        /// back unchanged — and again whenever the language changes. Once a second, once
+        /// the game's UI is up.
+        /// </summary>
+        public static void RefreshNames()
+        {
+            var now = Time.unscaledTime;
+            if (now - _namesCheckedAt < 1f)
+            {
+                return;
+            }
+
+            _namesCheckedAt = now;
+            try
+            {
+                if (EFT.UI.ItemUiContext.Instance == null)
+                {
+                    return;
+                }
+
+                var culture = LedgerLocale.Culture;
+                if (culture == _namesCulture)
+                {
+                    return;
+                }
+
+                _namesCulture = culture;
+                HealthHelper._effectNames[typeof(IStaminaZeroEffect)] = EffectName("effect.winded", culture);
+                HealthHelper._effectNames[typeof(IPlateParalysis)] = EffectName("effect.paralysis", culture);
+                HealthHelper._effectNames[typeof(IPlateInternalBleeding)] = EffectName("effect.internalbleeding", culture);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning($"[PLATE] StaminaZero name failed: {ex.Message}");
             }
         }
 
         /// <summary>The effect's name in the client's language.</summary>
+        /// <summary>
+        /// An effect's name as the health panel shows it: the ledger's word with a capital,
+        /// as the game writes its own ("Тяжёлое кровотечение") — the ledger's rows and
+        /// legend use the same words in the middle of a line, in lower case.
+        /// </summary>
+        internal static string EffectName(string key, string culture)
+        {
+            var word = LedgerLocale.Get(key, culture);
+            if (string.IsNullOrEmpty(word))
+            {
+                return word;
+            }
+
+            CultureInfo ci;
+            try
+            {
+                ci = CultureInfo.GetCultureInfo(culture ?? "en");
+            }
+            catch (CultureNotFoundException)
+            {
+                ci = CultureInfo.InvariantCulture;
+            }
+
+            return char.ToUpper(word[0], ci) + word.Substring(1);
+        }
         public static string ParalysisWord()
         {
-            return LedgerLocale.Get("effect.paralysis", LedgerLocale.Culture);
+            return EffectName("effect.paralysis", LedgerLocale.Culture);
+        }
+
+        /// <summary>Internal bleeding's name in the client's language.</summary>
+        public static string InternalBleedingWord()
+        {
+            return EffectName("effect.internalbleeding", LedgerLocale.Culture);
         }
 
         /// <summary>One line for the start-up log: what the game now knows about the effect.</summary>
         public static string Describe()
         {
-            if (!_registered)
+            return Describe("paralysis", _registered, ParalysisCode, PlateParalysis.TypeName) + "; " +
+                   Describe("internal bleeding", _internalRegistered, InternalBleedingCode,
+                       PlateInternalBleeding.TypeName);
+        }
+
+        private static string Describe(string what, bool registered, byte code, string typeName)
+        {
+            if (!registered)
             {
-                return "paralysis: not registered";
+                return what + ": not registered";
             }
 
-            var resolves = HealthHelper.EffectTypeCode._byteToType.TryGetValue(ParalysisCode, out var name) &&
-                           name == PlateParalysis.TypeName;
-            var collisions = HealthHelper.EffectTypeCode._typeToByte
-                .Count(kv => kv.Value == ParalysisCode);
-            return $"paralysis: code {ParalysisCode}, resolves={resolves}, holders={collisions}";
+            var resolves = HealthHelper.EffectTypeCode._byteToType.TryGetValue(code, out var name) &&
+                           name == typeName;
+            var collisions = HealthHelper.EffectTypeCode._typeToByte.Count(kv => kv.Value == code);
+            return $"{what}: code {code}, resolves={resolves}, holders={collisions}";
         }
     }
 }

@@ -369,7 +369,7 @@ namespace PLATE.Client.Ballistics
                 if (!File.Exists(path))
                 {
                     File.WriteAllText(path, DefaultJsonc);
-                    Plugin.Log.LogInfo($"[PLATE] Obstacle reference written: {path}");
+                    Plugin.Verbose($"[PLATE] Obstacle reference written: {path}");
                 }
 
                 var book = Parse(File.ReadAllText(path));
@@ -414,7 +414,7 @@ namespace PLATE.Client.Ballistics
                 var kept = path + $".v{was}.bak";
                 File.Copy(path, kept, overwrite: true);
                 File.WriteAllText(path, DefaultJsonc);
-                Plugin.Log.LogInfo(
+                Plugin.Verbose(
                     $"[PLATE] {FileName} was version {was}, the mod ships {ShippedVersion}. " +
                     $"Rewritten; your previous copy is at {Path.GetFileName(kept)}");
             }

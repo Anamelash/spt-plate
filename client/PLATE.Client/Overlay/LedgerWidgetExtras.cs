@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BepInEx.Configuration;
 using EFT;
 using EFT.UI;
 using EFT.UI.Health;
@@ -12,8 +13,8 @@ using UnityEngine.UI;
 namespace PLATE.Client.Overlay
 {
     /// <summary>
-    /// What the ledger adds to a health widget — the player's own Health tab and the corpse
-    /// tab's copy alike — without drawing anything over it: a DETAILS checkbox in the
+    /// What the ledger adds to a health widget — the player's own Health tab, the corpse
+    /// tab's copy and the kill list's alike — without drawing anything over it: a DETAILS checkbox in the
     /// widget's top-left corner (which view the hit tooltips open in), and tooltips on two
     /// of the widget's own readouts — the blood-pressure gauge (where the blood went, per
     /// body part) and the overall health (the hit totals and what killed). The readouts
@@ -33,15 +34,19 @@ namespace PLATE.Client.Overlay
         /// them away when there is nobody (a menu screen, the ledger switched off). Called on
         /// every Show of the widget, so the same objects are reused.
         /// </summary>
-        public static void Attach(InventoryScreenHealthPanel panel, Player owner)
+        public static void Attach(InventoryScreenHealthPanel panel, LedgerSubject owner)
         {
             if (panel == null)
             {
                 return;
             }
 
-            var on = owner?.ProfileId != null && PlateClientConfig.CorpseHealthTab.Value;
-            LedgerDetailsCheckbox.Ensure(panel, on, owner);
+            var on = owner?.Id != null && PlateClientConfig.CorpseHealthTab.Value;
+            LedgerCheckbox.Ensure(panel, on, owner, LedgerCheckbox.DetailsName,
+                PlateClientConfig.LedgerDetails, "details", null);
+            LedgerCheckbox.Ensure(panel, on, owner, LedgerCheckbox.LegendName,
+                PlateClientConfig.LedgerLegend, "legend", LedgerCheckbox.DetailsName);
+            LedgerLegendBlock.Ensure(panel, on, owner);
 
             var parameters = panel._parametersPanel;
             if (parameters == null)
@@ -51,10 +56,16 @@ namespace PLATE.Client.Overlay
 
             LedgerHoverTip.Ensure(parameters._bloodPressure, BloodTipName,
                 on && PlateClientConfig.BloodEnabled.Value, () => BloodText(owner));
-            var id = owner?.ProfileId;
+            var id = owner?.Id;
             LedgerHoverTip.Ensure(parameters._overallHealth, HealthTipName, on,
                 () => TotalsText(id));
         }
+
+        /// <summary>The legend block, for the diagnostics to measure.</summary>
+        internal static GameObject LegendBlock(InventoryScreenHealthPanel panel) =>
+            panel != null && panel.GetComponentInChildren<LedgerLegendBlock>(true) != null
+                ? panel.GetComponentInChildren<LedgerLegendBlock>(true).gameObject
+                : null;
 
         /// <summary>The surfaces, for the diagnostics to measure and hover.</summary>
         internal static GameObject BloodSurface(InventoryScreenHealthPanel panel) =>
@@ -73,20 +84,22 @@ namespace PLATE.Client.Overlay
         /// The blood tooltip: every part that bled, how fast now, how long, how much out of
         /// the body and into it. A dead body reads as it was when it died.
         /// </summary>
-        internal static string BloodText(Player owner)
+        internal static string BloodText(LedgerSubject owner)
         {
-            var s = owner?.ProfileId != null ? PlateBloodManager.Get(owner.ProfileId) : null;
+            var s = owner?.Blood;
             if (s == null)
             {
                 return null;
             }
 
             var words = LedgerLocale.Words(LedgerTooltipSwitch.Measure());
-            var alive = owner.HealthController != null && owner.HealthController.IsAlive;
+            var alive = owner.Alive;
             var rows = LedgerFormat.Bleeds(s.LostExternalMl, s.LostInternalMl, s.BleedSince,
                 s.BleedLast, s.PartRateAtLast, Time.time, alive, PlateBloodManager.BleedEpisodeGapSec);
             return LedgerFormat.BloodTooltip(rows, PartNames(words),
-                alive ? s.DrainMlSec : (float?)null, words);
+                alive ? s.DrainMlSec : (float?)null, words,
+                LedgerFormat.Vitals(s.Cur, s.Max, s.Pressure, PlateBloodManager.ShockLineShare(),
+                    words));
         }
 
         /// <summary>The totals tooltip: the hits and what killed; nothing when there is
@@ -281,16 +294,21 @@ namespace PLATE.Client.Overlay
     }
 
     /// <summary>
-    /// The DETAILS checkbox in the widget's top-left corner: which view the hit tooltips
-    /// open in (`Ledger details`; Shift over an icon still shows the other). A box drawn
+    /// The checkboxes in the widget's top-left corner, one under the other: DETAILS — which
+    /// view the hit tooltips open in (`Ledger details`; Shift over an icon still shows the
+    /// other) — and LEGEND, the legend block under them (`Ledger legend`). A box drawn
     /// from four borders and a fill — no texture, nothing borrowed but the widget's font —
-    /// and the caption beside it. Clicking it flips the setting; a change made in F12
+    /// and the caption beside it. Clicking one flips its setting; a change made in F12
     /// shows on it at once.
     /// </summary>
-    internal sealed class LedgerDetailsCheckbox : MonoBehaviour, IPointerClickHandler,
+    internal sealed class LedgerCheckbox : MonoBehaviour, IPointerClickHandler,
         IPointerEnterHandler, IPointerExitHandler
     {
-        private const string ObjectName = "PLATE_LedgerDetails";
+        internal const string DetailsName = "PLATE_LedgerDetails";
+        internal const string LegendName = "PLATE_LedgerLegendToggle";
+
+        /// <summary>Space between two checkboxes stacked in the corner, in the widget's units.</summary>
+        private const float StackGap = 4f;
 
         /// <summary>Clearance from the widget's top and left edges, in its own units.</summary>
         private const float Inset = 6f;
@@ -318,15 +336,22 @@ namespace PLATE.Client.Overlay
         private Color _color = Color.white;
         private bool? _shown;
         private bool _hovered;
+        private ConfigEntry<bool> _setting;
 
         /// <summary>Whose widget this is — for the diagnostics, which find the widget's
         /// tooltips through it.</summary>
-        internal Player Owner { get; private set; }
+        internal LedgerSubject Owner { get; private set; }
 
-        public static void Ensure(InventoryScreenHealthPanel panel, bool on, Player owner)
+        /// <summary>
+        /// The checkbox <paramref name="name"/> for <paramref name="setting"/>, captioned
+        /// by the ledger's word <paramref name="captionKey"/>, under the checkbox
+        /// <paramref name="below"/> (null: in the corner itself).
+        /// </summary>
+        public static void Ensure(InventoryScreenHealthPanel panel, bool on, LedgerSubject owner,
+            string name, ConfigEntry<bool> setting, string captionKey, string below)
         {
-            var existing = panel.transform.Find(ObjectName);
-            var box = existing != null ? existing.GetComponent<LedgerDetailsCheckbox>() : null;
+            var existing = panel.transform.Find(name);
+            var box = existing != null ? existing.GetComponent<LedgerCheckbox>() : null;
             if (!on)
             {
                 if (box != null)
@@ -339,20 +364,30 @@ namespace PLATE.Client.Overlay
 
             if (box == null)
             {
-                box = Create(panel);
+                box = Create(panel, name);
             }
 
             box.Owner = owner;
-            box._caption.text = LedgerLocale.Get("details", LedgerLocale.Culture).ToUpperInvariant();
+            box._setting = setting;
+            box._caption.text = LedgerLocale.Get(captionKey, LedgerLocale.Culture).ToUpperInvariant();
             box.Layout();
+
+            var top = Inset;
+            var above = below != null ? panel.transform.Find(below) as RectTransform : null;
+            if (above != null)
+            {
+                top = -above.anchoredPosition.y + above.sizeDelta.y + StackGap;
+            }
+
+            ((RectTransform)box.transform).anchoredPosition = new Vector2(Inset, -top);
             box._shown = null;
             box.gameObject.SetActive(true);
             box.Refresh();
         }
 
-        private static LedgerDetailsCheckbox Create(InventoryScreenHealthPanel panel)
+        private static LedgerCheckbox Create(InventoryScreenHealthPanel panel, string name)
         {
-            var go = new GameObject(ObjectName, typeof(RectTransform));
+            var go = new GameObject(name, typeof(RectTransform));
             var root = (RectTransform)go.transform;
             root.SetParent(panel.transform, false);
             root.anchorMin = new Vector2(0f, 1f);
@@ -364,7 +399,7 @@ namespace PLATE.Client.Overlay
             var surface = go.AddComponent<NonDrawingGraphic>();
             surface.raycastTarget = true;
 
-            var view = go.AddComponent<LedgerDetailsCheckbox>();
+            var view = go.AddComponent<LedgerCheckbox>();
             var font = LedgerWidgetExtras.BorrowFont(panel);
             if (font != null)
             {
@@ -452,7 +487,7 @@ namespace PLATE.Client.Overlay
 
         private void Update()
         {
-            if (_shown != PlateClientConfig.LedgerDetails.Value)
+            if (_setting != null && _shown != _setting.Value)
             {
                 Refresh();
             }
@@ -460,7 +495,7 @@ namespace PLATE.Client.Overlay
 
         private void Refresh()
         {
-            var on = PlateClientConfig.LedgerDetails.Value;
+            var on = _setting != null && _setting.Value;
             _shown = on;
             _fill.enabled = on;
             var color = _color;
@@ -478,7 +513,11 @@ namespace PLATE.Client.Overlay
                 return;
             }
 
-            PlateClientConfig.LedgerDetails.Value = !PlateClientConfig.LedgerDetails.Value;
+            if (_setting != null)
+            {
+                _setting.Value = !_setting.Value;
+            }
+
             Refresh();
         }
 
@@ -492,6 +531,142 @@ namespace PLATE.Client.Overlay
         {
             _hovered = false;
             Refresh();
+        }
+    }
+
+    /// <summary>
+    /// The legend of the hit tooltips, under the LEGEND checkbox, shown while it is on
+    /// (`Ledger legend`, its own switch since the raid of 2026-10-15 — DETAILS picks the
+    /// tooltip view, not whether the screen explains it): one line per mark the tooltips of this body can show (<see cref="LedgerFormat.Legend"/>),
+    /// in the widget's own font and with the same icons. The tooltips themselves carry no
+    /// legend — it took more room than the rows it explained. Rebuilt once a second while
+    /// shown: the ledger grows while the body is being shot.
+    /// </summary>
+    internal sealed class LedgerLegendBlock : MonoBehaviour
+    {
+        private const string ObjectName = "PLATE_LedgerLegend";
+        private const string CheckboxName = LedgerCheckbox.LegendName;
+
+        /// <summary>Clearance from the widget's left edge and below the checkbox, in the
+        /// widget's own units — the checkbox's own inset.</summary>
+        private const float Inset = 6f;
+
+        /// <summary>The legend's size against the widget's label font.</summary>
+        private const float SizeShare = 1.2f;
+
+        /// <summary>Opacity of the legend: it explains, it is not data.</summary>
+        private const float Alpha = 0.7f;
+
+        private const float RefreshSec = 1f;
+
+        private TextMeshProUGUI _text;
+        private LedgerSubject _owner;
+        private float _nextAt;
+        private string _shown;
+
+        public static void Ensure(InventoryScreenHealthPanel panel, bool on, LedgerSubject owner)
+        {
+            var existing = panel.transform.Find(ObjectName);
+            var block = existing != null ? existing.GetComponent<LedgerLegendBlock>() : null;
+            if (!on)
+            {
+                if (block != null)
+                {
+                    block.gameObject.SetActive(false);
+                }
+
+                return;
+            }
+
+            if (block == null)
+            {
+                block = Create(panel);
+            }
+
+            block._owner = owner;
+            block._shown = null;
+            block._nextAt = 0f;
+            block.gameObject.SetActive(true);
+            block.Rebuild();
+        }
+
+        private static LedgerLegendBlock Create(InventoryScreenHealthPanel panel)
+        {
+            var go = new GameObject(ObjectName, typeof(RectTransform), typeof(TextMeshProUGUI));
+            var rect = (RectTransform)go.transform;
+            rect.SetParent(panel.transform, false);
+            rect.anchorMin = new Vector2(0f, 1f);
+            rect.anchorMax = new Vector2(0f, 1f);
+            rect.pivot = new Vector2(0f, 1f);
+
+            var text = go.GetComponent<TextMeshProUGUI>();
+            var font = LedgerWidgetExtras.BorrowFont(panel);
+            if (font != null)
+            {
+                text.font = font.font;
+                text.fontSharedMaterial = font.fontSharedMaterial;
+                text.fontSize = font.fontSize * SizeShare;
+                var color = font.color;
+                color.a *= Alpha;
+                text.color = color;
+            }
+
+            text.alignment = TextAlignmentOptions.TopLeft;
+            text.enableWordWrapping = false;
+            text.raycastTarget = false;
+            text.richText = true;
+
+            var block = go.AddComponent<LedgerLegendBlock>();
+            block._text = text;
+            return block;
+        }
+
+        private void Update()
+        {
+            if (Time.unscaledTime >= _nextAt)
+            {
+                Rebuild();
+            }
+        }
+
+        private void Rebuild()
+        {
+            _nextAt = Time.unscaledTime + RefreshSec;
+            try
+            {
+                var show = PlateClientConfig.LedgerLegend.Value && PlateClientConfig.CorpseHealthTab.Value;
+                var lines = show && _owner?.Id != null
+                    ? LedgerFormat.Legend(VictimLedger.Get(_owner.Id), LedgerLocale.Words())
+                    : null;
+                var text = lines != null && lines.Count > 0 ? string.Join("\n", lines.ToArray()) : "";
+                _text.enabled = text.Length > 0;
+                if (text == _shown)
+                {
+                    return;
+                }
+
+                _shown = text;
+                LedgerIcons.BindTooltip(_text);
+                _text.text = text;
+                Place();
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogError($"[PLATE] Ledger legend: {ex.Message}");
+                _text.enabled = false;
+            }
+        }
+
+        /// <summary>Under the checkbox, at its left edge, as large as its text.</summary>
+        private void Place()
+        {
+            var rect = (RectTransform)transform;
+            var checkbox = transform.parent != null ? transform.parent.Find(CheckboxName) as RectTransform : null;
+            var below = checkbox != null ? -checkbox.anchoredPosition.y + checkbox.sizeDelta.y + Inset : Inset;
+            rect.anchoredPosition = new Vector2(Inset, -below);
+            var size = _text.GetPreferredValues(_text.text);
+            rect.sizeDelta = new Vector2(size.x, size.y);
+            rect.SetAsLastSibling();
         }
     }
 }

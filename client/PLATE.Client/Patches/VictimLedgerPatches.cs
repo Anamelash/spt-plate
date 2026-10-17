@@ -50,6 +50,11 @@ namespace PLATE.Client.Patches
                 Plugin.Log.LogError($"[PLATE] Ledger: failed to patch {target.Name}: {ex.Message}");
             }
 
+            // healing: a medkit, a stimulant, regeneration go through ChangeHealth; surgery
+            // through RestoreBodyPart. Read-only: what the part had before and after
+            PatchHeal(harmony, PatchTargets.Health_ChangeHealth, nameof(HealPostfix));
+            PatchHeal(harmony, PatchTargets.Health_RestoreBodyPart, nameof(SurgeryPostfix));
+
             // the effects window opens at the shot, not at its damage: the behind-armour
             // contusion, tremor and pain are added on the way to ApplyDamage
             var shot = PatchTargets.Player_ApplyShot;
@@ -79,6 +84,99 @@ namespace PLATE.Client.Patches
 
         private static bool Off => !PlateClientConfig.CorpseHealthTab.Value;
 
+        private static void PatchHeal(Harmony harmony, MethodBase target, string postfix)
+        {
+            var label = $"ledger:{postfix}";
+            if (target == null)
+            {
+                PatchStats.MarkFailed(null, label, "target not resolved");
+                Plugin.Log.LogError($"[PLATE] Ledger: target for {label} not resolved, healing not recorded");
+                return;
+            }
+
+            try
+            {
+                harmony.Patch(target,
+                    prefix: new HarmonyMethod(typeof(VictimLedgerPatches), nameof(HealPrefix)),
+                    postfix: new HarmonyMethod(typeof(VictimLedgerPatches), postfix));
+                PatchStats.Track(harmony, target, label);
+            }
+            catch (Exception ex)
+            {
+                PatchStats.MarkFailed(target, label, ex.Message);
+                Plugin.Log.LogError($"[PLATE] Ledger: failed to patch {target.Name}: {ex.Message}");
+            }
+        }
+
+        /// <summary>The part's health going in; NaN when nothing is to be recorded.</summary>
+        private static void HealPrefix(ActiveHealthController __instance, EBodyPart bodyPart,
+            out float __state)
+        {
+            __state = float.NaN;
+            if (Off || __instance == null || !__instance.IsAlive)
+            {
+                return;
+            }
+
+            try
+            {
+                __state = __instance.GetBodyPartHealth(bodyPart).Current;
+            }
+            catch
+            {
+                // a part the controller does not have: nothing to record
+            }
+        }
+
+        private static void HealPostfix(ActiveHealthController __instance, EBodyPart bodyPart,
+            float __state)
+        {
+            RecordHeal(__instance, bodyPart, __state, nameof(HealPostfix));
+        }
+
+        private static void SurgeryPostfix(ActiveHealthController __instance, EBodyPart bodyPart,
+            float __state)
+        {
+            RecordHeal(__instance, bodyPart, __state, nameof(SurgeryPostfix));
+        }
+
+        /// <summary>
+        /// Health the part gained, as a record of healing — on a part a hit on record took
+        /// health from, a run of it as one record (<see cref="VictimLedger.AddHeal"/>).
+        /// Without it a bot that patched itself up is a corpse with whole parts beside the
+        /// pain and bleeding their hits left.
+        /// </summary>
+        private static void RecordHeal(ActiveHealthController ahc, EBodyPart bodyPart, float before,
+            string label)
+        {
+            if (float.IsNaN(before))
+            {
+                return;
+            }
+
+            try
+            {
+                var gained = ahc.GetBodyPartHealth(bodyPart).Current - before;
+                var id = ahc.Player?.ProfileId;
+                if (!(gained > 0f) || VictimLedger.Get(id) == null)
+                {
+                    return;
+                }
+
+                PatchStats.Hit($"ledger:{label}");
+                var row = VictimLedger.AddHeal(id, bodyPart.ToString(), gained, Time.time,
+                    PlateClientConfig.LedgerMaxHits.Value);
+                if (row != null && row.HealedHp <= gained && LedgerDiagnostics.On)
+                {
+                    LedgerDiagnostics.Hit(OverlayHud.NameOf(ahc.Player), row, VictimLedger.HealType);
+                }
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogError($"[PLATE] Ledger: healing not recorded: {ex.Message}");
+            }
+        }
+
         /// <summary>
         /// One ApplyDamage as the recorder sees it: whether the victim was alive going in
         /// — the only way to tell the killing hit from a hit on a body already dead — and,
@@ -92,7 +190,7 @@ namespace PLATE.Client.Patches
             public bool Open;
             public string VictimId;
             public int FromSeq;
-            public HashSet<int> Effects;
+            public List<LedgerEffects.Seen> Effects;
             public int Destroyed;
         }
 
@@ -104,7 +202,7 @@ namespace PLATE.Client.Patches
         private sealed class ShotSnapshot
         {
             public int Frame;
-            public HashSet<int> Effects;
+            public List<LedgerEffects.Seen> Effects;
         }
 
         private static readonly Dictionary<string, ShotSnapshot> PendingShots =
@@ -138,7 +236,7 @@ namespace PLATE.Client.Patches
                     return;
                 }
 
-                __state = new ShotSnapshot { Frame = Time.frameCount, Effects = EffectIds(ahc) };
+                __state = new ShotSnapshot { Frame = Time.frameCount, Effects = SeenEffects(ahc) };
                 PendingShots[__instance.ProfileId] = __state;
             }
             catch (Exception ex)
@@ -191,7 +289,7 @@ namespace PLATE.Client.Patches
                 // the shot's own snapshot when this damage is the shot's, taken so the
                 // chest half of a cavity wound, delivered from inside this damage, starts
                 // its own window instead of sharing this one
-                HashSet<int> before;
+                List<LedgerEffects.Seen> before;
                 if (PendingShots.TryGetValue(id, out var shot) && shot.Frame == Time.frameCount)
                 {
                     PendingShots.Remove(id);
@@ -199,7 +297,7 @@ namespace PLATE.Client.Patches
                 }
                 else
                 {
-                    before = EffectIds(__instance);
+                    before = SeenEffects(__instance);
                 }
 
                 __state = new Window
@@ -236,18 +334,7 @@ namespace PLATE.Client.Patches
             {
                 var id = __state.VictimId;
                 var frame = Time.frameCount;
-                if (!ClaimsByVictim.TryGetValue(id, out var claims))
-                {
-                    claims = new Claims();
-                    ClaimsByVictim[id] = claims;
-                }
-
-                if (claims.Frame != frame)
-                {
-                    claims.Frame = frame;
-                    claims.Effects.Clear();
-                    claims.Destroyed = 0;
-                }
+                var claims = ClaimsOf(id, frame);
 
                 var placed = LedgerEffects.Diff(__state.Effects, SeenEffects(__instance),
                     claims.Effects);
@@ -283,12 +370,109 @@ namespace PLATE.Client.Patches
             }
         }
 
+        /// <summary>The body before a delayed hit's health lands, for <see cref="CloseDelivery"/>.</summary>
+        internal sealed class DeliveryWindow
+        {
+            public string VictimId;
+            public int FromSeq;
+            public List<LedgerEffects.Seen> Effects;
+            public int Destroyed;
+        }
+
+        /// <summary>
+        /// Opens a window around the damage lag handing a parked change back: the hit's own
+        /// window closed long ago, and what the landing causes — the part destroyed, the
+        /// bleeding that comes with that — would otherwise be on no row at all.
+        /// </summary>
+        internal static DeliveryWindow OpenDelivery(ActiveHealthController ahc, string victimId)
+        {
+            if (Off || ahc == null || victimId == null || VictimLedger.Get(victimId) == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return new DeliveryWindow
+                {
+                    VictimId = victimId,
+                    FromSeq = VictimLedger.Get(victimId).NextSeq,
+                    Effects = SeenEffects(ahc),
+                    Destroyed = DestroyedParts(ahc),
+                };
+            }
+            catch (Exception ex)
+            {
+                LogError(ex);
+                return null;
+            }
+        }
+
+        /// <summary>Puts what the landing caused on the hit's records (<see cref="VictimLedger.AttachDelivered"/>).</summary>
+        internal static void CloseDelivery(ActiveHealthController ahc, DeliveryWindow window,
+            int hitSeq, int rowSeq)
+        {
+            if (window == null || ahc == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var id = window.VictimId;
+                var claims = ClaimsOf(id, Time.frameCount);
+                var placed = LedgerEffects.Diff(window.Effects, SeenEffects(ahc), claims.Effects);
+                placed.AddRange(LedgerEffects.Destroyed(window.Destroyed, DestroyedParts(ahc),
+                    ref claims.Destroyed, i => ((EBodyPart)i).ToString()));
+                if (placed.Count == 0)
+                {
+                    return;
+                }
+
+                var before = LedgerDiagnostics.On
+                    ? EffectsOf(id, h => h.Seq == hitSeq || h.Seq == rowSeq || h.Seq >= window.FromSeq)
+                    : null;
+                var hit = VictimLedger.AttachDelivered(id, hitSeq, rowSeq, window.FromSeq, placed);
+                if (hit != null && before != null)
+                {
+                    LedgerDiagnostics.Effects(OverlayHud.NameOf(ahc.Player), id, before);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogError(ex);
+            }
+        }
+
+        private static Claims ClaimsOf(string id, int frame)
+        {
+            if (!ClaimsByVictim.TryGetValue(id, out var claims))
+            {
+                claims = new Claims();
+                ClaimsByVictim[id] = claims;
+            }
+
+            if (claims.Frame != frame)
+            {
+                claims.Frame = frame;
+                claims.Effects.Clear();
+                claims.Destroyed = 0;
+            }
+
+            return claims;
+        }
+
         private static Dictionary<int, HitEffect> EffectsFrom(string id, int fromSeq)
+        {
+            return EffectsOf(id, h => h.Seq >= fromSeq);
+        }
+
+        private static Dictionary<int, HitEffect> EffectsOf(string id, Func<VictimLedger.Hit, bool> which)
         {
             var effects = new Dictionary<int, HitEffect>();
             foreach (var h in VictimLedger.HitsOf(id))
             {
-                if (h.Seq >= fromSeq)
+                if (which(h))
                 {
                     effects[h.Seq] = h.Effects;
                 }
@@ -297,24 +481,16 @@ namespace PLATE.Client.Patches
             return effects;
         }
 
-        private static HashSet<int> EffectIds(ActiveHealthController ahc)
-        {
-            var ids = new HashSet<int>();
-            foreach (var effect in ahc.GetAllActiveEffects())
-            {
-                if (effect is ActiveHealthController.Effect e)
-                {
-                    ids.Add(e.Id);
-                }
-            }
-
-            return ids;
-        }
-
-        private static IEnumerable<LedgerEffects.Seen> SeenEffects(ActiveHealthController ahc)
+        // Every effect the controller lists, started or not: the game's bleedings and some
+        // others start after a delay, so in the window that saw them added they are not
+        // yet Active — reading only the active ones lost every external bleed (0 of 138 in
+        // the raid of 2026-10-15) while pain and fractures, which start at once, came through.
+        // With type and part, not ids alone: a debuff the part already had before the hit
+        // is not one the hit left, even when the game renews it under a new id (pain).
+        private static List<LedgerEffects.Seen> SeenEffects(ActiveHealthController ahc)
         {
             var seen = new List<LedgerEffects.Seen>();
-            foreach (var effect in ahc.GetAllActiveEffects())
+            foreach (var effect in ahc.GetAllEffects())
             {
                 if (effect is ActiveHealthController.Effect e)
                 {
@@ -323,6 +499,7 @@ namespace PLATE.Client.Patches
                         Id = e.Id,
                         Type = e.GetType().Name,
                         Part = e.BodyPart.ToString(),
+                        Over = e.State == EEffectState.Residued,
                     });
                 }
             }
@@ -369,6 +546,7 @@ namespace PLATE.Client.Patches
                 return; // a body that was already dead takes nothing that says how it died
             }
 
+            var perf = PerfTrace.Begin();
             try
             {
                 var victim = __instance.Player;
@@ -389,8 +567,10 @@ namespace PLATE.Client.Patches
 
                 // the same bullet carrying on inside a part it already wounded, or a pierced
                 // plate with nothing behind it: the model resolved the hit to nothing, and an
-                // empty row would only say so. A stop (blunt, even zero) is still an event.
+                // empty row would only say so. A stop (blunt, even zero) is still an event,
+                // and so is a lagged hit — nothing has landed yet, but it is on its way.
                 if (!killed && __result <= 0f && !damageInfo.BlockedBy.HasValue &&
+                    !SurvivabilityPatches.TryParked(__instance, out _) &&
                     BallisticsPatches.IsSilentHit(victim.ProfileId, Time.frameCount))
                 {
                     return;
@@ -410,6 +590,11 @@ namespace PLATE.Client.Patches
                     RawHp = damage,
                     Blocked = damageInfo.BlockedBy.HasValue,
                     AggressorId = damageInfo.Player?.iPlayer?.ProfileId,
+
+                    // the Ledger pattern's two times: when it happened, and when what it cost
+                    // took effect — the same moment unless the damage lag parks it (Bind)
+                    CreatedAt = Time.time,
+                    EffectiveAt = Time.time,
                 };
 
                 var cap = PlateClientConfig.LedgerMaxHits.Value;
@@ -421,6 +606,7 @@ namespace PLATE.Client.Patches
                     // a lethal zone of another part than the entry's: its organ is this
                     // row's, not the entry's (the head's brain, reached along the neck)
                     hit.Organ = BallisticsPatches.CentralWoundOrgan;
+                    hit.OrganDirect = BallisticsPatches.CentralWoundOrganDirect;
                     VictimLedger.AddCentral(victim.ProfileId, hit, cap);
                 }
                 else
@@ -437,12 +623,14 @@ namespace PLATE.Client.Patches
                         hit.SpeedMs = imp.SpeedMs;
                         hit.PenPower = imp.PenPower;
                         hit.ChainId = imp.ChainId;
+                        hit.Pellets = imp.Pellets;
                     }
 
                     hit.Role = RoleOf(damageInfo.DamageType, hit.HasImpact ? imp.Role : HitRole.None);
 
                     var frame = Time.frameCount;
-                    LedgerSlots.TakeOrgan(victim.ProfileId, HitReader.Ledger, frame, out hit.Organ);
+                    LedgerSlots.TakeOrgan(victim.ProfileId, HitReader.Ledger, frame, out hit.Organ,
+                        out hit.OrganDirect);
                     hit.HasStamina = LedgerSlots.TakeStamina(victim.ProfileId, HitReader.Ledger,
                         frame, out hit.StaminaLoss);
 
@@ -498,6 +686,10 @@ namespace PLATE.Client.Patches
             {
                 LogError(ex);
             }
+            finally
+            {
+                PerfTrace.End("ledger.record", perf);
+            }
         }
 
         /// <summary>
@@ -522,25 +714,49 @@ namespace PLATE.Client.Patches
 
         /// <summary>
         /// What did it, in the words the game's own tooltip would use: the cartridge's
-        /// name for a projectile, the damage type's for anything else. Resolved now,
-        /// while the locale is loaded and the hit is in hand.
+        /// name for a projectile; the weapon's for anything dealt by one without a
+        /// cartridge (a sledgehammer, a bayonet); the damage type's for the rest (a fall).
+        /// Resolved now, while the locale is loaded and the hit is in hand.
         /// </summary>
         private static string LabelOf(DamageInfo damageInfo, string typeName)
         {
+            if (!string.IsNullOrEmpty(damageInfo.SourceId))
+            {
+                // a cartridge the locale does not know is still a cartridge, not its gun
+                return TryLocalized(damageInfo.SourceId + " Name", out var source) ? source : typeName;
+            }
+
+            string weaponId = null;
             try
             {
-                var key = string.IsNullOrEmpty(damageInfo.SourceId)
-                    ? "DamageType_" + typeName
-                    : damageInfo.SourceId + " Name";
-                var text = key.Localized();
-
-                // the game hands an unknown key back unchanged — say what is known instead
-                return string.IsNullOrEmpty(text) || text == key ? typeName : text;
+                weaponId = damageInfo.Weapon?.TemplateId.ToString();
             }
             catch
             {
-                return typeName;
+                // an item without a template says nothing
             }
+
+            if (!string.IsNullOrEmpty(weaponId) && TryLocalized(weaponId + " Name", out var weapon))
+            {
+                return weapon;
+            }
+
+            return TryLocalized("DamageType_" + typeName, out var type) ? type : typeName;
+        }
+
+        private static bool TryLocalized(string key, out string text)
+        {
+            try
+            {
+                text = key.Localized();
+            }
+            catch
+            {
+                text = null;
+            }
+
+            // the game hands an unknown key back unchanged
+            return !string.IsNullOrEmpty(text) && text != key;
         }
 
         private static float _lastErrorLogged;

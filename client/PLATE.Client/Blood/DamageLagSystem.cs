@@ -57,6 +57,10 @@ namespace PLATE.Client.Blood
             public int HitSeq;
 
             public int RowSeq;
+
+            /// <summary>Handed back already — by <see cref="Tick"/>, or with the rest of the
+            /// victim's at its death (<see cref="FlushOnDeath"/>).</summary>
+            public bool Done;
         }
 
         private static readonly List<Entry> Queue = new List<Entry>();
@@ -187,11 +191,15 @@ namespace PLATE.Client.Blood
                 e.HitSeq = hit.Seq;
                 e.RowSeq = hit.Seq;
                 hit.PendingHp += -e.Value;
+
+                // nothing of it has taken effect: effective_at is the delivery's
+                hit.EffectiveAt = float.NaN;
                 if (!e.Direct && overflowRows != null && overflowRows.TryGetValue(e.Part, out var row))
                 {
                     e.RowSeq = row.Seq;
                     row.AppliedHp = 0f;
                     row.PendingHp += -e.Value;
+                    row.EffectiveAt = float.NaN;
                 }
             }
         }
@@ -204,12 +212,19 @@ namespace PLATE.Client.Blood
                 return;
             }
 
-            // in the order they fall due; a list of a few dozen at most
+            // in the order they fall due; a list of a few dozen at most. A delivery that
+            // kills hands back the rest of that victim's at once (FlushOnDeath), so the
+            // entries are marked done rather than taken out while the loop walks them
             Queue.Sort((x, y) => x.Due.CompareTo(y.Due));
-            var delivered = 0;
-            while (delivered < Queue.Count && Queue[delivered].Due <= now)
+            for (var i = 0; i < Queue.Count && Queue[i].Due <= now; i++)
             {
-                var e = Queue[delivered++];
+                var e = Queue[i];
+                if (e.Done)
+                {
+                    continue;
+                }
+
+                e.Done = true;
                 try
                 {
                     Deliver(e);
@@ -220,9 +235,124 @@ namespace PLATE.Client.Blood
                 }
             }
 
-            if (delivered > 0)
+            Queue.RemoveAll(x => x.Done);
+        }
+
+        private static bool _flushing;
+
+        /// <summary>
+        /// The victim is dying: whatever of its health is still parked for a part that still
+        /// stands lands now, before the death, so the body shows every wound it took. A death
+        /// does not undo the hits that were on their way — they were made, only not felt yet —
+        /// and a corpse whose parts stand at full health beside their bleeding and pain (a
+        /// grenade's fragments in every part, the head's first to land) is a body that tells a
+        /// false story.
+        ///
+        /// What was on its way to a part already destroyed — by the lethal wound, or by a
+        /// change landed earlier in this same flush — is dropped: a black part takes nothing
+        /// more, and a row of nothing on a body that is dead changes nothing. The ledger gives
+        /// it up as it does any change that never landed (<see cref="VictimLedger.Abandon"/>).
+        ///
+        /// Only the health is handed back, and the parts it empties are destroyed — what the
+        /// game's ApplyDamage would do with them; no spill (the body is past keeping what is
+        /// left), no second kill: a head or a chest emptied here is destroyed with the
+        /// death's own damage type, so the death that follows is the one already under way.
+        /// Called from the prefix of <c>Kill</c> while the victim is still alive.
+        /// </summary>
+        public static void FlushOnDeath(ActiveHealthController ahc, EDamageType killType)
+        {
+            if (_flushing || ahc == null || !ahc.IsAlive || Queue.Count == 0)
             {
-                Queue.RemoveRange(0, delivered);
+                return;
+            }
+
+            List<Entry> mine = null;
+            foreach (var e in Queue)
+            {
+                if (!e.Done && e.Ahc == ahc)
+                {
+                    (mine = mine ?? new List<Entry>()).Add(e);
+                }
+            }
+
+            if (mine == null)
+            {
+                return;
+            }
+
+            var victim = ahc.Player;
+            var now = Time.time;
+            var vital = new List<EBodyPart>();
+            var wasDelivering = Delivering;
+            _flushing = true;
+            Delivering = true;
+            try
+            {
+                foreach (var e in mine)
+                {
+                    e.Done = true;
+
+                    // a head or chest emptied earlier in this flush is still standing until
+                    // the end (it is destroyed last, with the death's type): it takes nothing
+                    // more either
+                    if (ahc.IsBodyPartDestroyed(e.Part) || vital.Contains(e.Part))
+                    {
+                        Drop(e, "dropped at death (part already destroyed)");
+                        continue;
+                    }
+
+                    var commonBefore = ahc.GetBodyPartHealth(EBodyPart.Common).Current;
+                    var before = ahc.GetBodyPartHealth(e.Part).Current;
+                    var window = e.HitSeq > 0 ? VictimLedgerPatches.OpenDelivery(ahc, e.VictimId) : null;
+                    try
+                    {
+                        ahc.ChangeHealth(e.Part, e.Value, e.Info);
+                        if (!ahc.IsBodyPartDestroyed(e.Part) && ahc.GetBodyPartHealth(e.Part).AtMinimum)
+                        {
+                            if (e.Part == EBodyPart.Head || e.Part == EBodyPart.Chest)
+                            {
+                                vital.Add(e.Part); // destroying it kills: last
+                            }
+                            else
+                            {
+                                ahc.DestroyBodyPart(e.Part, e.Info.DamageType);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        VictimLedgerPatches.CloseDelivery(ahc, window, e.HitSeq, e.RowSeq);
+                    }
+
+                    var landed = Mathf.Max(0f, before - ahc.GetBodyPartHealth(e.Part).Current);
+                    var lostCommon = Mathf.Max(0f, commonBefore - ahc.GetBodyPartHealth(EBodyPart.Common).Current);
+                    VictimLedger.Deliver(e.VictimId, e.HitSeq, lostCommon, -e.Value, now);
+                    if (e.RowSeq != e.HitSeq)
+                    {
+                        VictimLedger.Deliver(e.VictimId, e.RowSeq, landed, -e.Value, now);
+                    }
+
+                    HitFeed.PushHit(victim, $"  lag delivered at death: {e.Part} -{landed:0.#}");
+                    if (e.HitSeq > 0 && LedgerDiagnostics.On)
+                    {
+                        LedgerDiagnostics.Log($"flushed at death {OverlayHud.NameOf(victim)} {e.Part} " +
+                                              $"-{landed:0.#} of -{-e.Value:0.#}; ledger #{e.HitSeq}");
+                    }
+                }
+
+                // the game's own order: a destroyed head or chest kills, with the death's type
+                foreach (var part in vital)
+                {
+                    if (!ahc.IsBodyPartDestroyed(part))
+                    {
+                        ahc.DestroyBodyPart(part, killType);
+                    }
+                }
+            }
+            finally
+            {
+                Delivering = wasDelivering;
+                _flushing = false;
             }
         }
 
@@ -233,12 +363,7 @@ namespace PLATE.Client.Blood
             if (ahc == null || !ahc.IsAlive)
             {
                 // died before it landed: it never will
-                VictimLedger.Abandon(e.VictimId, e.HitSeq);
-                if (e.RowSeq != e.HitSeq)
-                {
-                    VictimLedger.Abandon(e.VictimId, e.RowSeq);
-                }
-
+                Drop(e, "never landed (dead first)");
                 return;
             }
 
@@ -246,6 +371,9 @@ namespace PLATE.Client.Blood
             var commonBefore = ahc.GetBodyPartHealth(EBodyPart.Common).Current;
             var before = ahc.GetBodyPartHealth(e.Part).Current;
             var wasDestroyed = ahc.IsBodyPartDestroyed(e.Part);
+
+            // what the landing causes goes on the hit's rows, not on nothing
+            var window = e.HitSeq > 0 ? VictimLedgerPatches.OpenDelivery(ahc, e.VictimId) : null;
 
             Delivering = true;
             try
@@ -292,12 +420,15 @@ namespace PLATE.Client.Blood
                 Delivering = false;
             }
 
+            VictimLedgerPatches.CloseDelivery(ahc, window, e.HitSeq, e.RowSeq);
+
             var landed = Mathf.Max(0f, before - ahc.GetBodyPartHealth(e.Part).Current);
             var lostCommon = Mathf.Max(0f, commonBefore - ahc.GetBodyPartHealth(EBodyPart.Common).Current);
-            VictimLedger.Deliver(e.VictimId, e.HitSeq, lostCommon, -e.Value);
+            var at = Time.time;
+            VictimLedger.Deliver(e.VictimId, e.HitSeq, lostCommon, -e.Value, at);
             if (e.RowSeq != e.HitSeq)
             {
-                VictimLedger.Deliver(e.VictimId, e.RowSeq, landed, -e.Value);
+                VictimLedger.Deliver(e.VictimId, e.RowSeq, landed, -e.Value, at);
             }
 
             var killed = !ahc.IsAlive;
@@ -393,6 +524,47 @@ namespace PLATE.Client.Blood
                 {
                     return;
                 }
+            }
+        }
+
+        /// <summary>
+        /// A parked change that will never land. The ledger is what was applied, so it gives
+        /// the health up (and the row, if the hit left nothing else); the event journal keeps
+        /// the trace of what was on its way.
+        /// </summary>
+        private static void Drop(Entry e, string why)
+        {
+            var victim = e.Ahc?.Player;
+            var hitFate = VictimLedger.Abandon(e.VictimId, e.HitSeq, -e.Value);
+            var rowFate = e.RowSeq != e.HitSeq
+                ? VictimLedger.Abandon(e.VictimId, e.RowSeq, -e.Value)
+                : hitFate;
+            var ledger = e.HitSeq <= 0
+                ? ""
+                : $"; ledger #{e.HitSeq} {Fate(hitFate)}" +
+                  (e.RowSeq != e.HitSeq ? $", #{e.RowSeq} {Fate(rowFate)}" : "");
+            HitFeed.PushHit(victim, $"  lag abandoned: {e.Part} -{-e.Value:0.#} {why}{ledger}");
+            if (e.HitSeq > 0 && LedgerDiagnostics.On)
+            {
+                LedgerDiagnostics.Log($"abandoned {OverlayHud.NameOf(victim)} {e.Part} " +
+                                      $"-{-e.Value:0.#} {why}{ledger}");
+            }
+        }
+
+        private static string Fate(VictimLedger.Abandoned fate)
+        {
+            switch (fate)
+            {
+                case VictimLedger.Abandoned.Removed:
+                    return "removed (nothing of it applied)";
+                case VictimLedger.Abandoned.Kept:
+                    return "kept without its damage";
+                case VictimLedger.Abandoned.PartlyLanded:
+                    return "kept, part had landed";
+                case VictimLedger.Abandoned.StillPending:
+                    return "still pending";
+                default:
+                    return "not on record";
             }
         }
 

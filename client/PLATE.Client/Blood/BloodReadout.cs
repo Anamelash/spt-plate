@@ -12,6 +12,9 @@ namespace PLATE.Client.Blood
 
         /// <summary>Share of the range: "90%".</summary>
         Percent,
+
+        /// <summary>Absolute volume in litres, three digits: "4.50/5.00 L".</summary>
+        Liters,
     }
 
     /// <summary>What the readout's zero means.</summary>
@@ -80,10 +83,10 @@ namespace PLATE.Client.Blood
         /// </summary>
         internal struct Lines
         {
-            /// <summary>The reading itself: "4500" or "90%".</summary>
+            /// <summary>The reading itself: "4500", "4.50" or "90%".</summary>
             public string Volume;
 
-            /// <summary>What it is out of: "5000 ml". Empty when the units are a share already.</summary>
+            /// <summary>What it is out of: "5000 ml" or "5.00 L". Empty when the units are a share already.</summary>
             public string Capacity;
 
             /// <summary>The ATLS tier: "T2".</summary>
@@ -100,10 +103,25 @@ namespace PLATE.Client.Blood
 
             /// <summary>Volume is under the warning threshold.</summary>
             public bool Warning;
+
+            /// <summary>The mean pressure in percent of the resting one: "93". Empty when none
+            /// was given.</summary>
+            public string Pressure;
+
+            /// <summary>What the pressure is out of: "100". Empty with the pressure.</summary>
+            public string PressureMax;
+
+            /// <summary>The pressure is under the shock line.</summary>
+            public bool Shock;
         }
 
+        /// <summary>The pressure's full scale: percent of the resting pressure.</summary>
+        private const float Percent = 100f;
+
+        /// <param name="pressureShare">The mean pressure over the resting one; null leaves the line out.</param>
+        /// <param name="shockShare">Below this share the pressure reads as shock.</param>
         public static Lines Build(float cur, float max, int tier, float drainMlSec,
-            Thresholds thresholds, Format format)
+            Thresholds thresholds, Format format, float? pressureShare = null, float shockShare = 0f)
         {
             var lines = new Lines
             {
@@ -111,13 +129,24 @@ namespace PLATE.Client.Blood
                 Rate = string.Empty,
                 Estimate = string.Empty,
                 Capacity = string.Empty,
+                Pressure = string.Empty,
+                PressureMax = string.Empty,
             };
+
+            if (pressureShare.HasValue)
+            {
+                var p = NonNegative(pressureShare.Value);
+                lines.Pressure = Whole(p * Percent);
+                lines.PressureMax = Whole(Percent);
+                lines.Shock = p < shockShare;
+            }
 
             // A zero or negative capacity is not a state to render around: no fraction of
             // it means anything, so the panel says what it knows and claims nothing else.
             if (max <= 0f)
             {
-                lines.Volume = format.Units == BloodUnits.Percent ? "0%" : "0";
+                lines.Volume = format.Units == BloodUnits.Percent ? "0%"
+                    : format.Units == BloodUnits.Liters ? Liters(0f) : "0";
                 return lines;
             }
 
@@ -137,6 +166,11 @@ namespace PLATE.Client.Blood
             {
                 var share = shownMax > 0f ? shownCur / shownMax * 100f : 0f;
                 lines.Volume = Whole(share) + "%";
+            }
+            else if (format.Units == BloodUnits.Liters)
+            {
+                lines.Volume = Liters(shownCur);
+                lines.Capacity = Liters(shownMax) + " L";
             }
             else
             {
@@ -220,6 +254,20 @@ namespace PLATE.Client.Blood
             }
 
             return lines;
+        }
+
+        public const float MlPerLiter = 1000f;
+
+        /// <summary>
+        /// Millilitres as litres to the hundredth, "d.dd": 5985 → "5.99", 450 → "0.45".
+        /// Rounded half up on whole centilitres, so a midpoint does not fall to the float
+        /// below it (5.985 L is 5.98499… as a float).
+        /// </summary>
+        public static string Liters(float ml)
+        {
+            var cl = (long)Math.Round(NonNegative(ml) / 10.0, MidpointRounding.AwayFromZero);
+            return (cl / 100).ToString(CultureInfo.InvariantCulture) + "." +
+                   (cl % 100).ToString("00", CultureInfo.InvariantCulture);
         }
 
         private static float NonNegative(float value)

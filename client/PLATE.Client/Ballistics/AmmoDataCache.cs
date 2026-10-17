@@ -820,7 +820,7 @@ namespace PLATE.Client.Ballistics
                              $"{_geometry?.Materials?.Count ?? 0} materials, " +
                              $"BABT schema v{_geometry?.BabtSchemaVersion ?? 0} with " +
                              $"{_geometry?.BabtConstructions?.Count ?? 0} explicit constructions";
-                Plugin.Log.LogInfo(status);
+                Plugin.Verbose(status);
                 Overlay.HitFeed.LogEvent(status);
             }
             catch (Exception ex)
@@ -859,7 +859,7 @@ namespace PLATE.Client.Ballistics
                 var status = $"[PLATE] Ammo data loaded from server: {_data?.Count ?? 0} entries, " +
                              $"wound model: {(_wound is { Enabled: true } ? "on" : "off")}, " +
                              $"armor model: {(_armor is { Enabled: true } ? "on" : "off")}";
-                Plugin.Log.LogInfo(status);
+                Plugin.Verbose(status);
                 Overlay.HitFeed.LogEvent(status);
             }
             catch (Exception ex)

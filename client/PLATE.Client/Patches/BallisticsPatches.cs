@@ -296,7 +296,8 @@ namespace PLATE.Client.Patches
 
         private static void DumpCollidersOnce(Player victim)
         {
-            if (_collidersDumped || victim == null)
+            // a debugging dump: written only when the hitbox geometry is asked for
+            if (_collidersDumped || victim == null || !PlateClientConfig.AnatomyDebug.Value)
             {
                 return;
             }
@@ -393,6 +394,11 @@ namespace PLATE.Client.Patches
                 {
                     return;
                 }
+
+                // the silent mark is one hit's: a continuation earlier in this frame says
+                // nothing about the next projectile of the same burst (or of the same
+                // shot, re-entering another part)
+                _silentFrame = -1;
 
                 // context for BABT in ArmorComponent.ApplyDamage (same call stack)
                 var v = shot._currentVelocity.magnitude;
@@ -722,7 +728,6 @@ namespace PLATE.Client.Patches
                 KSpine = PlateClientConfig.OrganKSpine.Value,
                 KBrain = PlateClientConfig.OrganKBrain.Value,
                 KSpleen = PlateClientConfig.OrganKSpleen.Value,
-                KLumbar = PlateClientConfig.OrganKLumbar.Value,
                 BrainLethalMm = PlateClientConfig.OrganBrainLethalMm.Value,
                 ArrestChance = PlateClientConfig.OrganArrestChance.Value,
                 AvulsionChance = PlateClientConfig.OrganAvulsionChance.Value,
@@ -798,11 +803,12 @@ namespace PLATE.Client.Patches
         }
 
         /// <summary>
-        /// Whether the hit the health system is about to see this frame was one the model
-        /// resolved to nothing — the same bullet carrying on inside a part it already
-        /// wounded, or a pierced plate with air behind it — so the ledger can skip the
-        /// empty row. A stop still writes its row: a blocked round is an event even at
-        /// zero blunt damage.
+        /// Whether the hit the health system is about to see was one the model resolved
+        /// to nothing — the same bullet carrying on inside a part it already wounded, or a
+        /// pierced plate with air behind it — so the ledger can skip the empty row. A stop
+        /// still writes its row: a blocked round is an event even at zero blunt damage.
+        /// The mark is the current hit's: every body hit clears it as it starts, so a
+        /// continuation cannot silence the projectile after it in the same frame.
         /// </summary>
         internal static bool IsSilentHit(string victimId, int frame)
         {
@@ -866,10 +872,12 @@ namespace PLATE.Client.Patches
                     Pool = path.Part,
                     Velocity = velocity,
                     OrganBleedMlSec = PlateClientConfig.OrganBleedMlSec.Value,
+                    SpleenHilumMlSec = PlateClientConfig.OrganSplenicRestingFlowMlSec.Value *
+                                       PlateClientConfig.OpenVesselFlowGain.Value,
                     SpleenBleedShare = PlateClientConfig.OrganSpleenBleedShare.Value,
-                    AortaBleedShare = PlateClientConfig.OrganAortaBleedShare.Value,
-                    ToEmptyMl = PlateClientConfig.BloodMaxMl.Value *
-                                (1f - PlateClientConfig.DeathThreshold.Value),
+                    AortaBleedMlSec = PlateClientConfig.CardiacOutputMlSec.Value,
+                    ToEmptyMl = PlateClientConfig.BloodVolumeMl *
+                                (1f - Blood.PlateBloodManager.OutShare()),
                 });
 
             foreach (var line in decision.Log)
@@ -891,7 +899,8 @@ namespace PLATE.Client.Patches
                 // charged to the pool the organ lives in, not the collider that was
                 // entered: a liver reached through a chest plate still bleeds from the abdomen
                 Blood.PlateBloodManager.AddInternal(victim, bleed.ExtraMlSec,
-                    Blood.EInternalBleedSource.Organ, bleed.Part, bpc.BodyPartColliderType);
+                    Blood.EInternalBleedSource.Organ, bleed.Part, bpc.BodyPartColliderType,
+                    bleed.Class);
             }
 
             // the damage lag waits for none of these: a death, a channel through an organ,
@@ -903,7 +912,7 @@ namespace PLATE.Client.Patches
 
             if (decision.Organ != OrganZone.None)
             {
-                NoteOrgan(victim, decision.Organ);
+                NoteOrgan(victim, decision.Organ, decision.OrganDirect);
             }
 
             if (decision.Lethal && !decision.LethalElsewhere)
@@ -914,7 +923,8 @@ namespace PLATE.Client.Patches
 
             if (decision.Lethal)
             {
-                CarryLethal(path.Part, victim, decision.LethalHit);
+                CarryLethal(path.Part, victim, decision.LethalHit,
+                    decision.Cause != LethalCause.Arrest);
             }
 
             if (decision.Paralyse && !Blood.CrippleSystem.Paralyse(victim))
@@ -940,9 +950,9 @@ namespace PLATE.Client.Patches
         /// the hit — a death, a multiplier, an organ opened. Read once by the ledger's
         /// recorder when this hit's damage lands, in the same frame.
         /// </summary>
-        private static void NoteOrgan(Player victim, OrganZone kind)
+        private static void NoteOrgan(Player victim, OrganZone kind, bool direct)
         {
-            Overlay.LedgerSlots.SetOrgan(victim?.ProfileId, kind, Time.frameCount);
+            Overlay.LedgerSlots.SetOrgan(victim?.ProfileId, kind, Time.frameCount, direct);
         }
 
         /// <summary>
@@ -1012,7 +1022,8 @@ namespace PLATE.Client.Patches
         /// own damage event once the entry has landed: the head or the chest directly,
         /// any other part through the chest, as a central wound.
         /// </summary>
-        private static void CarryLethal(EBodyPart pool, Player victim, OrganZones.Result hit)
+        private static void CarryLethal(EBodyPart pool, Player victim, OrganZones.Result hit,
+            bool direct)
         {
             var target = hit.Part == EBodyPart.Head || hit.Part == EBodyPart.Chest
                 ? hit.Part
@@ -1024,6 +1035,7 @@ namespace PLATE.Client.Patches
                 Target = target,
                 Zone = hit.Name,
                 Organ = hit.Kind,
+                OrganDirect = direct,
                 Frame = Time.frameCount,
             };
             Overlay.HitFeed.PushHit(victim,
@@ -1049,6 +1061,9 @@ namespace PLATE.Client.Patches
             /// <summary>The organ, when it is not the primary hit's to show (a zone of
             /// another part): the delivered row carries it.</summary>
             public OrganZone Organ;
+
+            /// <summary>The channel struck it; false for an arrest by the cavity.</summary>
+            public bool OrganDirect;
 
             public int Frame;
         }
@@ -1093,6 +1108,7 @@ namespace PLATE.Client.Patches
 
                 _applyingCentral = true;
                 _centralOrgan = pending.Organ;
+                _centralOrganDirect = pending.OrganDirect;
                 __instance.ApplyDamage(pending.Target, left, damageInfo);
                 OrganZones.TallyCentral();
                 Overlay.HitFeed.PushHit(pending.Victim,
@@ -1114,6 +1130,10 @@ namespace PLATE.Client.Patches
         }
 
         private static OrganZone _centralOrgan;
+        private static bool _centralOrganDirect;
+
+        /// <summary>Whether the channel struck <see cref="CentralWoundOrgan"/>.</summary>
+        internal static bool CentralWoundOrganDirect => _applyingCentral && _centralOrganDirect;
 
         /// <summary>The organ of the death being delivered right now, when it belongs on
         /// the delivered row rather than the primary hit's (a zone of another part).</summary>
@@ -3856,6 +3876,18 @@ namespace PLATE.Client.Patches
             }
         }
 
+        /// <summary>
+        /// A wound cut to nothing by the smallest damage of a hit opens no bleeding: the
+        /// game rolls its bleeds on the damage share plus the hit's deltas, and the deltas
+        /// alone (the mod's geometric chance among them) would still bleed a scratch that
+        /// took no health.
+        /// </summary>
+        private static void NoBleedFromNothing(ref DamageInfo damageInfo)
+        {
+            damageInfo.HeavyBleedingDelta = 0f;
+            damageInfo.LightBleedingDelta = 0f;
+        }
+
         private static string OneLine(string value)
         {
             return string.IsNullOrWhiteSpace(value)
@@ -3888,8 +3920,9 @@ namespace PLATE.Client.Patches
                         damageInfo.Damage = HitDamageFloor.Apply(asked, minimum, lethal);
                         if (asked > 0f && damageInfo.Damage <= 0f)
                         {
+                            NoBleedFromNothing(ref damageInfo);
                             Overlay.HitFeed.PushHit(__instance,
-                                $"  {asked:0.##} HP is below {minimum:0.##}: no damage, the hit stands");
+                                $"  {asked:0.##} HP is below {minimum:0.##}: no damage, no bleeding, the hit stands");
                         }
                     }
 
@@ -3902,6 +3935,11 @@ namespace PLATE.Client.Patches
                 var babtDamage = HitDamageFloor.Apply((float)injury.DamageHp, minimum);
                 damageInfo.Damage = woundDamage + babtDamage;
                 injuryWritten = true;
+                if (woundDamage <= 0f && !lethal)
+                {
+                    NoBleedFromNothing(ref damageInfo);
+                }
+
                 if ((woundAsked > 0f && woundDamage <= 0f) ||
                     (injury.DamageHp > 0f && babtDamage <= 0f))
                 {
@@ -3920,7 +3958,9 @@ namespace PLATE.Client.Patches
                     BabtDamageHp = babtDamage,
                 };
 
-                if (injury.HasLoad)
+                // a blow below the smallest damage did nothing to the body: none of what a
+                // blow does follows it either — winded, pain, contusion, an internal bleed
+                if (injury.HasLoad && babtDamage > 0f)
                 {
                     var attacker = damageInfo.Player?.iPlayer as Player;
                     if (WoundBleeding.Region(colliderType) == BleedRegion.Torso)
@@ -4526,7 +4566,7 @@ namespace PLATE.Client.Patches
                 ? profile.SpreadCm.Value
                 : 4f;
             dCm = Mathf.Max(_shotCtx.DiameterMm / 10f, spreadCm);
-            var denom = Mathf.Pow(PlateClientConfig.BabtBodyMassKg.Value, 1f / 3f) *
+            var denom = Mathf.Pow(PlateClientConfig.BodyMassKg.Value, 1f / 3f) *
                         PlateClientConfig.BabtWallCm.Value * dCm;
             bc = Mathf.Log(Mathf.Max(bfd, 1f) / denom);
 
@@ -4598,21 +4638,29 @@ namespace PLATE.Client.Patches
 
             damageInfo.Damage = dmg;
 
-            // the same behind-armour energy, read as a blow to the diaphragm: a
-            // blocked hit winds the torso whether or not it bruised it
-            if (WoundBleeding.Region(damageInfo.BodyPartColliderType) ==
-                BleedRegion.Torso)
+            // below the smallest damage of a hit the blow is nothing (the floor itself is
+            // applied in ApplyDamageInfoPrefix), and nothing of what a blow does follows it
+            var felt = HitDamageFloor.Apply(dmg, PlateClientConfig.MinimumHitDamageHp.Value) > 0f;
+            if (felt)
             {
-                Blood.WindedSystem.OnTorsoImpact(_shotCtx.Victim, _shotCtx.Attacker,
-                    bfd, damageInfo.HitPoint);
+                // the same behind-armour energy, read as a blow to the diaphragm: a
+                // blocked hit winds the torso whether or not it bruised it
+                if (WoundBleeding.Region(damageInfo.BodyPartColliderType) ==
+                    BleedRegion.Torso)
+                {
+                    Blood.WindedSystem.OnTorsoImpact(_shotCtx.Victim, _shotCtx.Attacker,
+                        bfd, damageInfo.HitPoint);
+                }
+
+                ApplyBabtEffects(_shotCtx.Victim, damageInfo.BodyPartColliderType, bc,
+                    PlateClientConfig.BabtBc1.Value, PlateClientConfig.BabtBc2.Value,
+                    part: (damageInfo.HittedBallisticCollider as BodyPartCollider)?.BodyPartType);
             }
 
-            ApplyBabtEffects(_shotCtx.Victim, damageInfo.BodyPartColliderType, bc,
-                PlateClientConfig.BabtBc1.Value, PlateClientConfig.BabtBc2.Value,
-                part: (damageInfo.HittedBallisticCollider as BodyPartCollider)?.BodyPartType);
             Overlay.HitFeed.PushHit(_shotCtx.Victim,
                 $"BABT {label} bc={bc:0.00} bfd={bfd:0}J " +
-                $"D={dCm:0.#}cm bt={armor.BluntThroughput:0.###} -> dmg {dmg:0.#}");
+                $"D={dCm:0.#}cm bt={armor.BluntThroughput:0.###} -> dmg {dmg:0.#}" +
+                (felt ? "" : " (below the minimum: no effects)"));
         }
 
         private static int _babtFxFrame;
@@ -4677,6 +4725,9 @@ namespace PLATE.Client.Patches
             }
 
             var t = Mathf.Clamp01((bc - bc1) / Mathf.Max(bc2 - bc1, 0.01f));
+
+            // a bot struck this hard ducks, whatever its stamina did (bot behaviour)
+            Bots.BotBehaviour.OnBlunt(victim, t);
 
             // upper half of the band: tremor
             if (t > 0.5f)
@@ -4926,14 +4977,25 @@ namespace PLATE.Client.Patches
 
             try
             {
-                if (!__instance.IsForwardHit ||
-                    !(__instance.HittedBallisticCollider is BodyPartCollider bpc))
+                if (!(__instance.HittedBallisticCollider is BodyPartCollider bpc))
                 {
-                    return; // walls and body exits — vanilla
+                    return; // walls — the obstacle model's
                 }
 
                 if (__instance.Fragments.Count == 0)
                 {
+                    return;
+                }
+
+                if (!__instance.IsForwardHit)
+                {
+                    // a body exit — vanilla, except that the bullet is still the crossing
+                    // it was: leaving one box of a part through its back face is not
+                    // leaving the part when the next box of the same part overlaps it
+                    // (the abdomen's halves over the pelvis), and the chord of the entry
+                    // already ran to the part's farthest exit on this line (rule 5)
+                    ProjectileState.InheritContinuation(__instance,
+                        __instance.Fragments[__instance.Fragments.Count - 1]);
                     return;
                 }
 

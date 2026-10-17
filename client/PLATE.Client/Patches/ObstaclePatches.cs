@@ -59,7 +59,7 @@ namespace PLATE.Client.Patches
             // should be in the log at startup, next to the self-test, and not in the
             // middle of a firefight
             var book = ObstacleReference.Current;
-            Plugin.Log.LogInfo(book == null
+            Plugin.Verbose(book == null
                 ? "[PLATE] Obstacle physics: reference book unavailable, every wall stays vanilla"
                 : $"[PLATE] Obstacle physics enabled (reference v{book.Version}, " +
                   $"{book.Materials?.Count ?? 0} materials)");

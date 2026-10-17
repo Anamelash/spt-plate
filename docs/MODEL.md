@@ -233,7 +233,14 @@ component is no damage at all:
 W' = W < W_min ? 0 : W        B' = B < W_min ? 0 : B        damage = W' + B'
 ```
 
-The hit itself still happens: it is recorded, it rolls its bleeding, it winds. The
+The hit itself still happens — it is recorded, the armour pays for it — but a
+component that is nothing brings nothing of its own with it. A wound cut to zero
+opens no bleeding: the game rolls a bleed on the damage share plus the hit's
+deltas, and the deltas alone (the mod's geometric chance among them) would bleed a
+scratch that took no health, so both deltas go to zero with it. A blow cut to zero
+neither winds nor hurts: no pain, no contusion, no internal bleed from the blunt
+criterion — a plate that stopped five rounds at a tenth of a point each used to
+leave a body with chest pain and an internal bleed and not a point of damage. The
 two are not summed before the test — a 0.3 HP blow does not ride on a 5 HP wound,
 and two 0.6 HP components do not make one point. A wound an organ zone made fatal
 (the damage floored to what the part had left) is never cut, whatever the remainder.
@@ -414,6 +421,10 @@ The rules the implementation follows, numbered so code and tests can cite them.
    then. The part a hit continues in is the flesh its wound path lands in, not the
    part the collider is filed under: a round leaving the pelvis into the back
    plate's box, whose flesh along the shot is the abdomen's, is the same crossing.
+   Leaving one box of a part through its back face does not end the crossing
+   either: the child of that exit carries it on, so a round out of an abdomen half
+   and into the pelvis behind it is still the wound it was — the chord of the entry
+   already ran to the part's farthest exit on that line.
    The armour named on that collider — a back panel, met from inside — still pays
    its durability (the engine's decision stands), and it loads no body: the round
    leaves the body through it and pushes it away, so a stop or a pierce from inside
@@ -517,7 +528,8 @@ is death; **cardiac** — death by depth, and traumatic arrest from a cavity bes
 it; **vessel** — a channel across any of the zone (the vessel and its sheath) has
 opened it, and it bleeds rather than kills; **organ** — it bleeds by how much of it
 was involved, takes its severity, and can be avulsed; **mobility** — the lumbar
-spine, whose cost is the legs.
+spine, whose cost is the legs and nothing else: no multiplier on the wound,
+whether the channel crossed it or the cavity reached it.
 
 The zones belong to the body, not to the collider that was entered. They are
 built from the body's flesh colliders at the moment of a hit (plate colliders
@@ -558,8 +570,9 @@ A fracture is a broken limb bone and comes only from a hit on a limb; the bone
 broken here is the spine, and no splint holds it. The effect sits on the stomach
 (the lesion's part), shows in the health panel with its own icon, is critical, and
 is not restorable, so the profile never stores it. Off for the player by default
-(section 7) — it is the end of a raid in all but name — on for bots. Its severity
-is the cord's AIS rung (`Organ: lumbar severity` 2.3).
+(section 7) — it is the end of a raid in all but name — on for bots. It carries no
+severity: what the spine below the cord costs is the legs, not more damage to the
+abdomen's health, and a cavity that only reached it costs nothing at all.
 
 What keeps the body down is the game's own gate: standing up from prone asks
 whether there is room to stand at the target height (`CanStandAt`), which the game
@@ -569,6 +582,17 @@ all leave the body where it is, and movement while prone — a separate gate —
 open. A bot is kept down at the one call every stand-up in the AI passes through
 (`BotLay.GetUp`), with no exception: a broken leg lets a bot rise to throw a
 grenade, a paralysed one does not.
+
+Going down is the game's question too, and it is asked the other way round:
+whether a man could choose to lie down here (`CanProne`) — not while sprinting is
+disabled or he is healing, on level ground, with room for his length ahead and
+behind. A bot in cover by a wall answers no to the last, the prone setter drops
+the request without a word, and a paralysed bot went on standing. Legs that are
+gone do not ask: for a paralysed body the answer is always yes, and it folds where
+it stands, against the wall if need be. The one refusal left is the game's own
+simplified skeleton for a bot far from the camera, which takes no pose at all;
+until it is the full one, the bot is held still — its path stopped, its mover
+paused — and the lay is tried again every half second.
 
 **Cavity reach.** The channel can miss an organ and the stretch still reach it.
 The cavity radius comes from the energy given up per unit length:
@@ -583,9 +607,27 @@ normalised on the narrowest way across it — the cord's strip is 49 mm wide and
 17 mm thick, and it is the 17 that a cavity has to sweep to engulf it; for a core
 it is the core's radius.
 
+The stretch is not even across the cavity: the tissue next to the channel is driven
+farthest, the tissue at the cavity's wall barely moves. So the severity a cavity
+brings is weighted by the zone's distance `d` from the channel against the cavity's
+radius `r`:
+
+```
+K_cavity = 1 + (K − 1) · overlap · (1 − (d/r)²)
+```
+
+One on the channel, none at the wall. A zone the channel entered (and did not go
+through) is at distance zero and keeps the whole of its overlap. The quadratic
+weight is a deliberate simplification of the radial strain field — the published
+profiles give the cavity's size, not the strain at each radius inside it; it is
+the simplest falloff that is full on the axis and vanishes at the wall, with no
+constant of its own. It weights the severity only: the bleed an organ opens and
+the chance of cardiac arrest still go by overlap.
+
 **Severity** comes from the ratio of AIS squares against one lobe of lung: heart
-and mediastinum 2.8, cord 2.3 (the lumbar spine and the cervical cord the same),
-liver 1.8, brain 3.0 for a channel that stopped short of the lethal depth.
+and mediastinum 2.8, cord 2.3 (the cervical cord the same; the lumbar spine has
+none — see above), liver 1.8, brain 3.0 for a channel that stopped short of the
+lethal depth.
 Squares, because AIS is an ordinal scale and two moderate wounds must stay lighter
 than one severe. A multiplier is applied once per hit, the largest among the zones
 that belong to the pool the wound lands in; a zone of another pool reached along
@@ -613,18 +655,22 @@ size (half its span, 60 mm) — but a spleen torn at its hilum opens the splenic
 artery and vein where they leave the trunk, which is a bleed at the full organ rate,
 not a death on the spot.
 
-**Bleeding from a zone.** An opened liver bleeds internally at the organ rate
-(`Organ: internal bleed`, 80 ml/s — the retrohepatic vena cava runs through it), the
-mediastinum behind the heart the same, scaled by how much of the organ was
-involved. The aorta bleeds at the full organ rate too (`Organ: aorta bleed share`
-1.0): an opened aorta is the cardiac output with nothing to stop it, and the cap on
-total loss by cardiac output is what bounds it. From the default volume that is
-class IV shock (ATLS) in about half a minute — death in tens of seconds, not on the
-spot, which is why the aorta is a vessel and not a lethal zone. The spleen bleeds at
-a share (0.15, ~12 ml/s): the splenic artery carries about 5% of the cardiac output,
-and opened it runs at a few times that. Femoral and iliac arteries are external: a
+**Bleeding from a zone.** The rates are at resting pressure; the pressure and the
+clot take them down from there ([Flow](#flow), [Hemostasis](#hemostasis)). An opened
+liver bleeds internally at `Organ: internal bleed` (3 ml/s): grade V liver injuries
+in swine bled about 90 ml/kg in the first untreated hour with the pressure held up by
+infusion (Holcomb), some 1.75 ml/s on average for a man, and 3 at resting pressure.
+It is a torn organ, so its clot seals it completely. The aorta and a cardiac wound
+bleed the cardiac output at rest (`Cardiac output at rest`, 85 ml/s): an opened aorta
+is the output with nothing to stop it — the circulation collapses within about a
+minute with two thirds of the volume still in the body, which is why the aorta is a
+vessel and not a lethal zone (a channel *through* it is a lethal zone of the heart's
+mediastinum). The spleen bleeds a share (0.15) of what its torn hilum bleeds: the
+splenic artery carries ~0.3 L/min at rest, opened up by the open vessel gain that is
+17.5 ml/s, so ~2.6 ml/s for a lacerated spleen and the full 17.5 for one torn at the
+hilum. Femoral and iliac arteries are external: a
 channel across one makes the heavy bleed of that wound certain and sets it at the
-femoral rate (`Femoral bleed`, 75 ml/s) — the mod opens it itself rather than
+femoral rate (23 ml/s, see [Open vessels](#open-vessels)) — the mod opens it itself rather than
 leaving it to the game's roll, which a chance of one does not make certain, and a
 part already bleeding heavily has its bleed re-rated to the artery's (the player's
 own bleeding chance still applies); a tourniquet still reaches the femoral,
@@ -2459,8 +2505,11 @@ Vanilla still decides for any material the book does not claim.
 
 ### Volume and thresholds
 
-Blood volume is a separate resource, not a health pool. Total volume follows the
-standard estimate per body mass (~70 ml/kg, default 5000 ml), and the stages are
+Blood volume is a separate resource, not a health pool. Every character has one body:
+`Body mass, kg` 85.5 — the mean of 4 082 US Army men in the 2012 anthropometric survey
+(ANSUR II, computed from its public data) — and the volume is that times
+`Blood per kg` (70 ml/kg, Nadler / ATLS): 5 985 ml. The same mass is Sturdivan's `W`
+in the simple blunt-trauma criterion and scales the oxygen debt. The stages are
 the four **ATLS** classes of hemorrhagic shock, expressed as remaining fraction:
 
 | Remaining | ATLS class | In game |
@@ -2468,38 +2517,106 @@ the four **ATLS** classes of hemorrhagic shock, expressed as remaining fraction:
 | ≤ 85% | II | tachycardia, stamina penalty |
 | ≤ 70% | III | tremor, tunnel vision, heavy stamina penalty, damage vulnerability |
 | ≤ 60% | IV | pre-coma: cyclic stun, desaturation, no sprint or jump |
-| ≤ 50% | — | death |
+| ≤ 50% | — | death, always (a backstop) |
 
-The health tab's blood pressure bar is this scale, normalised so that 0% is the
-death threshold.
+The tiers are a reading of the volume. What kills is the circulation
+([Shock](#shock)): its collapse comes at about 38% lost under full reflexes, so the
+fourth tier is reached alive only by a body whose death is switched off. Blood
+pressure is the second resource beside the volume, shown the way the game shows
+hydration — icon, value, a smaller "/max" — as a percentage of the resting mean
+pressure: the HUD on the line under the volume, the Health tab in the vanilla
+blood-pressure slot, with the volume (a red drop, the bleed rate as the game's falling-rate
+arrow) on the row beneath it. It turns to the warning colour under `Shock line`
+(45 mmHg of `MAP at rest` 93 — 48%; below that line Guyton's dogs died). The two disagree on
+purpose: at 25% lost the pressure still reads 93%, and the tier is already III.
+Out of a raid, where nothing ticks, the pressure is the one the reflex settles at.
+
+A profile written under another body (the 5 000 ml before the body mass) carries over
+as the share of it that was left.
 
 Bleedings do not damage HP at all. They move blood.
 
+### Circulation
+
+A wound bleeds by pressure, and the pressure is what the circulation can hold with
+the blood that is left. Guyton's venous return (Guyton & Hall ch. 24; Magder 2016,
+2022): the blood splits into an **unstressed** volume that only fills the vessels and
+a **stressed** volume that stretches their walls — about 30% of it at rest
+(`Circulation: stressed volume share`). The mean filling pressure is the stressed
+volume over the compliance, venous return is that pressure over the resistance to
+return, and with the right atrial pressure near zero the heart pumps what returns:
+the **output is proportional to the stressed volume**. The sympathetic tone `σ`
+moves unstressed volume into the stressed one (venoconstriction) and raises the
+peripheral resistance:
+
+```
+V_u(σ) = V_max·(1 − s₀) − σ·V_max·(L_c − s₀)       unstressed volume
+φ      = max(0, V − V_u(σ)) / (s₀·V_max)           filling, 1 at rest
+CO     = CO₀·min(1, φ)                             cardiac output
+p      = min(1, φ)·(1 + G·σ)                       mean pressure / resting
+σ_t    = clamp01((1 − p)/w)                        the baroreflex
+dσ/dt  = (σ_t − σ)/τ_r                             its lag
+```
+
+`L_c` (0.425, `Circulation: collapse loss`) is the loss at which output and pressure
+reach nothing under full tone — Guyton: both fall to zero at 40–45%; the tone's
+reserve is `L_c − s₀`, 12.5% of the volume (below the 18 ml/kg of extreme activation,
+which fig. 24-1 does not reach). `τ_r` (30 s) is the reflexes' time to act — "maximal
+within 30 s to a few minutes". The step is implicit in the target: the target falls
+steeply as the tone rises, and an explicit step longer than a few seconds rings.
+
+So the heart does not stop pushing — it has nothing to be filled with. A wound
+that drains faster than the reflex can recruit the reserve empties the stressed
+volume first; without any reflex 30% lost is already zero output (Guyton: without
+the reflexes 15–20% over half an hour is lethal, with them 30–40%).
+
+At steady tone the model gives:
+
+| lost | tone | output | pressure |
+|---|---|---|---|
+| 10% | 0.26 | 0.78 | 0.98 |
+| 20% | 0.61 | 0.59 | 0.95 |
+| 25% | 0.83 | 0.51 | 0.93 |
+| 30% | 1 | 0.42 | 0.83 |
+| 35% | 1 | 0.25 | 0.50 |
+| 40% | 1 | 0.08 | 0.17 |
+
+The output falls first and the pressure after it — the reflexes are tuned to the
+pressure, not the output (Guyton; the Pulse engine holds the pressure to ~20%).
+
 ### Flow
 
-Rates are per body part and per bleeding type, and flow is not constant — falling
-pressure and vasoconstriction limit it:
+A wound's flow is its rate at resting pressure times the pressure term and the share
+its own hemostasis lets through:
 
 ```
-Q(t) = Q₀ · (V / V_max)^β        β ≈ 1.5
+Q_i = Q_i0 · p^γ · h_i(t)
+Σ Q_i ≤ CO(φ)
 ```
 
-Total loss per frame is capped by cardiac output (~5 l/min): no number of wounds
-can drain blood faster than the heart moves it.
+`γ` = 1 (`Wound flow pressure exponent`): a wound tract through tissue is viscous
+flow, `Q ∝ ΔP` (the Pulse engine models a wound as a resistance); 0.5 would be a free
+orifice (Torricelli). The general vasoconstriction does not limit the flow — it holds
+the pressure up and so *sustains* the bleeding; only the local spasm of a cut vessel
+limits it, and that is not modelled ([Not modelled](#what-is-deliberately-not-modelled)).
+
+Total loss per frame is capped by the live cardiac output: no number of wounds
+can drain blood faster than the heart moves it, and the heart moves less as the
+stressed volume goes.
 
 Vanilla bleeding effects are reused rather than replaced, which keeps icons,
 medicine, bot reactions and kill attribution working. The one custom state is
-internal bleeding, which by design has no icon and no field treatment. It can be
-switched off per faction.
+internal bleeding, which no dressing or tourniquet reaches — only a hemostatic drug
+in the blood does ([below](#stimulants)). It can be switched off per faction.
 
 **Internal means into a cavity, not merely untreatable.** The distinction decides
 which wounds qualify, and it is the anatomy that decides, not the severity:
 
 | wound | where the blood goes | in game |
 |---|---|---|
-| destroyed abdomen | peritoneal cavity, aorta / vena cava / iliacs | internal, permanent |
-| BABT under a plate or helmet | thoracic cavity, cranium | internal, permanent |
-| blast barotrauma | lungs, gut | internal, permanent |
+| destroyed abdomen | peritoneal cavity, aorta / vena cava / iliacs | internal, a vessel: clots to a leak only at low pressure |
+| BABT under a plate or helmet | thoracic cavity, cranium | internal, an organ: seals only at low pressure |
+| blast barotrauma | lungs, gut | internal, an organ: seals only at low pressure |
 | destroyed limb | out of the hole, femoral or brachial | heavy external, treatable |
 
 A destroyed leg is the textbook indication for a tourniquet, and a junctional or
@@ -2517,6 +2634,132 @@ inside the skull, so the head belongs on the list. Modelling it as a volume drai
 is nonetheless wrong in kind: an intracranial bleed kills by rising pressure in a
 closed box at 100–150 ml, not by hypovolemia over litres. Left as a drain for
 now; a proper ICP state with its own timeline and blackout is a TODO.
+
+#### Open vessels
+
+An opened artery carries more than its resting flow — the bed beyond it no longer
+resists — but not without bound: the supplying artery limits it. The one
+measurement of a full opening: a 6 mm hole in a swine femoral (Kheirabadi's
+standard model) bleeds 15.4 ml/kg in 45 s of free bleeding, 0.34 ml/kg/s, 1.44 L/min
+for a man against ~0.4 L/min through the common femoral at rest — `Open vessel flow
+gain` 3.5. That one factor and the resting flows of physiology give the scale:
+
+| vessel / organ | at rest, L/min | rate, ml/s | |
+|---|---|---|---|
+| aorta, heart | 5 (all of it) | 85 = CO₀ | the cap itself |
+| infrarenal aorta, iliacs, vena cava (destroyed abdomen) | 1.5–2 / 0.7 | 40 | `Stomach destroyed bleed` |
+| femoral | 0.4 | 23 | `Femoral artery resting flow` × gain |
+| brachial | 0.12 | 8 | `Heavy bleed arm` (gain gives 7) |
+| liver, parenchyma (grade V) | — | 3 | Holcomb, closed abdomen |
+| spleen (0.15 of the hilum) | 0.3 | 2.6 (hilum 17.5) | `Organ: splenic artery resting flow` × gain |
+| heavy bleed with no named vessel | — | 16 torso / 16 leg | no anchor; unchanged |
+| light bleed | — | 0.8, dying down | Ivy |
+
+The folklore that a femoral wound takes consciousness in 30–60 s and life in 2–5
+minutes has no data behind it; the data (6 mm arteriotomy with gauze and pressure:
+38 ± 25 min, 100% lethal — Acheson 2005, anesthetised swine on fluids) is far slower.
+The model sits between them on purpose — a standing, fighting man without a
+tamponade: the pressure holds for the first minute and the circulation collapses
+in the third.
+
+### Hemostasis
+
+Every wound carries its own share `h` of the flow, by class:
+
+| class | which | law | anchor |
+|---|---|---|---|
+| ooze | light bleed (the game's, the guaranteed one) | `h = h_done^(t/T_stop)`; stopped at `T_stop`, and the mod takes the game's effect off | Ivy bleeding time 1–9 min, mean 3.8 |
+| vessel | heavy external, an opened aorta or heart, a destroyed abdomen | `h = 1` while `p ≥ p_clot`; below it a clot grows to `h_res` over `τ_clot`; above `p_rebleed` it is torn off, `h = 1` | Bickell, Stern |
+| organ | liver, spleen, blast, blunt trauma | as a vessel, `h_res = 0` | closed abdomen, low sinusoidal pressure |
+
+A light bleed's stop time is linear in the damage of the hit that opened it, from
+`Hemostasis: light bleed shortest stop` (120 s) at `Guaranteed bleed min damage` (3 HP)
+to `… longest stop` (480 s) at `Light bleed longest at` (30 HP), clamped beyond; with
+no hit on record, the shortest. The flow decays exponentially and reaches
+`Hemostasis: light bleed stopped at` (0.05) of itself at the stop time — at most
+~120 ml at resting pressure. The time follows the wound because the bleeding time
+does ("depends on the width and depth of the wound"); the 30 HP of the upper anchor
+is a choice with no source ([Calibration](#calibration)). Nobody bleeds out of a
+light bleed, and a bot stops spending bandages on one that has stopped.
+
+A vessel clots when the pressure lets it: `Hemostasis: clot pressure` 0.45 (~40 mmHg —
+a 4–5 mm aortotomy held there without fluids: all eight swine alive at 120 min, all
+eight given fluids dead within 30–90 — Bickell), torn off above `Hemostasis: rebleed
+pressure` 0.75 (Stern 1995: resuscitation to 80 mmHg bled more and killed more than
+to 40 or 60, which did not differ). The clot starts in 15–20 s and holds within
+minutes (Guyton ch. 36): `Hemostasis: clot time` 180 s to close, and an immature clot
+still leaks `Hemostasis: clot residual` (0.1). That is hypotensive resuscitation —
+a transfusion onto a clotted vessel raises the pressure and tears the clot — and it
+follows from the model; nothing writes it separately.
+
+A hemostatic in the blood ([Stimulants](#stimulants)) acts on an internal bleed as
+before, and a bleed it acted on is torn by no pressure.
+
+**Coagulopathy.** In deep shock the blood stops clotting as it should (Brohi 2007/2008:
+acute traumatic coagulopathy in a quarter of casualties on arrival, base deficit ≥ 6,
+mortality four to five times). While the oxygen debt is past `Hemostasis:
+coagulopathy debt share` (0.5) of the lethal one — base deficit 6 is the LD25 of the
+same series, about half the LD50 — a clot takes `Hemostasis: coagulopathy factor` (2)
+times longer and leaks twice as much.
+
+### Shock
+
+The circulation kills in one of two ways.
+
+1. **Collapse.** Below `Circulation: collapse MAP` (0.32, ~30 mmHg) the vasomotor
+   centre fails (Guyton); a pressure that stays there `Circulation: collapse time`
+   (10 s — consciousness goes 6–7 s after the brain loses its flow, Rossen 1943)
+   is death. Under full tone that line is crossed at ~38% lost, and the faster the
+   loss outruns the reflex the sooner.
+2. **Oxygen debt.** Below `Shock: critical delivery share` (0.5) of the resting
+   output the tissues can extract no more, and the oxygen use falls with the
+   delivery: `dD/dt = VO₂₀·(1 − min(1, CO/(c_crit·CO₀)))`, `VO₂₀` 3.5 ml/kg/min. At
+   `Shock: lethal oxygen debt` (113.5 ml/kg, the LD50 — Dunham 1991; Rixen & Siegel
+   2005, the same in three species) the shock is irreversible. Check: swine bled of
+   25 ml/kg ran up 122 ± 23 ml/kg in an hour (Rixen); the model held at that loss
+   gives ~119. The debt is never paid back within a raid; a transfusion stops it
+   growing.
+
+`Death threshold` (0.50) stays as the backstop — more than half is fatal always — and
+the countdowns (the HUD's "OUT", a bot's time to death) run to the collapse volume
+under full tone, or the backstop if that comes first.
+
+What the shipped model gives for one untreated wound (5 985 ml, 85 ml/s):
+
+| wound | death | when | volume left |
+|---|---|---|---|
+| opened aorta (85 ml/s) | collapse | ~1 min | 63% |
+| femoral (23 ml/s) | collapse | ~2¼ min, pressure still ~0.9 at 1 min | 62% |
+| heavy, no named vessel (16 ml/s) | collapse | ~3 min | 62% |
+| destroyed abdomen (40 ml/s) | collapse | ~1½ min | 62% |
+| liver (3 ml/s) | oxygen debt, after it clots | ~1 h; tier III (30% lost) in ~11 min | 62% |
+| light bleed | none | stops in 2–8 min, ≤ ~120 ml | — |
+
+Death depends on the speed of the bleed only weakly: at these constants the reflex
+(30 s) keeps pace even with the aorta, which bleeds for about a minute, and the volume
+at death sits near 62–63% for every wound.
+
+### Stimulants
+
+Three of the game's stimulants stop all bleeding: Zagustin, AHF1-M and Perfotoran
+carry the buff the game calls `RemoveAllBloodLosses`. When it activates the game
+removes every external bleed at once and, while it lasts, refuses to open a new
+one. A drug in the blood does not care which side of the skin a vessel is on, so
+the same applies to internal bleeding (`Hemostatic stops internal bleeding`, on):
+while the buff is active every open internal bleed keeps
+`Hemostatic internal residual` of its rate — 0, closed, as the game closes an
+external one — and a new one opens already treated, at that share or not at all.
+A bleed the drug acted on is not acted on twice, and one it closed does not come
+back when the drug wears off: the clot has formed, as the game's own external
+bleeds do not come back either. The residual exists for anyone who reads the drug
+as tranexamic acid — which reduces haemorrhagic death rather than abolishing it
+(CRASH-2) — and wants it to slow a bleed rather than stop it.
+
+Perfotoran is modelled on Perftoran, a perfluorocarbon emulsion that was a blood
+substitute — an oxygen-carrying volume expander — not only a hemostatic. One dose
+therefore also puts back `Perfotoran volume, ml` (400, the prototype's bottle) of
+blood volume, through the same path as the blood bag. Stimulants that only restore
+health over time (Propital, eTG-change, Adrenaline, PNB) do nothing for blood.
 
 ### Wounds
 
@@ -2601,7 +2844,7 @@ cava are in the mediastinum, and the retrohepatic vena cava runs *through* the
 liver — which is why those wounds kill and why there is nothing to press on. They
 are zones of their own ([Organs](#the-zones)) and open an internal bleed, scaled by
 how much of the organ was involved, that no bandage, tourniquet or hemostatic
-reaches. The femoral and iliac arteries are zones too, and what they open is
+dressing reaches — only a hemostatic drug in the blood ([Stimulants](#stimulants)). The femoral and iliac arteries are zones too, and what they open is
 certain rather than a density's chance. Counting them in both places would have
 been the same vessels twice, once in a form a field kit closes.
 
@@ -2650,10 +2893,36 @@ part's shortfall at delivery minus what the game already spilled at the hit, and
 it is spread then, by the overflow rule the hit was made under, over the parts
 alive at that moment. Nothing is spilled twice and nothing is lost.
 
-The ledger writes the row when the hit lands, with nothing taken and the rest
-marked as on its way (`…`), and fills it in as it lands; a death on delivery marks
-the row of the hit that delivered it. Health still parked when the body dies of
-something else never lands.
+**A death hands back what is owed.** When the body dies of something else — the
+head's share of a grenade landing first, a bleed — the health still parked lands
+in the same moment, before the death: those hits were made, only not felt yet, and
+a corpse with every part at full health beside the bleeding and pain they left is a
+body that tells a false story. Only the health is handed back and the parts it
+empties destroyed, as the game would; nothing more spills (the body is past
+keeping what is left), and a head or chest emptied here is destroyed with the
+death's own damage type, so the death that follows is the one already under way.
+Only parts still standing take it: what was on its way to a part already destroyed —
+by the lethal wound itself, or by health landed earlier in the same moment — is
+dropped, and the ledger gives it up as it gives up any change that never landed. A
+destroyed part has nothing left to lose, and on a dead body a row of nothing changes
+nothing.
+
+The ledger keeps two times for every record, as the Ledger pattern does:
+`created_at`, when the hit happened and its result was worked out, and
+`effective_at`, when that result was applied to the body's health — its posting.
+They are the same moment for a hit that did not lag; for one that did,
+`effective_at` is its delivery. The screen orders a part's rows by `effective_at`:
+the body gave its health up in that order, so the hit that emptied the part stands
+first and a hit whose health landed on a part already gone stands after it, with
+its nothing — instead of above it, as a wound that took no health from a part still
+standing. The times themselves are not shown. A death on delivery marks the row
+of the hit that delivered it.
+
+Healing is posted too: health given back to a part a hit took health from — a
+medkit, a stimulant, regeneration, surgery — is a record of its own, a run of it
+one record whose `effective_at` moves on with each tick. A part healed back to
+full keeps its hits on screen with the healing among them, where the game would
+hide them and leave the pain and bleeding they caused standing on a whole part.
 
 ### Winded
 
@@ -2685,14 +2954,9 @@ What severity `t` does: both stamina pools (legs and arms) are multiplied by
 through the game's own downtime deadline — an empty pool with no restoration is a
 player who cannot sprint, and the heavy breathing and sway follow from the vanilla
 exhaustion machinery untouched. A bot does not run on stamina, so it receives the
-mover's sprint-pause deadline for the same duration, and a blow that saturates the
-ramp can disorient it outright for a configured few seconds (3 s; its own switch,
-off by default): the bot falls back
-away from the shooter and — only if its own vision had the shooter at the moment
-of the blow — mag-dumps at where it believes the shooter is: a point drawn once on
-a one-metre circle around the shooter's torso, sprayed around between trigger
-pulls, fired through the bot's own trigger path so reloading and readiness stay
-its own logic. Hit from a direction it never saw, it only falls back. The effect is deliberately
+mover's sprint-pause deadline for the same duration. What a bot then does about
+the blow — a crouch out of the line of fire, or at full severity the daze — is the
+wounded bot's behaviour ([below](#wounded-bot-behaviour)). The daze is deliberately
 custom rather than the vanilla flashbang: the flash machinery wipes the bot's
 enemy memory and posts a search point for its whole group, and raid testing had
 entire groups standing dazed at walls, deaf to a visible player. Per-side
@@ -2700,9 +2964,127 @@ switches; the player's own is a section-7 choice.
 
 Deliberately simplified: the ramp is linear because the volunteer data gives a
 band, not a curve; the criterion is energy rather than chest-wall velocity (the
-viscous criterion needs a deformation history no game hit carries); and the blind
-effect borrows the flashbang's machinery wholesale rather than inventing a
-concussion model for AI.
+viscous criterion needs a deformation history no game hit carries); and the daze
+is a fixed behaviour rather than a concussion model for the AI.
+
+### Wounded bot behaviour
+
+Everything above is what happens to a body. It changes nothing about what a bot
+*does*, and the game's AI does almost nothing with it: it treats itself with a
+medkit only (a tourniquet or a bandage in its pockets is loot), crouching, and drops
+the treatment at any hit at all; its panic layer is dead code; it never puts fire
+on a shooter it cannot see; scavs never leave a map. SAIN reads health only as the
+four bands of hit points. Neither knows that a bot is bleeding out — and a bot that
+fights on at full aggression with an arterial bleed and a tourniquet in its pocket
+is wrong in exactly the way this model exists to fix. So the mod, which does know,
+gives each PMC, scav, marksman, raider and rogue one more decision layer
+(`Bot behaviour`, section 9; bosses, guards and cultists keep their own scripts).
+
+**Priority, not replacement.** A bot's brain is a stack of layers; each frame the
+highest one that wants the brain gets it. Ours sits at 72: above every combat and
+patrol layer of the game (50–70) and of SAIN (20–24), below the reactions nothing
+should override — the game's grenade, artillery and malfunction layers (78–80),
+SAIN's threat and flash layers (80–85). It wants the brain only while it has a
+plan; otherwise the bot is its own AI, unchanged. Its plans are carried out with
+the game's own actions — heal, lay down, run to cover, go to a point, suppress,
+hold, inject, throw — so animation, aiming and reloading stay the bot's own. Under
+SAIN the layer tells SAIN its own layer is not running while ours is, which is what
+SAIN does itself when it loses the brain; otherwise SAIN's mover and aim keep
+running over ours and switch the game's mover off.
+
+**What the bot reads.** Its blood volume and the rate it is actually losing it
+(the measured drain, [Flow](#flow)), which bleeds are open — heavy, light, inside,
+an opened artery —, whether its legs carry it (a broken or wrecked leg, the
+hypovolemic sprint ban, paralysis), how winded it is, whether it is being shot at,
+and what its pockets hold, by what each item does rather than by what it is
+called: stops a heavy bleed, stops a light one, a hemostatic, health, a splint.
+
+**Time to death** is the volume above the collapse volume under full tone (or the
+backstop, if that is higher — [Shock](#shock)) over the present rate:
+
+```
+t = (V − f_out · V_max) / Q
+```
+
+Linear on purpose. The real flow falls off with pressure ([Flow](#flow)), so `t` is
+the pessimistic figure and a bot errs towards fearing early, which is the right
+side to err on. Below `Noticed blood loss` (0.1 ml/s) nothing is bleeding to the
+bot.
+
+**Understanding takes a moment.** A wound is not understood when it happens: the
+bot acts on a bleeding a drawn 2–6 s after it starts (`Awareness delay`), and at
+once when the loss takes it a blood-loss stage down — that is felt.
+
+**The plan**, in this order:
+
+| plan | when | does |
+|---|---|---|
+| Dazed | winded to full severity | falls back from the shooter; if it saw them, fires blindly at a point on a 1 m circle round their torso |
+| Hemostatic first | a hemostatic carried and not acting, and the bleed is inside or `t` < 90 s | injects it where it stands |
+| Prone and heal | something stops the bleed, and `t` < 60 s or it cannot move | lies down and treats it lying |
+| Hide and heal | something stops it, time to spare | runs to cover hidden from the threat (walks, out of a fight), treats it there |
+| Await medic | nothing stops it, a comrade with something that does is on his way | lies still, waits |
+| Run to exfil | nothing stops it, legs work, an exit reachable before `t` | heads for the nearest exit by path and leaves the raid there |
+| Last stand | nothing stops it, nowhere to go, and `t` < 60 s or it cannot move | lies down, calls for help, fights from the ground |
+| Tired of this | a last stand, a grenade, an enemy within 10 m, a once-per-raid 5 % roll | pulls the pin and keeps the grenade |
+| Panic | fear past 0.9 (once per 30 s) | flat on the ground for 3 s |
+| Winded: take cover | winded ≥ 0.3, or a blocked hit past the middle of the BABT band | crouches into near cover; ≥ 0.7 with no cover within 8 m, lies down |
+| Medic buddy | a comrade within 40 m bleeds with nothing of his own to stop it, this bot carries what does, no enemy in sight within 30 m | goes to him, crouches at his side, treats him with its own item |
+| Unseen sniper | shot at, no enemy known, no origin to the shots | flat at once; after 4 s crawls to cover without standing |
+| Leave the fallen | in a fight, a comrade killed within 15 m in the last 10 s | to cover away from where he fell |
+| Withdraw | in a fight, fear past 0.7 (until it is back under 0.4) | to cover at least 25 m from every enemy it knows of |
+| Limping holds | in a fight on legs that cannot run | holds from cover, shoots what it sees, splints the leg when it can |
+| Under fire | shot at by someone it cannot see | cover, then a burst at where the shots came from |
+| Cautious | in a fight, fear past 0.4, the enemy out of sight | holds from near cover instead of going after him |
+
+An enemy in sight within 10 m is fought by the bot's own AI rather than hidden from
+or lain down in front of — unless `t` is under the prone horizon, where treating
+the wound is the only way to live. The horizons are anchored where they can be: 90 s
+for the stimulant against a tourniquet is the difference between a two-second
+injection with no limb to reach and the five to seven a tourniquet takes, worth
+having only when those seconds matter; 60 s for lying down is the time a man with
+an arterial bleed has to do one thing (an arterial torso bleed at 16 ml/s takes
+2.5 l in about 2½ minutes); the 300 s that makes a bleed life-threatening is what
+decides only whether the bot calls for help. The walking and sprinting speeds that
+decide whether an exit is in reach are a walk and a sprint, 1.5 and 5.5 m/s.
+
+**Medicine by need.** First aid picks by what is wrong: a tourniquet or a
+hemostatic dressing for an arterial bleed, a bandage for a light one, a splint for a
+fracture, a medkit for health — the single-purpose item before the kit, which takes
+longer and spends resource. The stimulant is chosen the same way: a hemostatic while
+anything bleeds (inside included), a health stimulant while a part needs health, the
+game's own pick otherwise. The game drops a bot's treatment at any hit and makes it
+wait; under this layer only a hit of 20 HP or more does that (the game's own
+threshold for a hit that scares a bot), or a bot treating itself under fire never
+finishes.
+
+**A comrade treats a comrade.** The game has an action for one bot to treat
+another, but only its medic boss uses it and it is a script: the target's health is
+restored in full. Here the medic's own item goes through the patient's own med
+effect — the effect a body gets from its own hands, with the item's time and cost —
+so a tourniquet from the medic's pocket closes the patient's arterial bleed in the
+seconds a tourniquet takes, and is gone from the pocket when spent. A wounded bot in
+cover or on the ground also asks its group for cover fire through the game's own
+request, which a comrade answers with suppressive fire.
+
+**Fear.** A running value 0..1 that a hit (+0.25), a bullet past (+0.05) and a
+comrade killed (+0.3) raise, scaled by temper — a scav's 1.3 against a PMC's 1, and
+under SAIN 1.5 for its timid personalities and 0.6 for its bold ones — and that
+fades exponentially with a 40 s time constant. Two states put a floor under it: each
+blood-loss stage 0.15 (a body losing its blood does not calm down), and being
+outnumbered by the enemies the group has seen in the last 10 s, 0.5. Past 0.4 a
+bot in a fight holds from cover rather than going after an enemy it cannot see; past
+0.7 it falls back, until it is back under 0.4; past 0.9 it goes flat for 3 s. There
+is no published curve for any of this — the numbers are the shape of a minute of
+contact, set so that the thresholds are crossed by what should cross them: a single
+hit changes nothing a PMC does; a hit with the three rounds that missed around it
+makes him cautious; a comrade killed beside him on top of that sends him back.
+
+**An armed grenade falls live.** Not a bot behaviour but a fact this one needs:
+holding a grenade to throw is the pin out and the lever kept down by the hand, and a
+hand that stops gripping lets the lever go. The game makes a held grenade vanish
+with its holder; here whoever dies holding one drops it with the fuse running
+(`Armed grenade drops on death`, section 2 — the player too).
 
 ## Ammunition normalization
 
@@ -2933,6 +3315,17 @@ to feel:
 - penetration scale: M61, M995 and PS mapping close to their vanilla ratings
 - armor classes: the specific energy of each GOST class's test cartridge
 - blast: one reference grenade's vanilla strength against its real charge
+- circulation: the two constants of the reflex that no measurement gives directly —
+  `Circulation: vasoconstriction gain` (1.0) and `Circulation: baroreflex saturation`
+  (0.08) — fitted to exactly two points of Guyton's loss curve: the pressure held to
+  0.95 at 20% lost (the Pulse engine's validation: the pressure holds to ~20%), and
+  half of it at 35% (the 45 mmHg line). At full tone the second fixes the gain alone,
+  `0.25·(1 + G) = 0.5`; the saturation is then whatever holds the first, 0.08 (0.15,
+  the first estimate, gives 0.91 at 20%)
+- light bleed: the upper anchor of its stop time, 480 s at 30 HP, is a choice — the
+  bleeding time depends on the wound's width and depth, and no series ties it to a
+  damage figure; the lower one is the guaranteed bleed's own threshold at the low end
+  of Ivy's range
 
 The armor constants follow a stricter rule — **strengths are published, free
 constants come one per failure mechanism**, derived in a fixed order so that no
@@ -3096,6 +3489,17 @@ third, separate knob.
 
 ## What is deliberately not modelled
 
+- **The finer circulation.** The CNS ischaemic response (the 50 mmHg plateau before
+  the collapse) moves the collapse by 2–3% of the volume and is left out; so is the
+  hormonal phase (angiotensin, vasopressin — minutes to an hour) and the refill from
+  the interstitium (hours to days) beyond the passive regeneration's 6 ml/min. A
+  cavity's own tamponade is not a pressure; an organ's seal is its clot reaching zero
+  leak. A fully transected artery spasms and retracts and bleeds less than one cut at
+  the side, which retraction only widens (JAMA Surg 1968) — no series gives the ratio,
+  so every opened vessel is one wound. Nor is a shorter clot time for an organ given
+  anything but the vessel's: the literature says shorter, never by how much. The
+  hypothermia and acidosis of the lethal triad are beyond a raid's time scale, and the
+  pressure inside the skull remains a drain (see Flow).
 - **A body that knows how wide it is being pushed.** The BABT body chains are the
   15 cm impactor's: their wall mass and stiffness are those under a pendulum
   face of 177 cm². A hard plate translating into the chest pushes over its whole
@@ -3153,10 +3557,29 @@ third, separate knob.
   round draw from the same cap. Only the critical zones are distinguished, and they
   do not lag at all. The energy anchors themselves are a calibration by judgement,
   not a published curve.
+- **The order damage lags in.** Each hit's delay is drawn on its own, so a later,
+  harder hit can land before an earlier one and leave nothing for it to take. The
+  draw is kept as it is — the order of being felt is not the order of being hit —
+  and the ledger posts each hit at the moment its health landed.
 - **A paralysed bot crawling.** A paralysed player drags himself along on the arms;
   a paralysed bot lies where he fell and fights from there. The game's AI has no
   movement while prone — its prone command begins by stopping the mover — so there
   is nothing to slow down to a crawl.
+- **A wounded bot's mind.** The plans are a fixed order of rules over the bot's
+  state, and its fear is one number with hand-set increments and floors — a running
+  memory of how dangerous the last minute was, not a model of fear: nothing
+  published gives a curve for it, and the thresholds were set by what should cross
+  them. A medic treats one comrade at a time and only the bleeding, not health or
+  bones; it crouches by him but the game has no animation for treating another. The
+  crawl under a sniper is the game's own crawl action, never used by its PMCs and
+  scavs before. Time to death is linear in the present rate where the true flow
+  falls off with pressure — the pessimistic reading, on purpose. A bot that reaches
+  an exit is taken off the map as the game's own bots are, not extracted with its
+  loot.
+- **A grenade cooked in the hand.** The game starts a grenade's fuse at the throw,
+  so a grenade held ready is a pin out with the lever down; dropped by a dying
+  hand it runs its full fuse from that moment. A grenade in a pouch is never armed
+  and nothing makes one go off.
 - **The kidneys.** Retroperitoneal at T12–L3, in the back 30% of the abdomen beside
   the spine. Not a zone: what a kidney wound costs in a firefight is the bleeding,
   and the regional vessel density of the torso already carries it.
@@ -3395,6 +3818,26 @@ third, separate knob.
 
 - **ATLS (Advanced Trauma Life Support)**, American College of Surgeons — the four
   classes of hemorrhagic shock and their symptom progression.
+- **Guyton & Hall**, *Textbook of Medical Physiology*, 12th ed., ch. 24 (circulatory
+  shock: fig. 24-1, the reflexes, the 45 mmHg line, irreversibility) and ch. 36
+  (hemostasis: spasm, the clot in 15–20 s or 1–2 min). **Magder**, *Crit Care* 2016
+  (20:271) and 2022 (26:150) — the stressed volume, 30% at rest, and venous return.
+  **Pulse Physiology Engine**, hemorrhage methodology — the pressure held to ~20%, the
+  wound as a resistance. Basis of the circulation.
+- **Kheirabadi et al.**, *J Vasc Surg* 2009, and the NAMRU-SA groin-puncture protocols —
+  6 mm femoral puncture in swine, 15.4 ml/kg in 45 s: the open vessel gain.
+  **Acheson et al.**, *J Trauma* 2005 — lethal extremity arterial hemorrhage, controls
+  38 ± 25 min. **Holcomb et al.**, *J Trauma* 1999 and the closed-abdomen models of
+  *J Surg Res* 2012/2014 — the liver's and the iliac's untreated rates and times.
+- **Bickell et al.**, aortotomy in swine and *NEJM* 1994 (331:1105); **Stern et al.**,
+  *Acad Emerg Med* 1995 — the clot at low pressure and its tearing at 80 mmHg.
+  **Ivy bleeding time**, *Thromb Haemost* 1990 (63:371) — 3.8 (1.0–6.5) min.
+- **Dunham et al.**, *Crit Care Med* 1991 (19:231) and **Rixen & Siegel**, *Crit Care*
+  2005 (9:441) — the oxygen debt and its LD50. **Brohi et al.**, *Ann Surg* 2007 /
+  *J Trauma* 2008 — acute traumatic coagulopathy. **Rossen et al.** 1943 — loss of
+  consciousness after the cerebral flow stops.
+- **Gordon et al.**, *2012 Anthropometric Survey of U.S. Army Personnel* (ANSUR II,
+  NATICK/TR-15/007), public data — the body mass, 85.5 kg mean of 4 082 men.
 - **DiMaio**, *Gunshot Wounds: Practical Aspects of Firearms, Ballistics, and
   Forensic Techniques* — physical activity after fatal wounds: seconds of
   purposeful action after a wound of the heart, none only after a wound of the

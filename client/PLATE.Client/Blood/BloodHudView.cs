@@ -41,19 +41,28 @@ namespace PLATE.Client.Blood
         private static readonly Color MutedColor = new Color(0.55f, 0.55f, 0.53f);
         private static readonly Color WarningColor = new Color(0.85f, 0.25f, 0.20f);
 
+        /// <summary>"/max" beside a value is set this much smaller than the value — the
+        /// game's own readouts (hydration "100/100") do the same.</summary>
+        private const string MaxSize = "75%";
+
         private GameObject _canvas;
         private RectTransform _root;
         private RectTransform _iconRect;
+        private RectTransform _gaugeRect;
+        private Image _gauge;
         private RectTransform _mainRect;
         private RectTransform _footRect;
+        private RectTransform _pressureRect;
         private Image _icon;
         private TMP_Text _main;
         private TMP_Text _foot;
+        private TMP_Text _pressure;
 
         private bool _layoutDirty = true;
         private bool _formatDirty = true;
         private string _lastMain;
         private string _lastFoot;
+        private string _lastPressure;
         private bool _lastFootShown;
 
         // What the last main line was built from. Rebuilding it every frame would
@@ -61,6 +70,7 @@ namespace PLATE.Client.Blood
         // volume only moves while blood is actually leaving.
         private int _lastVolumeMl = int.MinValue;
         private int _lastTier = int.MinValue;
+        private int _lastPressurePct = int.MinValue;
         private float _nextSecondLineAt;
 
         private string _currentHex;
@@ -112,9 +122,18 @@ namespace PLATE.Client.Blood
             _icon.sprite = DropSprite();
             _icon.raycastTarget = false;
 
+            var gaugeGo = new GameObject("Gauge", typeof(RectTransform), typeof(Image));
+            _gaugeRect = (RectTransform)gaugeGo.transform;
+            _gaugeRect.SetParent(_root, false);
+            Corner(_gaugeRect);
+            _gauge = gaugeGo.GetComponent<Image>();
+            _gauge.raycastTarget = false;
+            _gauge.enabled = false; // nothing to show until the game's icon is found
+
             var font = ResolveFont();
             _main = NewText("Main", font, MainFontSize, out _mainRect);
             _foot = NewText("Foot", font, FootFontSize, out _footRect);
+            _pressure = NewText("Pressure", font, MainFontSize, out _pressureRect);
 
             _currentHex = Hex(CurrentColor);
             _mutedHex = Hex(MutedColor);
@@ -125,7 +144,7 @@ namespace PLATE.Client.Blood
             PlateClientConfig.Source.SettingChanged += OnSettingChanged;
             _layoutDirty = true;
 
-            Plugin.Log.LogInfo($"[PLATE] HUD built (font: {(font != null ? font.name : "none")})");
+            Plugin.Verbose($"[PLATE] HUD built (font: {(font != null ? font.name : "none")})");
         }
 
         private TMP_Text NewText(string name, TMP_FontAsset font, float size, out RectTransform rect)
@@ -198,13 +217,17 @@ namespace PLATE.Client.Blood
                 ApplyLayout();
             }
 
+            AdoptGameGauge();
+
             // The second line is read off a rate that moves every frame, so refreshing it
             // every frame prints a number that jitters instead of one that can be read.
             var now = Time.unscaledTime;
             var secondLineDue = now >= _nextSecondLineAt;
 
             var volumeMl = Mathf.RoundToInt(state.Cur);
-            var mainDue = _formatDirty || volumeMl != _lastVolumeMl || state.Tier != _lastTier;
+            var pressurePct = Mathf.RoundToInt(state.Pressure * 100f);
+            var mainDue = _formatDirty || volumeMl != _lastVolumeMl || state.Tier != _lastTier ||
+                          pressurePct != _lastPressurePct;
 
             if (!mainDue && !secondLineDue)
             {
@@ -224,14 +247,16 @@ namespace PLATE.Client.Blood
                 {
                     Units = PlateClientConfig.HudUnits.Value,
                     Range = PlateClientConfig.HudRange.Value,
-                });
+                }, state.Pressure, PlateBloodManager.ShockLineShare());
 
             if (mainDue)
             {
                 _formatDirty = false;
                 _lastVolumeMl = volumeMl;
                 _lastTier = state.Tier;
+                _lastPressurePct = pressurePct;
                 UpdateMain(lines);
+                UpdatePressure(lines);
             }
 
             if (secondLineDue)
@@ -248,13 +273,29 @@ namespace PLATE.Client.Blood
             var main = $"<color=#{volumeHex}>{lines.Volume}</color>";
             if (lines.Capacity.Length > 0)
             {
-                main += $"<color=#{_mutedHex}>/{lines.Capacity}</color>";
+                main += OutOf(lines.Capacity);
             }
 
             main += $"<color=#{_mutedHex}>  {lines.Tag}</color>";
 
             SetText(_main, main, ref _lastMain);
-            _icon.color = IconColor(lines.Warning);
+            _icon.color = DropColor(lines.Warning);
+        }
+
+        /// <summary>"/max" behind a value: smaller and darker, as the game's readouts write it.</summary>
+        private string OutOf(string max)
+        {
+            return $"<size={MaxSize}><color=#{_mutedHex}>/{max}</color></size>";
+        }
+
+        /// <summary>The second resource, laid out as the first: the gauge, the pressure in
+        /// percent of the resting one and "/100" — in the warning colour under the shock line.</summary>
+        private void UpdatePressure(BloodReadout.Lines lines)
+        {
+            var hex = lines.Shock ? _warningHex : _currentHex;
+            SetText(_pressure, $"<color=#{hex}>{lines.Pressure}</color>" + OutOf(lines.PressureMax),
+                ref _lastPressure);
+            _gauge.color = lines.Shock ? WarningColor : CurrentColor;
         }
 
         private void UpdateSecondLine(BloodReadout.Lines lines)
@@ -315,7 +356,15 @@ namespace PLATE.Client.Blood
             _footRect.sizeDelta = new Vector2(TextWidth, FootFontSize);
             _footRect.anchoredPosition = new Vector2(indent, 0f);
 
-            var mainY = FootFontSize + gap;
+            // supply on top, the pressure under it in the same size with its own icon, the
+            // rate at the bottom
+            var pressureY = FootFontSize + gap;
+            _pressureRect.sizeDelta = new Vector2(TextWidth, MainFontSize);
+            _pressureRect.anchoredPosition = new Vector2(indent, pressureY);
+            _gaugeRect.sizeDelta = new Vector2(MainFontSize, MainFontSize);
+            _gaugeRect.anchoredPosition = new Vector2(0f, pressureY);
+
+            var mainY = pressureY + MainFontSize + gap;
             _mainRect.sizeDelta = new Vector2(TextWidth, MainFontSize);
             _mainRect.anchoredPosition = new Vector2(indent, mainY);
 
@@ -327,10 +376,12 @@ namespace PLATE.Client.Blood
                 canvas.sortingOrder = PlateClientConfig.HudSortingOrder.Value;
             }
 
-            _icon.color = IconColor(false);
+            _icon.color = DropColor(false);
+            _gauge.color = CurrentColor;
         }
 
-        private static Color IconColor(bool warning)
+        /// <summary>The drop's tint — the HUD's and the Health tab's volume row's.</summary>
+        internal static Color DropColor(bool warning)
         {
             // Hue and saturation are the player's; value is full so the drop keeps its
             // weight against the world behind it.
@@ -368,7 +419,7 @@ namespace PLATE.Client.Blood
                 if (forced.Length > 0 &&
                     font.name.IndexOf(forced, StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    Plugin.Log.LogInfo($"[PLATE] HUD font forced by config: {font.name}");
+                    Plugin.Verbose($"[PLATE] HUD font forced by config: {font.name}");
                     return font;
                 }
 
@@ -389,7 +440,7 @@ namespace PLATE.Client.Blood
 
             // The tally, not just the winner: this is where the name to force in the
             // config comes from when the winner is not the wanted face.
-            Plugin.Log.LogInfo("[PLATE] HUD fonts in use: " + Tally(counts));
+            Plugin.Verbose("[PLATE] HUD fonts in use: " + Tally(counts));
 
             if (best != null)
             {
@@ -446,11 +497,70 @@ namespace PLATE.Client.Blood
         /// </summary>
         private static Sprite DropSprite()
         {
-            if (_drop != null)
+            return _drop != null ? _drop : _drop = Draw(InDrop);
+        }
+
+        /// <summary>How often the panel looks for the game's icon until it has it, s —
+        /// the search walks every loaded object (tens of milliseconds in a raid).</summary>
+        private const float GaugeSearchSec = 5f;
+
+        /// <summary>Searches before the panel stops looking; the Health tab can still hand
+        /// the icon over through <see cref="GameIcons.Pressure"/> when it is opened.</summary>
+        private const int GaugeSearches = 3;
+
+        private float _nextGaugeSearch;
+        private int _gaugeSearches;
+        private bool _gameGauge;
+
+        /// <summary>
+        /// The pressure's icon is the Health tab's blood-pressure gauge, from the parameters
+        /// panel the game keeps in its common UI — loaded with the menu and alive through the
+        /// raid, whether or not the tab has been opened. Taken from the tab if it has been
+        /// built, otherwise searched a few times, then kept; until then the line shows no icon.
+        /// </summary>
+        private void AdoptGameGauge()
+        {
+            if (_gameGauge)
             {
-                return _drop;
+                return;
             }
 
+            var sprite = GameIcons.Pressure;
+            if (sprite == null && _gaugeSearches < GaugeSearches && Time.unscaledTime >= _nextGaugeSearch)
+            {
+                _nextGaugeSearch = Time.unscaledTime + GaugeSearchSec;
+                _gaugeSearches++;
+                foreach (var panel in Resources.FindObjectsOfTypeAll<EFT.UI.Health.HealthParametersPanel>())
+                {
+                    sprite = panel != null ? GameIcons.PressureOf(panel._bloodPressure) : null;
+                    if (sprite != null)
+                    {
+                        break;
+                    }
+                }
+
+                if (sprite == null && _gaugeSearches == GaugeSearches)
+                {
+                    Plugin.Log.LogWarning("[PLATE] HUD pressure icon: no parameters panel with a " +
+                                          "gauge is loaded; waiting for the Health tab");
+                }
+            }
+
+            if (sprite == null)
+            {
+                return;
+            }
+
+            _gauge.sprite = sprite;
+            _gauge.preserveAspect = true;
+            _gauge.enabled = true;
+            _gameGauge = true;
+            Plugin.Verbose($"[PLATE] HUD pressure icon: the game's {sprite.name}");
+        }
+
+        /// <summary>A white sprite whose alpha is the shape, supersampled for a smooth edge.</summary>
+        private static Sprite Draw(Func<float, float, bool> inside)
+        {
             const int size = 64;
             const int samples = 3; // supersampling per axis, for a smooth edge
 
@@ -472,7 +582,7 @@ namespace PLATE.Client.Blood
                         {
                             var u = (x + (sx + 0.5f) / samples) / size;
                             var v = (y + (sy + 0.5f) / samples) / size;
-                            if (InDrop(u, v))
+                            if (inside(u, v))
                             {
                                 hits++;
                             }
@@ -487,8 +597,7 @@ namespace PLATE.Client.Blood
             texture.SetPixels32(pixels);
             texture.Apply();
 
-            _drop = Sprite.Create(texture, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
-            return _drop;
+            return Sprite.Create(texture, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
         }
 
         /// <summary>A bulb with a taper off the top of it, in unit coordinates, y up.</summary>
@@ -533,10 +642,17 @@ namespace PLATE.Client.Blood
             _canvas = null;
             _root = null;
             _icon = null;
+            _gauge = null;
+            _gameGauge = false;
+            _nextGaugeSearch = 0f;
+            _gaugeSearches = 0;
             _main = null;
             _foot = null;
+            _pressure = null;
             _lastMain = null;
             _lastFoot = null;
+            _lastPressure = null;
+            _lastPressurePct = int.MinValue;
             _lastFootShown = false;
             _lastVolumeMl = int.MinValue;
             _lastTier = int.MinValue;

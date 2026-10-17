@@ -31,6 +31,64 @@ namespace PLATE.Tests
             Assert.Equal("LeftLeg", found[0].Part);
         }
 
+        /// <summary>
+        /// The game renews pain on every blow by making a new one. A debuff the part already
+        /// carried is not the hit's, whatever its id — so a burst of pellets into a limb
+        /// already shot away is a run of rows that did nothing, and folds. On another part,
+        /// or after the old one is over, it is the hit's. A renewal is still claimed.
+        /// </summary>
+        [Fact]
+        public void A_debuff_renewed_on_a_part_that_had_it_is_not_the_hit_s()
+        {
+            var before = new[] { E(1, "Pain", "LeftArm"), E(2, "LightBleeding", "Chest") };
+            var after = new[]
+            {
+                E(2, "LightBleeding", "Chest"), E(7, "Pain", "LeftArm"), E(8, "Pain", "RightArm"),
+            };
+            var claimed = new HashSet<int>();
+
+            var found = LedgerEffects.Diff(before, after, claimed);
+
+            Assert.Single(found);
+            Assert.Equal(HitEffect.Pain, found[0].Effect);
+            Assert.Equal("RightArm", found[0].Part);
+            Assert.Contains(7, claimed);
+
+            var over = new[] { new LedgerEffects.Seen { Id = 1, Type = "Pain", Part = "LeftArm", Over = true } };
+            var again = LedgerEffects.Diff(over, new[] { E(9, "Pain", "LeftArm") }, new HashSet<int>());
+            Assert.Equal("LeftArm", again.Single().Part);
+        }
+
+        /// <summary>
+        /// A light bleed rolled on a part that already bleeds heavily is not the hit's: the
+        /// arm shot away keeps taking rounds, each with a light bleed of its own, and those
+        /// rows must fold. On a part without a heavy bleed, or after it is over, it is the
+        /// hit's. Still claimed either way.
+        /// </summary>
+        [Fact]
+        public void A_light_bleed_under_a_heavy_one_on_the_same_part_is_not_the_hit_s()
+        {
+            var before = new[] { E(1, "HeavyBleeding", "LeftArm") };
+            var after = new[]
+            {
+                E(1, "HeavyBleeding", "LeftArm"), E(5, "LightBleeding", "LeftArm"),
+                E(6, "LightBleeding", "Stomach"),
+            };
+            var claimed = new HashSet<int>();
+
+            var found = LedgerEffects.Diff(before, after, claimed);
+
+            Assert.Equal("Stomach", found.Single().Part);
+            Assert.Contains(5, claimed);
+
+            var over = new[]
+            {
+                new LedgerEffects.Seen { Id = 1, Type = "HeavyBleeding", Part = "LeftArm", Over = true },
+            };
+            var again = LedgerEffects.Diff(over, new[] { E(9, "LightBleeding", "LeftArm") }, new HashSet<int>());
+            Assert.Equal(HitEffect.LightBleeding, again.Single().Effect);
+        }
+
         /// <summary>Only the debuffs the ledger shows: buffs, the wound marker, a
         /// stimulant are not.</summary>
         [Fact]
