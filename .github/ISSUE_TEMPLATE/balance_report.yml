@@ -68,6 +68,8 @@ body:
         From `BepInEx/plugins/PLATE/events.log` — the lines for this hit. They
         carry the impact energy, the wound channel, the armor decision and the
         exit velocity, which is what makes the report checkable.
+        The journal is off by default: turn on `Log events to file` in F12
+        (section 6. Debug) and reproduce the hit.
       render: text
     validations:
       required: true

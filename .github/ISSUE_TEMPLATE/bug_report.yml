@@ -66,6 +66,8 @@ body:
       label: Event journal
       description: |
         Attach `BepInEx/plugins/PLATE/events.log` (drag the file into this field).
+        The mod writes no logs by default: turn on `Log events to file` in F12
+        (section 6. Debug) and reproduce the problem first.
         It records every hit with its full physical breakdown and is usually the
         difference between a fixable report and a guess. If the file is large,
         the lines around the moment it happened are enough.
