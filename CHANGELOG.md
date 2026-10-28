@@ -120,64 +120,58 @@ one tears.
 
 ## Anatomy: where the bullet went, not just which limb
 
-**Vanilla:** a body part is a bucket of hit points with a flat multiplier. Every
-chest hit is the same chest hit, and how badly a wound bleeds is a number
-attached to the cartridge — the same round bleeds identically through a thigh and
-through the middle of a chest.
+**Vanilla:** damage depends on the body part hit, while bleeding chances come
+from the cartridge. The path through the part does not identify an organ injury.
 
-**PLATE:** the hitboxes the game already has are read as anatomy, and the organs
-sit inside them where an anatomy atlas puts them: the heart behind the sternum and
-left of the midline, the aorta down the front of the spine, the liver under the
-right ribs with its left lobe across the midline, the spleen high at the back of
-the left flank, the iliac arteries low in the front of the pelvis, the femoral
-artery down the inside of each thigh, the cord in the middle of the back. Which way
-round a hitbox is gets worked out at the moment of the hit, so the liver stays on
-the target's own right whichever way they are facing. Consequences you will feel:
+**PLATE:** organs and major vessels occupy defined zones inside the body's
+hitboxes. The heart sits behind the sternum, left of center; the aorta runs in
+front of the spine. The liver is under the right ribs with its left lobe across
+the midline, and the spleen is high toward the back of the left flank. Iliac
+arteries occupy the front of the pelvis, femoral arteries run down the inner
+thighs, and the cord follows the center of the back. These positions follow the
+target's body as it turns.
 
-- **Centre mass is genuinely worse than the edge of it.** A channel that runs
-  deeper than halfway through the heart or across the cord kills — not by a
-  scripted death, but by damage equal to what the body part had left, so the kill
-  feed, the statistics and other mods see an ordinary hit.
-- **A near miss still counts.** The stretch cavity of a rifle round can reach an
-  organ the bullet itself missed, which raises the damage and can stop a heart or
-  tear a liver loose. A pistol practically never does either — it has no cavity
-  worth the name.
-- **Some wounds cannot be bandaged.** An opened liver, spleen or aorta bleeds
-  internally, and no bandage, tourniquet or hemostatic reaches it. That is a death
-  in tens of seconds rather than instantly, which is where the casualty data puts
-  most of it — the aorta fastest, the spleen over a few minutes.
-- **The femoral artery is where it is.** A round through the inside of the upper
-  thigh, or low through the front of the pelvis, opens the artery and the heavy
-  bleed that follows is arterial; a round through the outside of the thigh does
-  not. This used to be a 40% roll on any heavy bleed from the thigh or the pelvis.
-- **A shot through the lower spine paralyses.** A round across the lumbar spine
-  does not kill — the spinal cord ends above it — but it takes the legs: the target
-  goes down at once and stays down for the rest of the raid, can only crawl, and
-  neither sprints nor jumps. It shows in the health panel as an effect of its own,
-  and nothing in the field lifts it. On for bots, off for you by default (Player
-  Survivability). A paralysed bot lies where he fell and fights from there.
-- **Bleeding is decided by what was cut.** How much of a plane the channel swept
-  and what vessels run where it swept it, instead of a per-cartridge number. A
-  clipped forearm and a crossed torso are no longer the same wound.
-- **Rifle rounds tumble.** A long bullet enters point-first and goes broadside
-  after a stretch of tissue, so it cuts a narrow channel and then a wide one. The
-  same round is therefore a different wound in an arm and in a chest. Buckshot and
-  fully expanded bullets do not tumble, and the model works that out from their
-  shape rather than being told.
-- **Two identical hits are not identical.** Where a bullet turns, what tissue it
-  crossed and exactly where a person's organs sit all vary shot to shot — drawn
-  once per shot, so a wound that passes through two body parts stays one wound.
+- **A center-chest hit can reach something vital.** A channel passing more than
+  halfway through the heart, or crossing the spinal cord, can kill regardless
+  of HP elsewhere. The injury uses ordinary game damage, so the kill feed,
+  statistics and other mods can register it.
+- **The bullet does not have to touch an organ to injure it.** A rifle round's
+  temporary cavity can reach nearby organs, causing extra injury or tearing
+  the heart or liver. That effect weakens with distance from the channel.
+  Pistol rounds produce much smaller cavities and rarely cause these injuries.
+- **Internal wounds can kill after the shooting stops.** Liver, spleen and
+  aorta wounds cause internal bleeding. Bandages and tourniquets cannot stop
+  it, but hemostatic stimulants can. How long the target survives depends on
+  the vessel or organ, blood pressure and clotting; an opened aorta is much
+  faster than a liver wound.
+- **Arterial bleeding depends on the artery being hit.** A channel across the
+  inner upper thigh or the front of the pelvis can cut a femoral or iliac
+  artery and guarantees a heavy arterial bleed. Hitting the outside of the
+  thigh does not trigger it merely because it is a thigh hit.
+- **A lumbar wound can take out the legs.** The target drops and cannot stand,
+  sprint or jump for the rest of the raid. The effect has its own health icon
+  and cannot be treated in the field. Players can crawl slowly; bots stay where
+  they fell and fight. Enabled for bots, disabled for the player by default
+  under Player Survivability. It adds no damage multiplier.
+- **The wound determines blood loss.** Channel size and the vessels crossed
+  decide how fast it bleeds. A clipped forearm and a deep torso wound have
+  different consequences even when made by the same round.
+- **Rifle bullets can yaw inside the body.** A long bullet may enter point-first
+  and turn broadside deeper in tissue, widening its channel. An arm may not
+  provide enough depth for that to happen; a chest can. Buckshot and fully
+  expanded bullets do not tumble in the model.
+- **The same ammunition can make different wounds.** The onset of yaw, tissue
+  properties and small variations in organ position are sampled per shot.
+  Those choices stay consistent as the bullet passes through multiple parts.
 
-*What this is based on:* the Abbreviated Injury Scale and the way Injury Severity
-Score squares it — ordinal severities, so two moderate wounds must stay lighter
-than one severe. Which injuries are unsurvivable comes from a combat autopsy
-series of 4,596 deaths, which also measured the split between deaths at the
-moment of wounding and deaths over the following minutes, and where on the body
-the fatal bleeding came from. The cavity radius is anchored on published gelatin
-profiles, and bullet length — which is what the channel widens to once the bullet
-turns — is taken from a published drawing wherever somebody has measured one and
-otherwise derived from mass and calibre, an inference that reproduces the measured
-lengths of 7.62×51 M80 and 5.56×45 M855 to a tenth of a millimetre.
+*What this is based on:* AIS injury severity and the ISS scoring method inform
+how injuries combine. A combat autopsy series of 4,596 deaths informs which
+injuries are fatal, how quickly casualties die and where fatal bleeding starts.
+Temporary-cavity dimensions use published gelatin profiles. Bullet length comes
+from measured drawings where available, otherwise from mass and caliber; the
+estimate reproduces measured 7.62×51 M80 and 5.56×45 M855 lengths to a tenth of
+a millimeter. Geometry, formulas and limits are documented in
+[the physical model](docs/MODEL.md).
 
 ## Armor: a physical barrier, not a dice roll
 
@@ -565,176 +559,136 @@ grenade's blast reflects how much explosive it really carries.
 
 ## Blood and trauma system
 
-**Vanilla:** a bleed is a damage-over-time tick that chews on limb HP and
-eventually times out on its own.
+**Vanilla:** bleeding repeatedly removes limb HP and eventually expires.
 
-**PLATE:** bleeding is not damage. It is blood leaving your body, tracked as its
-own resource, and it kills you on its own terms.
+**PLATE:** bleeding drains a separate blood reserve. You can die from blood
+loss while your body-part HP still looks healthy. Bots use the same system.
 
-- **Nobody drops on the spot unless the brain, the cord or the heart was hit
-  (optional, off by default).** With *Damage lag* on, a hit lands at once — the
-  wound, the bleeding, the pain, the flinch — but the health it costs is taken a
-  moment later: a random share of up to 5 seconds for a pistol round, shrinking to a
-  fraction of a second for a heavy rifle. A shot through the brain, the cord, the
-  heart or any other organ lands at once. Separate switches for PMCs, Scavs and you.
-- **Bleedings no longer reduce HP at all.** They drain blood volume instead.
-  You can be at full health on every limb and still be dying, because the number
-  that matters is how much blood is left. Cumulative loss walks through the real
-  stages of hypovolemia: racing pulse, tremor and tunnel vision, then no sprint
-  and no jumping, then collapse, then death.
-- **Pressure is the second number.** What a wound loses depends on the pressure
-  behind it, and the pressure is what the circulation can hold with the blood that
-  is left. Reflexes squeeze the vessels to keep it up, so for the first fifth or so
-  of the volume it barely moves while the heart's output already falls; past a
-  third it drops fast, and a pressure that stays below about 30 mmHg for 10 seconds
-  is death — around 38% lost for every wound, sooner the faster the bleed. A slow
-  bleed you never closed kills differently: the tissues run up an oxygen debt that
-  no transfusion pays back within the raid. The HUD shows the pressure under the
-  volume, in percent of the resting one, in the warning colour under the shock
-  line; the Health tab's blood-pressure gauge is the same figure. For scale, an
-  opened aorta kills in about a minute, a femoral artery in about two and a quarter,
-  a liver wound in about an hour.
-- **Every hole in you bleeds** — as it does in life. Any projectile that opens
-  the body opens a bleed; how bad it is follows from the wound channel it cut.
-  The wide, ragged wounds bleed the worst.
-- **A heavy bleed does not stop by itself while the pressure holds.** There is no
-  timer quietly saving you. A light bleed oozes out in two to eight minutes — longer
-  the worse the hit that opened it, never more than about 120 ml. A cut vessel or a
-  torn organ clots only once the pressure has fallen low, over about three minutes,
-  and a transfusion that brings the pressure back up tears the clot off again. Deep
-  in shock the blood stops clotting properly: a clot takes twice as long and leaks
-  twice as much.
-- **Everyone lives under this rule.** Bots bleed exactly the way you do, from
-  the same wounds, on the same clock. If two people meet, trade fire, and both
-  break contact — both of them quietly bleeding out over the next minute is a
-  perfectly normal outcome. Winning the gunfight and losing the raid is a thing
-  that happens now, to you and to them.
-- **Pack for it.** Dressings, tourniquets and hemostatics are the only thing that
-  closes a bleed, painkillers take the edge off what wounds and fractures do to your
-  hands, and a blood transfusion kit (sold by Therapist, craftable at the med
-  station) and Perfotoran are the only ways to put volume back in during a raid. Going in light
-  on medical is now a real decision, not a slot you skipped.
-- **A heavy blow to the torso knocks the wind out — armour or not.** Vanilla has
-  no such notion: a plate either holds or it does not, and either way you keep
-  sprinting. Under PLATE the energy that reaches the torso — behind-armour energy
-  on a blocked hit, the stretch cavity's deposit on a penetrating one — drains
-  leg and arm stamina in proportion and holds their recovery for up to ten
-  seconds. A blocked 12ga slug empties the bar outright; a spent bullet dying in
-  the back of your vest does nothing; a volley of buckshot counts as the one blow
-  it is. Real thoracic-impact research is where the thresholds come from, and
-  every one of them is a config knob, switchable per side with your own half in
-  the survivability section. What a winded bot does about it — ducks into cover,
-  or after a full-severity blow falls back dazed and fires blind around where the
-  shooter stood — is part of the bots' behaviour (below).
-- A destroyed abdomen bleeds into the belly, behind-armor trauma to the torso or
-  head bleeds into a cavity, and nearby explosions can add blast barotrauma —
-  no dressing or tourniquet reaches any of those three. A hemostatic stimulant does:
-  Zagustin, AHF1-M and Perfotoran stop internal bleeding as they stop the external
-  kind, and while one acts no new bleed opens, inside or out. A destroyed limb bleeds
-  hard but out in the open, so a tourniquet or a hemostatic still answers it.
-- **Perfotoran puts blood back.** It is modelled on Perftoran, a blood substitute as
-  well as a hemostatic, so one dose also restores 400 ml of volume, as a blood pack
-  does.
-- **Where the rest of a hit goes is a setting** (`Damage overflow`, section 3,
-  applies to bots too; vanilla by default). Vanilla spreads whatever a hit leaves
-  past a destroyed arm, leg or stomach over every surviving part, head included.
-  That is how shot-off legs kill — and how a stomach that is already destroyed passes
-  every later hit on to the whole body, so a bot shot nine times in the belly can die
-  of a head nobody touched. Six choices: the game's spread as it is; the same spread
-  with your own share per source (three sliders — arms, legs, stomach — starting at
-  the game's own 49, 70 and 105%); only into the part the source is attached to (an
-  arm or the stomach into the thorax, a leg into the stomach — and once the stomach
-  is gone, a leg's damage stops there); the same, but with a leg's damage carried on
-  through a gone stomach to the thorax at both shares; only from the stomach into the
-  thorax; or none.
-  In every mode the part itself takes its damage, blacks out, bleeds and cripples.
-  The abdomen already kills in the model's own ways — an organ hit, a wound that
-  reaches the chest, the internal bleed of a destroyed stomach — so the spread is a
-  second route on top of them, and turning it off is not a free pass.
-- Blood carries over between raids and regenerates slowly out of raid — walking
-  out of one fight half-empty is a problem you take with you into the next one.
+- **Pressure matters as well as volume.** The body compensates for roughly the
+  first fifth of blood lost, keeping pressure up even as cardiac output falls.
+  After about a third is lost, pressure drops rapidly. With default settings,
+  pressure below about 30 mmHg for 10 seconds is fatal, usually around 38% of
+  blood lost; a faster bleed can reach collapse sooner. Prolonged poor
+  circulation also builds an oxygen debt that a transfusion cannot clear during
+  the raid. The HUD and the Health tab show pressure as a percentage of its
+  resting value, with a warning color below the shock threshold. In the model,
+  an opened aorta can kill in about a minute, a femoral artery in about two and
+  a quarter minutes, and a liver wound in about an hour.
+- **Bleeding follows the wound.** Wider channels and damaged vessels lose more
+  blood. Wounds below the minimum damage threshold do not open a bleed. Blood
+  loss first reduces stamina recovery, then causes tremor and visual effects,
+  prevents sprinting and jumping, and can end in collapse and death.
+- **Light bleeds can stop; heavy ones need attention.** A light bleed fades in
+  two to eight minutes, depending on the wound, losing at most about 120 ml.
+  Heavy and internal bleeds can clot once pressure is low enough, taking about
+  three minutes. Raising pressure with a transfusion can reopen them. In deep
+  shock, clots take twice as long to form and leak twice as much. Do not mistake
+  a slowing bleed for a recovery.
+- **Bring something to stop the blood and something to replace it.** Dressings,
+  tourniquets and hemostatics treat external bleeding. Painkillers help with
+  symptoms but replace no blood. Blood Transfusion Kits, sold by Therapist and
+  craftable at the Hideout Medstation, restore volume during a raid. Perfotoran
+  also restores 400 ml. Blood volume persists between raids and recovers slowly
+  outside them.
+- **Internal bleeding needs a stimulant.** A destroyed abdomen, blunt trauma to
+  the torso or head, and blast barotrauma can cause bleeding that a bandage or
+  tourniquet cannot reach. Zagustin, AHF1-M and Perfotoran stop internal and
+  external bleeding and prevent new bleeds while active. A destroyed limb bleeds
+  externally and can still be treated with a tourniquet or hemostatic.
+- **A hard torso hit can knock the wind out of you.** Energy transferred through
+  armor, or deposited by a penetrating bullet's stretch cavity, drains arm and
+  leg stamina and delays recovery for up to ten seconds. A stopped 12ga slug can
+  empty the bar; a spent bullet hitting the back panel on its way out does not.
+  Pellets from one buckshot shell count as one impact. Thresholds are configurable,
+  with separate switches for the player and bots. Bots can duck, take cover or
+  become dazed in response; see [bot behavior](#bots-they-value-their-life).
+- **HP loss can be delayed if you enable it.** *Damage lag* is off by default,
+  separately for PMCs, Scavs and the player. With it on, wounds, bleeding, pain
+  and flinching happen immediately, but HP loss follows after a random delay:
+  up to about 5 seconds for a pistol round, falling to a fraction of a second
+  for a heavy rifle. Hits reaching an organ always apply HP loss immediately.
 
-*What this is based on:* the blood pressure model follows **ATLS** — Advanced
-Trauma Life Support, the American College of Surgeons' trauma protocol taught to
-emergency clinicians. Its four classes of hemorrhagic shock are the skeleton of
-the whole system: the thresholds where the tiers switch are the ATLS blood-loss
-classes, and the symptoms attached to each tier are the ones the protocol lists
-for that class — racing pulse and anxiety first, then falling pressure with
-confusion and collapsing motor control, then the pre-coma state, then circulatory
-arrest. Total circulating volume is 70 ml per kilogram of an 85.5 kg body (the
-mean of the US Army's 2012 anthropometric survey), just under six liters. The
-pressure follows Guyton's circulation: only the stressed share of the volume
-(about 30% at rest) drives the heart's output, the reflexes recruit the rest within
-about 30 seconds, and the wound flows in proportion to the pressure. Vessel rates
-are anchored on measurements — a 6 mm femoral puncture in swine bleeding 15.4 ml/kg
-in 45 seconds sets how much more an opened artery carries than at rest — and the
-clotting thresholds on the swine aortotomy series where bleeding held at about
-40 mmHg survived and resuscitation to 80 mmHg killed. The lethal oxygen debt is the
-LD50 measured in three species. This is what makes a tourniquet applied late still
-worth applying.
+`Damage overflow` in F12 section 3 controls excess damage from destroyed arms,
+legs and the stomach. It applies to bots too and defaults to vanilla behavior.
+These are the six choices:
+
+| Mode | Where excess damage goes |
+|---|---|
+| Vanilla spread | Across surviving body parts, including the head |
+| Custom spread | The same distribution, with adjustable arm, leg and stomach shares; defaults are 49, 70 and 105% |
+| Connected part only | Arm or stomach into chest; leg into stomach, stopping there if the stomach is destroyed |
+| Connected parts with leg carry-through | The same routes, but leg damage continues through a destroyed stomach to the chest, using both transfer shares |
+| Stomach to chest only | Only excess stomach damage is transferred |
+| No transfer | Excess damage is discarded |
+
+The hit part still takes damage, can be destroyed and can bleed or fracture.
+Disabling overflow does not prevent an abdominal wound from killing through an
+organ hit, a channel reaching the chest or internal bleeding.
+
+*What this is based on:* ATLS hemorrhagic-shock classes provide the blood-loss
+stages and their symptoms. Default blood volume is 70 ml/kg for an 85.5 kg body,
+just under six liters; body mass comes from the 2012 U.S. Army anthropometric
+survey. Pressure follows a reduced Guyton circulation model: about 30% of resting
+volume drives venous return, and reflexes recruit the reserve over roughly
+30 seconds. Bleeding rates are anchored to measured injuries, including a 6 mm
+femoral puncture in swine that lost 15.4 ml/kg in 45 seconds. Clotting thresholds
+use aortotomy studies comparing pressure around 40 mmHg with resuscitation to
+80 mmHg. The oxygen-debt threshold uses published LD50 measurements in three
+species. Formulas, sources and limits are in
+[blood and trauma](docs/MODEL.md#blood-and-trauma).
 
 ## Bots: they value their life
 
-**Vanilla:** a bot treats itself only with a medkit — the tourniquet and bandages
-in its pockets are loot — and drops the treatment the moment anything hits it. It
-has no idea it is bleeding out, never fires at a shooter it cannot see, and a scav
-never leaves the map. SAIN sees a bot's health only as hit points.
+**Vanilla:** bots rely on medkits, can interrupt treatment as soon as they are
+hit and do not account for P.L.A.T.E.'s separate blood reserve. A bandage or
+tourniquet in their pockets can go unused while they bleed out.
 
-**PLATE:** each PMC, scav, marksman, raider and rogue gets one more layer in its
-head that reads what the blood system knows about it — how fast it is bleeding,
-how long it has, whether anything in its pockets can stop it, whether its legs
-still carry it — and acts on it. Bosses, their guards and cultists keep their own
-scripts. Works with the game's AI and under SAIN alike. Every scenario has its own
-switch in section 9, and the whole module one in section 1.
+**PLATE:** PMCs, Scavs, marksmen, raiders and rogues consider their blood loss,
+remaining time, medicine and ability to move when deciding what to do. Bosses,
+guards and cultists keep their own behavior. The module works with vanilla AI
+and SAIN. `Bot behaviour` is on by default in F12 section 1; individual scenarios
+have switches in section 9.
 
-- **It understands, then acts.** A wound is noticed a few seconds after it happens,
-  and at once when the blood loss takes it a stage down.
-- **It stops the bleeding with what it carries.** A tourniquet for an artery, a
-  bandage for a light bleed, a splint for a broken leg, a medkit for health — the
-  right item for the wound, not only medkits. With time to spare it runs to cover
-  away from the threat and treats the wound there; with a minute or less, or no legs
-  to run on, it lies down where it is and treats it lying. A graze no longer makes it
-  drop the tourniquet halfway.
-- **A hemostatic goes in first when time is short** — two seconds, wherever it
-  stands — and always for a bleed inside, which nothing else reaches.
-- **With nothing to stop it, it leaves.** A bot bleeding out with no cure heads for
-  the nearest exit it can reach in time and leaves the raid there. Shot at on the
-  way, it stops to shoot back for a few seconds and runs on.
-- **With nowhere to go, it makes a stand.** No cure, no exit in reach, a minute
-  left or legs gone: it goes down, calls for help and fights from the ground. Very
-  rarely, with a grenade and you close by, it pulls the pin and keeps the grenade.
-- **Winded, it ducks.** A heavy blow to the torso puts it in a crouch and out of
-  the line of fire; a crushing one, with no cover near, onto the ground; a
-  full-severity one dazes it — it falls back and fires blind around where the
-  shooter stood.
-- **On a broken leg it holds,** from cover, shooting what it sees, and splints the
-  leg when it can — instead of rushing you on one foot.
-- **Shot at from nowhere, it takes cover and fires back** at where the shots came
-  from. Shot at with no idea from where at all — a sniper — it goes flat at once and
-  crawls to cover without standing up.
-- **Comrades look after each other.** A bot bleeding with nothing to stop it waits on
-  the ground while a comrade carrying a tourniquet, a bandage or a hemostatic comes
-  over and treats him with it — the comrade's own item, spent from his pocket, taking
-  the time it takes. A wounded bot in cover asks its group for cover fire.
-- **Bots are afraid.** Hits, bullets past them, comrades killed and their own blood
-  loss raise a running fear that quiet lets fade — faster to rise in a scav than in a
-  PMC, and under SAIN by personality. Afraid, a bot holds from cover instead of going
-  after you; very afraid, it falls back well away from you and stays back until it
-  calms down; past its limit, it goes flat for a few seconds. Outnumbered, it starts
-  afraid. A comrade killed beside it is a spot it gets away from.
-- **A plate that held can still knock a bot down** — tactically: a heavy blow on the
-  armour makes it duck into cover as a winded bot does.
-- **A grenade held ready falls live.** Whoever dies with a grenade in the throw —
-  pin out, lever held — drops it with the fuse running. The game made it vanish.
-  You too. Toggleable (section 2).
+- **Treatment takes priority when it has to.** Bots notice a wound after a short
+  delay and react immediately when blood loss reaches a worse shock stage. They
+  choose a tourniquet, bandage, splint or medkit for the injury. With time to
+  spare, they move to cover away from the threat. With a minute or less left,
+  or no usable legs, they lie down and treat on the spot. A minor hit does not
+  interrupt treatment.
+- **A quick injection can buy time.** If a bot carries a hemostatic stimulant,
+  it uses it first when time is short or when the bleed is internal. The
+  injection takes two seconds and does not require reaching cover.
+- **No medicine? Try to get out.** A bleeding bot heads for the nearest exit
+  it can reach in time. If attacked on the way, it briefly returns fire and
+  keeps moving. If it cannot escape or treat itself, it lies down, calls for
+  help and fights. Very rarely, with an enemy close by and a grenade available,
+  it pulls the pin and holds on to it.
+- **A torso hit can force a bot down.** A winded bot ducks into cover; a severe
+  hit with no cover nearby can make it go prone. A full-severity impact can
+  daze it, making it fall back and fire toward the shooter's last known area.
+  A stopped round can cause this response too. With a broken leg, a bot holds
+  cover and shoots from there, using a splint when possible.
+- **An unseen shooter can still draw return fire.** Bots take cover and shoot
+  toward incoming fire even without seeing the attacker. If they cannot locate
+  a sniper at all, they go prone and crawl toward cover.
+- **Squadmates can help.** A bot without medicine can wait on the ground while
+  a squadmate comes over with a bandage, tourniquet or hemostatic. Treatment
+  takes time and consumes the helper's actual item. A wounded bot treating
+  behind cover can also ask the group for covering fire.
+- **Pressure can make bots retreat or panic.** Hits, near misses, blood loss,
+  dead squadmates and being outnumbered build fear; quiet lets it subside.
+  Scavs become afraid faster than PMCs, and SAIN personalities affect the
+  response. A frightened bot holds cover, a more frightened one retreats until
+  it calms down, and one past its limit goes prone for a few seconds. Bots also
+  move away from a squadmate who has just been killed.
+- **A grenade ready to throw drops live on death.** This applies to bots and
+  the player. `Armed grenade drops on death` is a separate switch in section 2,
+  on by default. Check the hand before you rush the body.
 
-*What this is based on:* the time a bleeding body has is the blood system's own
-arithmetic — the volume above the death threshold over the rate it is actually
-losing — read pessimistically, so a bot fears early rather than late. The
-thresholds are where a decision changes: the seconds a tourniquet takes against
-the two of an injection, the minute a man with an arterial bleed has to do one
-thing. The medicine is chosen by what each item treats in the game's own data,
-never by its name, so items added by other mods are understood too.
+*How decisions are made:* the bot estimates its remaining time from blood
+volume and current loss rate, erring on the cautious side. It compares that
+with treatment time and travel to cover or an exit. Medicines are chosen from
+what their game data says they treat, so items from other mods can be used too.
 
 ## Quality of life
 
@@ -761,22 +715,18 @@ never by its name, so items added by other mods are understood too.
   but scavs should not bleed out in the woods" is two sliders. Fine-tuning —
   material profiles, model constants — lives in the config files next to the
   mod, server side and client side.
-- **Each half of the mod is a switch.** Ballistics, the blood system, obstacle
-  physics and the debug overlay turn on and off independently in F12, and off means
-  vanilla for that half rather than a softened version of it.
-- **The mod writes no logs unless you ask.** Turn on `Log events to file` (F12,
-  section 6) and an event journal records every hit with its full physical
-  breakdown — who fired, from what weapon, into whom, and what the round did on the
-  way. It is written to two files, not one: `events.log` takes everything unfiltered, because that is what
-  a bug report is built out of and it is the version you cannot reconstruct
-  afterwards, and `events-player.log` takes only what your own shots produced,
-  because finding your three doorways in four thousand lines of other people's
-  firefights is not reading. The names in them are the templates' internal ones,
-  because the display fields BSG leaves on cloned items lie wholesale: by those,
-  every .50 AE round "is" a 9x19 PSO and the Desert Eagle "is" an M1911. Switch it
-  on, reproduce the problem and attach the journal to the bug report. `Verbose
-  logging` adds the informational lines to the BepInEx log; without it the mod logs
-  only failures.
+- **Enable the modules you want in F12.** Ballistics, blood, bot behavior,
+  obstacle physics and the debug overlay have independent switches. Disabling
+  a gameplay module restores vanilla behavior for that system.
+- **Combat logging is off by default.** Enable `Log events to file` in F12
+  section 6 before reproducing a problem. `events.log` records all combat events,
+  including the shooter, weapon, target and physical calculation;
+  `events-player.log` contains only events from your shots. Item names use
+  internal template identifiers because display fields on cloned items can be
+  misleading. Attach the relevant journal to your bug report. `Verbose logging`
+  adds informational messages to the BepInEx log; errors and warnings are
+  recorded without it.
+
 - **Obstacle traffic has a file of its own** (`events-obstacles-hits.log`, off by
   default), because a firefight in the open generates a wall hit for every round
   that misses and it used to be the bulk of the journal. Two modes: one line per
@@ -790,60 +740,56 @@ never by its name, so items added by other mods are understood too.
   colour: through, stopped, or bounced. Markers on a body hang off the bone, so
   they follow the target and stay put where he falls, which is the whole point of
   walking up afterwards to see where you hit him.
-- **A body you search can show you how it died** (`Corpse health tab`, off by
-  default). Next to LOOT sits a HEALTH tab with the bot's own health screen as it
-  was at death: silhouette, HP, effects, and the hit icons the game otherwise only
-  draws for you after a raid. Hovering an icon lists the shots that hit that part, in
-  your game's language, one row per shot: the bullet, its continuation through the part
-  and its fragments are one row with the health they cost together, under the name of
-  what did it — the cartridge, the weapon of a blow (a sledgehammer, a bayonet), a fall. The short view
-  gives that health, coloured by what cost it — red when a critical organ was struck
-  (the organ is named at the end of the row), orange for a wound channel, yellow for a
-  blow with no channel (behind armour that held, a blast, a fall), green for nothing —
-  with a plus when part of it spilled into other parts; whether the armour held (■) or
-  was pierced (□) and the durability it lost, and only a wound channel counts as
-  pierced; the debuffs the shot left, drawn with effect icons and named in a legend on
-  the health screen (the LEGEND checkbox under DETAILS, `Ledger legend`) — heavy, light and internal bleeding, a
-  fracture, being winded, a contusion, tremor, pain, the part destroyed; and the game's lethal-wound icon leading
-  the killing shot's row; the health and armour columns are headed in both views. What
-  spilled into a part from a hit elsewhere (the game's damage overflow, a stomach wound
-  blacking out the chest) is a row of that part marked ←. Two or more alike rows that
-  did nothing — the rest of a burst into an arm already shot away, a plate stopping round
-  after round — fold into one row with how many and what they added up to. The detailed
-  view adds what was dealt as wound and as behind-armour trauma, which pieces of armour
-  the shot met — F/B/L/R for the plates, the same in lower case for the built-in packs,
-  a short word for a collar, a groin guard or a helmet's parts — and the round's energy
-  on arrival, before the armour took its share. A bullet carrying on inside a part it already
-  wounded, or a plate pierced with nothing behind it, leaves no empty row. A body keeps
-  every hit that changed it, however long the fight: only rounds that changed nothing (into
-  a limb already shot away, into a plate that held) are thinned past a cap. Hold
-  Shift over an icon for the other view; `Ledger details` (or the DETAILS checkbox in the
-  screen's top-left corner) picks which one opens. Being winded — the game's stamina-to-nothing effect, which the
-  mod puts on after a hard blow behind armour or heavy blood loss — shows in the health
-  panel with an icon and a name; it used to be a blank icon labelled
-  "StaminaZeroEffect". The blood he had left sits in the
-  screen's own blood-pressure gauge, the one your Health tab uses; hovering it lists
-  every body part that bled — how fast it is losing blood, how long it has bled, how much
-  went out of the body and how much into it. Hovering the overall health shows the hit
-  totals and what killed him — the part, the round, what it cost and the organ, or the
-  volume he bled out at. Nothing is drawn over the screen itself. A gut wound that kills
-  by reaching the chest is that shot's row on the chest.
-  Bodies the map places from the start were never anyone and get no tab. Medicine
-  dropped on a corpse's limbs stays in your bag.
-  - The same ledger extends your own Health tab in raid: hit icons with the numbers
-    and the blood tooltip, live. Blood lost is a history, not a wound list — a
-    tourniquet stops a part bleeding and never takes back what it lost. After the raid
-    your health on the result screens carries the same: the hits of the raid with their
-    tooltips, the blood and the totals, and the mod's statuses you ended it with.
-  - After the raid, the kill list opens your kills the same way: the list moves aside
-    and a panel beside it shows the selected victim's health as it was at death — the
-    game's own after-raid health preview, with the same hit icons and tooltips, the
-    blood and the totals — so a body you never got to search can still be read. The
-    first victim opens with the screen; rows light up under the pointer and stay lit
-    when chosen, as the game's lists do. Kept until your next raid starts.
-  - It is a record, nothing more: no hit, bleed or effect changes because it is on.
-    A hit that cost no health at all (a stop with no blunt injury) is in the totals but
-    gets no icon, because the game only draws icons on parts that have lost something.
+- **Find out what killed a body you search.** Enable `Corpse health tab` in F12
+  to add HEALTH beside LOOT. It is off by default. The tab shows the victim's
+  silhouette, HP, effects and hit history at death. Hits before you enabled the
+  setting are not recorded. Bodies placed on the map from the start have no
+  history and get no tab. Dropping medicine onto a corpse does not consume it.
+
+  Hover over a hit icon to see a row for each shot in your game's language.
+  The bullet, its continuation and its fragments share one row, as do pellets
+  from one shotgun shell. Melee attacks and falls use their own names. The short
+  view shows HP lost, damage transferred to other parts, armor outcome and wear,
+  organs hit and effects caused. Color explains the injury: red for a direct
+  organ hit, orange for a wound channel or an organ reached only by stretch,
+  yellow for blunt injury without a channel, and green for no HP lost. Healing
+  from medkits, stimulants and surgery also appears in green, on its own row.
+
+  A plus marks damage transferred to other parts; an incoming transfer has a
+  row marked ← on the receiving part. Armor that held is marked ■, penetration
+  is marked □, and only a wound channel counts as penetration. The killing hit
+  gets the game's lethal-wound icon. Effects have icons for heavy, light and
+  internal bleeding, fracture, being winded, contusion, tremor, pain and a
+  destroyed part. The LEGEND checkbox (`Ledger legend`) explains them.
+
+  The detailed view adds wound and blunt damage, individual armor pieces and
+  impact energy before armor. F/B/L/R identify plates; lowercase letters identify
+  built-in panels. Other armor parts use short names. Hold Shift over an icon
+  to switch views temporarily; `Ledger details` or DETAILS chooses the default.
+  Both views label the health and armor columns.
+
+  Repeated hits that change nothing beyond renewing pain are grouped with a
+  count and total. Continuing through an already wounded part or piercing an
+  empty plate adds no duplicate row. `Corpse ledger: max hits per victim`
+  defaults to 64, but hits that changed the victim's condition are always kept;
+  only uneventful hits are thinned after the cap. Fully healed parts keep their
+  history. A zero-HP hit remains in the totals even when it has no icon.
+
+  Hover over the blood-pressure gauge for each part's bleeding rate, duration,
+  external blood loss and internal blood loss. Stopping a bleed leaves the
+  amount already lost in the history. Hover over total health for hit totals
+  and the cause of death: the part, round, damage and organ, or blood volume at
+  death. A stomach wound that kills through the chest is listed on the chest.
+  Being winded has a proper icon and name in the health panel.
+
+  The same record appears on your own Health tab during the raid and on your
+  health screens afterward, including the mod's effects at the end of the raid.
+  With `Corpse health tab` on, the after-raid kill list also shows the selected
+  victim's health in a panel beside it, even if you never searched the body.
+  The first victim opens automatically; hovering highlights a row, and the
+  selection stays highlighted. Records last until your next raid starts.
+  These screens only display the record; they do not affect damage or treatment.
+
 - **Two field aids sit in the debug section for anyone auditing the model**
   (both off, both neutral at their defaults): a ghost mode where bots neither see
   nor hear you and groups already hunting you forget you within a couple of seconds,
@@ -876,216 +822,187 @@ cartridges as `ChargeG`. PLATE itself does not use either.
 
 ### 1.6.0
 
-Bots that act on their own wounds, a circulation that bleeds by pressure, organs
-placed by anatomy, and a health screen for every body you search or kill.
+Wounded bots now try to save themselves, and you can inspect what killed them
+in raid or afterward. Blood pressure, clotting and the organs a bullet actually
+reaches play a bigger part in whether either of you makes it out.
 
-#### Bots
+#### Wounded bots
 
-- **Bots value their life** (new module, `Bot behaviour`, section 1; scenarios in the
-  new section 9). PMCs, scavs, marksmen, raiders and rogues act on their own wounds:
-  inject a hemostatic, hide and treat, lie down and treat, run for an exit, make a
-  last stand; they duck when winded, hold on a broken leg and fire back at a shooter
-  they cannot see. They treat with the item that fits the wound — tourniquet,
-  bandage, splint, medkit, hemostatic — and a graze no longer cancels a treatment.
-  A comrade treats a bleeding comrade with his own item; bots carry a running fear
-  (hits, near misses, fallen comrades, odds) that makes them cautious, fall back or
-  panic; they go flat and crawl under a sniper and get away from a comrade just killed.
-  Works under SAIN. See "Bots: they value their life".
-- **The winded disorientation became the bots' Dazed scenario** and is now on by
-  default with the module. Its numbers carry over from the old keys.
-- **A grenade held ready falls live when its holder dies** (`Armed grenade drops on
-  death`, section 2, on). The game made it vanish.
+- **Bots use the medicine in their pockets.** PMCs, Scavs, marksmen, raiders and
+  rogues choose a tourniquet, bandage, splint, medkit or hemostatic stimulant to
+  match the injury. They move to cover to treat themselves, or lie down and treat
+  on the spot if time or their legs will not allow it. A minor hit does not make
+  them abandon treatment halfway through.
+- **A bleeding bot may try to extract.** With no medicine, it heads for an exit
+  it can reach before bleeding out. If escape is impossible, it calls for help
+  and fights from the ground. Squadmates can come over and treat it, spending
+  their own supplies, and a wounded bot in cover can ask for covering fire.
+- **Injuries change how bots fight.** They duck when winded, hold cover on a
+  broken leg and return fire toward an unseen shooter. Under sniper fire from
+  an unknown direction, they go prone and crawl to cover. Hits, near misses,
+  dead squadmates and being outnumbered can make them hold back, retreat or panic.
+  They also move away from a squadmate who has just been killed.
+- **Works with vanilla AI and SAIN.** Bosses, guards and cultists keep their own
+  behavior. `Bot behaviour` is on by default in F12 section 1, with individual
+  scenario switches in section 9. The `Dazed` response to a severe torso impact
+  is also on by default; its tuning values carry over from the old disorientation
+  settings. See [the bot behavior section](#bots-they-value-their-life) for details.
+- **A live grenade stays live.** Kill someone holding a grenade ready to throw
+  and it drops with the fuse running. This applies to the player too.
+  `Armed grenade drops on death` is on by default in section 2.
 
-#### Blood
+#### Blood loss and treatment
 
-- **Blood flows by pressure.** The circulation is modelled after Guyton: only the
-  stressed share of the volume drives the heart's output, the reflexes squeeze the
-  vessels to hold the pressure, and a wound bleeds in proportion to it. Death comes
-  when the pressure stays below about 30 mmHg for 10 seconds — around 38% of the
-  volume lost — or, for a slow bleed left open, when the oxygen debt reaches its
-  lethal level; *Death threshold* (half the volume) stays as the backstop. The HUD
-  shows the pressure under the volume. See "Blood and trauma system" for the
-  numbers.
-- **Bleeds stop the way bleeds stop.** A light bleed oozes out in two to eight
-  minutes, by the damage of the hit that opened it, and the game's effect is taken
-  off. A heavy bleed, an opened vessel or a torn organ clots only once the pressure
-  has fallen low, a transfusion that raises it tears the clot off, and deep shock
-  slows clotting.
-- **Vessel rates are measured, not guessed.** An opened artery bleeds its resting
-  flow times *Open vessel flow gain* (3.5): the femoral about 23 ml/s, a destroyed
-  abdomen 40, the liver 3, an opened aorta or heart the whole cardiac output. Rates
-  you had changed keep your values.
-- **The blood volume follows the body.** *Blood volume max, ml* is retired: the
-  volume is *Body mass, kg* (85.5) times *Blood per kg, ml* (70), just under six
-  litres, and the same body mass scales blunt trauma and the oxygen debt. A
-  changed *Cardiac output cap* carries across to *Cardiac output at rest*, a changed
-  BABT body mass to *Body mass*.
-- **The HUD writes the volume in litres** to the hundredth, as the Health tab does
-  ("4.50/5.99 L"). The *Units* setting is moved to litres once; millilitres remain a
-  choice.
-- **Hemostatic stimulants stop internal bleeding.** Zagustin, AHF1-M and Perfotoran
-  close the internal bleeds as they close the external ones, and while they act no
-  new one opens. **Perfotoran also restores 400 ml of blood volume.**
-- **Internal bleeding shows on its body part.** It used to cost blood with nothing in
-  the health panel to say so; the part now carries an internal-bleeding effect with
-  its own icon, one per part, for as long as the bleeding lasts — the rest of the raid.
-- **Being winded shows in the health panel** with an icon and a name; it used to be a
-  blank icon labelled "StaminaZeroEffect".
+- **Normal pressure does not mean you have enough blood.** The circulation model
+  compensates for early blood loss, then pressure drops sharply as the reserve
+  runs out. Wounds bleed in proportion to that pressure. At default settings,
+  pressure below about 30 mmHg for 10 seconds is fatal, usually around 38% of
+  volume lost. Prolonged poor circulation can also cause a fatal oxygen debt.
+  The HUD shows pressure below blood volume; *Death threshold* at half the
+  volume remains a final limit.
+- **Light bleeds can stop on their own.** They fade over two to eight minutes,
+  depending on the original wound, and the bleeding effect disappears. Heavy
+  and internal bleeds can clot only at low pressure. Deep shock slows clotting,
+  and a transfusion that raises pressure can reopen a clotted wound.
+- **Bleeding rates use measured injury data.** *Open vessel flow gain* defaults
+  to 3.5 times resting vessel flow: about 23 ml/s for a femoral artery, 40 ml/s
+  for a destroyed abdomen and 3 ml/s for a liver wound. An opened aorta or heart
+  can bleed at the full cardiac output. Your custom bleeding rates are preserved.
+- **Hemostatic stimulants work on internal bleeding.** Zagustin, AHF1-M and
+  Perfotoran stop both internal and external bleeds and prevent new ones while
+  active. Perfotoran also restores 400 ml of blood.
+- **Internal bleeding and being winded have visible effects.** Each body part
+  with internal bleeding gets its own icon for as long as the bleed remains
+  active. Being winded has a proper icon and name in place of the blank
+  `StaminaZeroEffect` entry.
 
 #### Anatomy and wounds
 
-- **Hitbox anatomy.** What each of the game's hitboxes stands for is now written
-  down (docs/MODEL.md, "Hitbox anatomy") and the model follows it. Armour-plate
-  colliders are armour only: a hit on a plate is measured from where the round
-  enters flesh behind it, the gap between plate and body is not tissue, and the
-  wound lands in the part whose flesh was actually crossed (the back plate hangs
-  over the pelvis). The thin boxes on the back and the abdomen are the skin of
-  their volume, not bodies of their own: a round that crosses from one box of a
-  part into the next is one wound, not two — including the box of a back plate
-  whose flesh along the shot is the part just crossed. Before this, a round under
-  the lower edge of a chest plate was charged a 450 mm *chest* chord with no
-  chest tissue on the line, and a round through the pelvis was wounded twice. A
-  panel such a round meets from inside, on its way out, still wears, and bruises
-  nothing: it is pushed away from the body, not into it (a rifle round leaving
-  the pelvis into the back panel used to be read as a lethal blow to the
-  abdomen).
-- **One wound per crossing of a body part, exits included.** A bullet that left one
-  hitbox of a part through its back face and went into another hitbox of the same part
-  (out of an abdomen half and into the pelvis behind it) was wounded into that part
-  again, though its first wound already ran to the part's far side.
-- **Organs are the body's, not the collider's.** The channel is tested against
-  every zone of the body from the flesh entry: a round through the orbit against
-  the brain, through the front of the neck against the cord at the back, through
-  a plate against the liver behind it. The liver sits in the right abdomen
-  (upper two thirds of `RightSideChestDown`); the spinal cord is a central strip
-  of 15% of the back skins' width, crossed only when the channel runs at least a
-  third of its thickness inside it (*Organ: spine strip crossing share*), so a round
-  that clips its corner does not sever the cord; the lumbar spine (`PelvisBack`)
-  never kills; the brain is the inner 90% of the skull colliders with 20 mm into it
-  lethal; the cervical cord the inner 70% of the neck colliders. A lethal zone kills
-  through its own part: the entry wound stays what it is and the death goes to the
-  zone's part — to the chest for a zone of the abdomen, which cannot kill by itself.
-  The flat head and neck damage multipliers are gone — the face, the jaw and the
-  ears are ordinary tissue; the front of the neck bleeds. A changed *Vital
-  multiplier: brain* carries over to the brain zone's severity; the jaw and neck
-  multipliers are retired.
-- **Organs placed by anatomy.** The heart is no longer the whole middle third of
-  the chest front to back but a block of about a litre behind the sternum, left of
-  the midline. New zones: the spleen, the aorta (chest, abdomen and pelvis) and the
-  femoral and iliac arteries. The aorta and the spleen bleed internally — the aorta
-  at the full cardiac output, the spleen at a share — and kill by blood loss, not on
-  the spot; a spleen torn at its hilum bleeds at the full rate. A channel across the
-  femoral or an iliac artery always opens a heavy bleed at the arterial rate,
-  replacing the old 40% roll; a part already bleeding heavily is re-rated to it, and
-  a light bleed never replaces it. The *Femoral artery chance* setting is retired.
-  Each zone's geometry is a line in the config.
-- **A bullet's way out opens no organ.** Organ zones are tested only on hits the game
-  applies. The collisions of a bullet leaving a hitbox, which the game discards, used
-  to open real internal bleeds — the same liver several times over on one bullet's
-  way out.
-- **The stretch fades away from the bullet.** A temporary cavity that reached an organ
-  used to bring its severity by how far the cavity reached into it alone; now also by
-  how far the organ lies from the wound channel — in full beside the channel, none at
-  the cavity's edge (1 − (d/r)²). An organ grazed by the edge of a pistol's cavity
-  barely adds to the wound.
-- **Lumbar paralysis.** A channel through the lumbar spine used to break both legs
-  with the game's own fracture, which a splint then fixed. It now paralyses them: a
-  health effect of the mod's own, with its icon in the health panel, lasting the
-  raid — down at once wherever the body stands, held still until it is down, no
-  getting up (not even for a bot's grenade), crawling at a limited speed, no sprint,
-  no jump. It adds no damage multiplier; what it costs is the legs. Fractures come
-  only from hits on the limbs. Settings: *Lumbar paralysis* per side (bots on, you
-  off by default), *Paralysis crawl speed*.
-- **No damage below one point.** A projectile hit's wound and its behind-armour blow
-  are each dropped to nothing when below 1 HP (*Minimum hit damage*): the hit still
-  registers, but a plate stop that used to shave a tenth of a point now costs none —
-  and brings none of what a blow brings either: no winded, no chest pain, no
-  contusion, no internal bleed. A wound dropped to nothing opens no bleeding. A wound
-  an organ zone made fatal is never cut.
-- **Damage lag.** Optional stopping-power latency, off by default for everyone: a
-  hit's health is taken a random moment after the hit, up to a cap that falls with
-  the projectile's energy (about 5 s for a 9x19, 0.2 s for .50 BMG); hits that reached
-  the brain, the cord, the heart or any organ zone land at once, and so do falls,
-  bleeding ticks and self-inflicted harm. A second hit on a part still owed the first
-  spills exactly what the game would have. When the target dies of something else
-  first, every hit still on its way to a part that still stands lands at that moment;
-  what was on its way to a part already destroyed is dropped.
+- **Wounds follow the flesh behind the armor.** The space between a plate and
+  the body does not count as tissue. A shot below the chest plate is resolved
+  against the flesh on its path, including the abdomen or pelvis. Overlapping
+  hitboxes of one body part produce one wound per crossing, including at the
+  exit. A bullet hitting the back panel from inside can damage that panel but
+  does not inflict blunt trauma by pushing it away from the body.
+- **Organ checks follow the wound channel.** A shot through the eye socket can
+  reach the brain; one through the front of the neck can reach the cord behind
+  it. The liver occupies the upper two thirds of `RightSideChestDown`. The spinal
+  cord occupies a central strip 15% of the back hitboxes' width, and the channel
+  must cross at least a third of its thickness to count (*Organ: spine strip
+  crossing share*). Clipping the corner does not sever the cord. The brain fills
+  the inner 90% of the skull hitboxes, with 20 mm of penetration into it lethal;
+  the cervical cord fills the inner 70% of the neck hitboxes. See
+  [Hitbox anatomy](docs/MODEL.md#hitbox-anatomy) for the geometry.
+- **The organ determines the fatal injury.** The entry wound keeps its normal
+  damage; a lethal organ hit is attributed to the organ's body part. Fatal
+  abdominal organ hits are applied through the chest, since the game's stomach
+  part cannot cause direct death. Flat head and neck damage multipliers are
+  removed: face, jaw and ear hits depend on what the bullet reaches, and the
+  front of the neck can bleed.
+- **More organs and vessels are modeled.** The heart occupies roughly a liter
+  behind the sternum, left of center. New zones cover the spleen, the aorta in
+  the chest, abdomen and pelvis, and the femoral and iliac arteries. Aorta and
+  spleen wounds cause internal blood loss rather than instant death. The aorta
+  bleeds at full cardiac output; the spleen at a share of it, or its full organ
+  rate when torn at the hilum. Crossing a femoral or iliac artery guarantees
+  a heavy arterial bleed and updates an existing heavy bleed to that rate.
+  A light bleed cannot replace it. Zone geometry is configurable.
+- **An exit cannot injure the same organ again.** Organ effects are applied only
+  for actual damage hits, preventing a bullet leaving overlapping hitboxes from
+  opening the same internal bleed several times.
+- **Temporary-cavity injury weakens with distance.** An organ beside the wound
+  channel receives the full stretch effect; one at the cavity's outer edge
+  receives none. The falloff is 1 − (d/r)², so a small cavity barely touching an
+  organ adds little injury.
+- **Lumbar wounds can paralyze the legs.** The target drops immediately and
+  cannot stand, sprint or jump for the rest of the raid. Players can crawl at
+  a limited speed; bots stay down and fight, even when throwing a grenade.
+  Paralysis has its own health effect and icon, cannot be treated in the field
+  and adds no damage multiplier. It replaces fractures from lumbar hits;
+  fractures come from limb hits. *Lumbar paralysis* defaults to on for bots and
+  off for the player; *Paralysis crawl speed* controls crawling.
+- **Hits below 1 HP do not chip away at health.** Wound and blunt damage are
+  checked separately against *Minimum hit damage*. A discarded wound causes
+  no bleeding; a discarded blunt injury causes no winded effect, chest pain,
+  contusion or internal bleeding. The hit still registers. Fatal organ wounds
+  are exempt from the cutoff.
+- **Optional delay before HP loss.** *Damage lag* is off by default for everyone.
+  With it enabled, wounds, bleeding and pain start immediately, but HP is lost
+  after a random delay. The maximum delay falls with impact energy: about 5 s
+  for 9x19 and 0.2 s for .50 BMG. Organ hits, falls, bleeding ticks and
+  self-inflicted damage are immediate. Further hits still transfer excess damage
+  normally. If another injury kills the target first, pending damage to parts
+  with HP remaining is applied at death; pending damage to destroyed parts is
+  discarded.
 
-#### Armour
+#### Armor
 
-- **The soft panel behind a pierced plate is the second layer.** A plate
-  carrier's panel (Slick, Tactec, AVS, CPC and the like) always was: the game
-  iterates it in the plate's own collision and the model decided it with the
-  post-plate state. The panels of 6B13, 6B43, Zhuk, Redut, IOTV and most other
-  vests are named on the flesh instead, and the game meets them one collision
-  later — after the model had already measured the wound and sent the round on
-  with a body-exit speed, so they either blocked a spent round or were never
-  asked. They are now decided behind the plate, before the wound, once; the round
-  the plate hands on leaves with the armour's exit speed, continues into the part
-  whose flesh it was measured on (the back plate hangs over the abdomen), and
-  rolls no second bone there. Before this, a 6B43 with its plate pierced
-  protected worse than a 6B43 without plates at the same spot.
-
-#### Damage overflow
-
-- **`Limb hits can kill` became `Damage overflow`** (section 3, applies to bots too;
-  vanilla by default). The old switch could only stop arms and legs from spilling
-  their excess over the body; a destroyed stomach kept passing every later hit on to
-  the head and the limbs. Now there are six modes — the game's spread, the same with
-  your own share per source (arms, legs and stomach sliders, starting at the game's
-  49, 70 and 105%), only into the attached part (with or without a leg's damage
-  carrying on through a destroyed stomach to the thorax), only stomach into thorax,
-  or none — and the change takes effect at once. If you had turned `Limb hits can kill` off,
-  your setting arrives as the custom spread with arms and legs at 0%, which is exactly
-  what the old switch did: the stomach still spills as in vanilla until you pick
-  another mode.
+- **Soft armor gets its chance after a plate is pierced.** Built-in panels on
+  6B13, 6B43, Zhuk, Redut, IOTV and similar vests are evaluated after the plate
+  and before the wound, using the projectile that emerged from the plate. This
+  gives them the same treatment as the panels on Slick, Tactec, AVS and CPC.
+  The bullet then continues into the correct body part without repeating the
+  bone check. Fitting a plate to a 6B43 no longer makes it protect worse at that
+  spot after penetration.
 
 #### Health screens
 
-- **New: a HEALTH tab on searched bodies.** Turn on `Corpse health tab` in F12
-  (section 5, takes effect at once) and a body's search screen gets a second tab next
-  to LOOT: the bot's health screen at the moment of death, with hit icons whose
-  tooltips list the shots in your game's language, one row each — a short view (health
-  lost, coloured by what cost it — red for an organ the channel went through, orange
-  for a wound channel or an organ only the stretch reached — whether the armour held,
-  the debuffs the shot left, the organ, the spill into other parts) and a detailed one
-  that adds what was dealt as wound and as behind-armour trauma, which armour pieces
-  were met and the round's energy on arrival. A shotgun shell's pellets are one row,
-  and a burst that did nothing more than renew pain folds into one. Health the body got
-  back — a medkit, a stimulant, surgery — is a green row of its own, and a part healed
-  back to full keeps its hits on screen. Shift over an icon shows the other view;
-  `Ledger details` in F12, or the DETAILS checkbox on the screen, picks the one that
-  opens, and the LEGEND checkbox (`Ledger legend`) names the debuff icons. His blood is
-  in the screen's blood-pressure gauge, as yours is on your Health tab, and hovering it
-  lists the parts that bled — rate, how long, how much out and in; hovering the overall
-  health shows the hit totals and the cause of death. Advanced key
-  `Corpse ledger: max hits per victim` (64) bounds the record in a long raid; a hit
-  that changed the body is always kept.
-- **Your own Health tab in raid gets the same ledger.** Hit icons with both views and
-  the blood tooltip, live; the hit icons are the ledger's own, so they stand for the
-  same hits the tooltips list, once each.
-- **Your health after the raid shows the raid.** The after-raid screens that show your
-  health carry what a searched body's screen does: the raid's hits with both tooltip
-  views, the blood tooltip and the totals. The mod's own statuses — paralysis,
-  internal bleeding, being winded — show there with their icons; they are not saved to
-  your profile, and the treatment screen does not offer to heal them.
-- **Your kills' health on the after-raid kill list.** With `Corpse health tab` on, the
-  kill list makes room for a panel beside it, in the list's own style, showing the
-  selected victim's health as it was at the moment of death: HP and destroyed parts, the
-  effects it died with, the hit icons and both tooltip views, the blood and the totals —
-  the corpse tab's screen, for bodies you never searched. The first victim opens with the
-  screen; a row is highlighted under the pointer and stays highlighted when chosen, the
-  way the game's own lists behave. The record is kept from the raid's end until the next
-  raid starts.
+- **Inspect a body's health at death.** Enable `Corpse health tab` in F12
+  section 5 to add HEALTH beside LOOT when searching a body. It is off by
+  default and takes effect immediately; enable it before the fight to record
+  the hits. Hit icons open localized tooltips with a row for each shot: HP lost,
+  armor outcome, organs hit, effects and damage transferred to other parts.
+  Direct organ hits are red; wound-channel damage and organs reached only by
+  stretch are orange.
+- **Choose how much detail to see.** The detailed view adds wound and blunt
+  damage, the armor pieces struck and impact energy. Hold Shift over an icon
+  to switch views temporarily. `Ledger details` or the DETAILS checkbox selects
+  the default view; `Ledger legend` or LEGEND explains the effect icons.
+- **The record includes healing.** Medkits, stimulants and surgery appear as
+  green rows, and fully healed parts keep their hit history. Pellets from one
+  shotgun shell share a row; repeated hits that only renew pain are grouped.
+  `Corpse ledger: max hits per victim` defaults to 64, but hits that changed the
+  victim's condition are always kept.
+- **Check blood loss and the cause of death.** Hover over the blood-pressure
+  gauge to see each part's bleeding rate, duration, external loss and internal
+  loss. Hover over total health for hit totals and what killed the victim.
+  Your own Health tab gets the same live record, with each hit represented once.
+- **Read it after the raid too.** Your health screens keep the raid's hits,
+  blood loss, totals and effect icons. Paralysis, internal bleeding and being
+  winded are shown there but are not saved to your profile or offered as
+  treatable conditions on the treatment screen.
+- **You do not have to reach the body.** With `Corpse health tab` enabled, select
+  a victim in the after-raid kill list to see their HP, destroyed parts, effects,
+  hit tooltips, blood loss and totals in a panel beside the list. The first
+  victim is selected automatically, and the selected row stays highlighted.
+  Records remain available until the next raid starts.
 
-#### Logging
+#### Settings and updating
 
-- **The mod writes no logs by default.** `Log events to file` (section 6) is off: the
-  event journal is something you switch on to reproduce a problem for a bug report.
-  A journal left at its old default is switched off once; one you had set yourself to
-  on cannot be told apart from the default and is switched off too. The startup,
-  data-loading and HUD lines in `BepInEx/LogOutput.log` now need `Verbose logging`,
-  and the server's startup summary is a Debug line. Failures are logged as before.
+- **`Damage overflow` replaces `Limb hits can kill`** in section 3 and applies
+  to bots too. It takes effect immediately and offers six modes: vanilla spread;
+  spread with custom arm, leg and stomach shares (defaulting to 49, 70 and 105%);
+  transfer only to the connected part; the same with leg damage continuing
+  through a destroyed stomach to the chest; stomach-to-chest transfer only; or
+  no transfer. If the old switch was off, it migrates to custom spread with
+  arms and legs at 0%. Stomach damage keeps its vanilla spread until you change
+  the mode.
+- **Blood volume is calculated from body mass.** *Blood volume max, ml* is
+  replaced by *Body mass, kg* (85.5) times *Blood per kg, ml* (70), giving just
+  under six liters. The same body mass is used for blunt trauma and oxygen debt.
+  Custom *Cardiac output cap* values carry over to *Cardiac output at rest*;
+  custom BABT body mass carries over to *Body mass*.
+- **The HUD defaults to liters**, with two decimal places, matching the Health
+  tab: `4.50/5.99 L`. The update switches *Units* to liters once; you can choose
+  milliliters again afterward.
+- **Organ settings have changed.** A custom *Vital multiplier: brain* carries
+  over to brain-zone severity. The jaw and neck multipliers and *Femoral artery
+  chance* are retired; artery hits now follow anatomy instead of the old 40% roll.
+- **Combat logging is off by default.** The update turns off `Log events to file`
+  (section 6) once, including if you had enabled it yourself. Turn it back on
+  before reproducing a problem for a bug report. `Verbose logging` enables
+  startup, data-loading and HUD messages in `BepInEx/LogOutput.log`; the server's
+  startup summary uses Debug logging. Errors and warnings are still recorded.
 
 ### 1.5.1
 

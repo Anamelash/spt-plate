@@ -15,9 +15,8 @@ construction, mass, velocity and angle at impact. Barrel length, range, armor,
 obstacles crossed before impact and the exact path through the body all affect
 the result.
 
-The mod covers ballistics, armor, trauma and how wounded bots act on their
-wounds. It does not alter combat AI as a whole, spawns, quests, progression,
-loot or graphics.
+The mod covers ballistics, armor, trauma and how bots respond to injury. Spawns,
+quests, progression, loot and graphics are outside its scope.
 
 **Current release:** P.L.A.T.E. 1.6.0
 
@@ -57,7 +56,7 @@ below.
 
 | Mod category | P.L.A.T.E.'s role |
 |---|---|
-| AI behavior and bot spawning | Adds one decision layer for wounded bots; the rest of the AI and spawning are outside its scope |
+| AI behavior and bot spawning | Adds treatment, retreat and other responses to injury; leaves spawning to the game or other mods |
 | Quests, traders, progression and economy | Outside its scope |
 | Loot, maps, graphics and general quality of life | Outside its scope |
 | Additional weapons, ammunition and armor | Reads their physical properties when usable data is present |
@@ -150,37 +149,36 @@ the client plugin. See the
 
 ### The Body Has an Inside
 
-Hits are resolved along a path through tissue, bone and vital zones. The model
-places the brain, the cervical and thoracic cord, the lumbar spine, the heart,
-the aorta, the liver, the spleen and the femoral and iliac arteries where the
-anatomy puts them, and tests a wound channel against all of them from the
-point where it enters flesh.
+P.L.A.T.E. follows the bullet through tissue and bone, checking which organs
+and vessels its wound channel reaches. The model includes the brain, cervical
+and thoracic spinal cord, lumbar spine, heart, aorta, liver, spleen, and the
+femoral and iliac arteries. Their positions are based on anatomy.
 
-This separates the point of entry from the structures actually damaged. A hit
-to the jaw is not treated as a hit to the brain, while a wound through the
-heart or spinal cord can be fatal even when the remaining body-part health is
-high. The aorta and the spleen kill by blood loss rather than on the spot, an
-opened femoral or iliac artery always bleeds heavily, and a channel through
-the lumbar spine paralyses the legs for the rest of the raid. The same wound
-path determines the resulting blood loss.
+A jaw hit can miss the brain. A shot through the heart or spinal cord can kill
+with plenty of HP left elsewhere. Damage to the aorta or spleen causes internal
+bleeding; a severed femoral or iliac artery always causes a heavy bleed. A wound
+through the lumbar spine can paralyze the legs for the rest of the raid. This
+is enabled for bots and disabled for the player by default.
 
-Optional *Damage lag* takes a hit's health a moment after the hit, as real
-stopping power does, except for hits to the brain, the cord, the heart or
-another organ. It is off by default, with separate switches for PMCs, Scavs
-and the player.
+The optional *Damage lag* setting delays HP loss after a hit. Wounds, bleeding
+and pain still start immediately, and hits that reach an organ are never delayed.
+It is off by default, with separate switches for PMCs, Scavs and the player.
 
 ### Blood Is a Separate Resource
 
-Every bullet wound causes bleeding. The rate depends on the wound path and the
-vessels it crossed. Bleeding reduces a separate body-wide blood reserve instead
-of repeatedly subtracting HP from the affected limb.
+Bullet wounds cause bleeding according to the wound path and the vessels cut.
+Bleeding drains a separate blood reserve instead of repeatedly subtracting HP
+from the affected limb. Wounds below the minimum damage threshold do not bleed.
 
-A wound bleeds by the pressure behind it, and the pressure is what the
-circulation can hold with the blood that is left. Reflexes keep it up through
-the first fifth of the volume; past a third it falls fast, and around 38% lost
-the circulation collapses. The HUD shows the volume and the pressure. A light
-bleed oozes out within minutes; a heavy one clots only once the pressure has
-fallen low, and a transfusion that raises the pressure can tear the clot off.
+Blood pressure affects how fast a wound bleeds. The body compensates for roughly
+the first fifth of blood lost, so a normal pressure reading can hide a serious
+loss. After about a third is gone, pressure falls rapidly; with the default
+settings, circulation can fail at around 38% lost. The HUD shows both volume
+and pressure.
+
+Light bleeding stops within a few minutes. Heavy and internal bleeds can clot
+at low pressure, but a transfusion that raises it can reopen them. Waiting for
+that to happen is a good way to die with unused meds in your pockets.
 
 As blood volume falls, stamina recovery deteriorates, followed by tremor and
 visual effects, then loss of the ability to sprint or jump. Severe blood loss
@@ -198,29 +196,37 @@ body.
 
 See [blood and trauma](docs/MODEL.md#blood-and-trauma) for the full system.
 
-### Wounded Bots Act on Their Wounds
+### Wounded Bots Try to Survive
 
-PMCs, Scavs, marksmen, raiders and rogues read what the blood system knows
-about them: how fast they are bleeding, how long they have, and whether their
-pockets hold anything that stops it. They treat with the item that fits the
-wound, hide or lie down to treat it, inject a hemostatic when time is short,
-head for an exit when nothing can save them, and make a stand when nowhere is
-in reach. They duck when winded, hold from cover on a broken leg, fire back at
-shooters they cannot see, treat a bleeding comrade with their own items, and
-grow afraid under fire. Bosses, their guards and cultists keep their own
-scripts. The module works with the game's AI and with SAIN; every scenario has
-its own switch in F12.
+Wound a bot and it may break off to treat itself. PMCs, Scavs, marksmen, raiders
+and rogues choose medicine for the injury, look for cover and use hemostatic
+stimulants when they are running out of time. If they cannot reach cover, they
+can treat themselves lying down. A bot with no medicine may try to extract;
+one that cannot make it fights from where it falls.
 
-A grenade held ready falls live when its holder dies, instead of vanishing.
+Bots also treat wounded squadmates with their own supplies, hold cover on a
+broken leg and duck when a torso hit knocks the wind out of them. They can
+return fire toward an unseen shooter. Hits, near misses and dead squadmates
+make them more cautious, and enough fear can make them retreat or panic.
 
-### Health Screens for Bodies and Kills
+Bosses, their guards and cultists keep their own behavior. The module works
+with vanilla AI and SAIN, is on by default, and has separate F12 switches for
+each scenario.
 
-With `Corpse health tab` on, a searched body gets a HEALTH tab beside LOOT: its
-health screen at the moment of death, with each hit listed in the tooltips —
-the health it cost, whether the armour held, the organ it reached, the debuffs
-it left — and the blood it lost per body part. The after-raid kill list shows
-the same screen for every kill, and your own Health tab and after-raid screens
-carry the same record of your hits.
+Kill someone holding a grenade ready to throw and it drops with the fuse
+running. That includes you. `Armed grenade drops on death` is on by default.
+
+### See What Killed Them
+
+Enable `Corpse health tab` in F12 to add a HEALTH tab beside LOOT when searching
+a body. It shows the victim's health at death. Hit tooltips explain the HP lost,
+whether the armor held, which organs were hit and which effects the hit caused.
+Blood loss is listed by body part.
+
+With the setting enabled, the same information is available for your kills in
+the after-raid list, even if you never searched the bodies. Your own Health tab
+and after-raid health screens also show your injuries. `Corpse health tab` is
+off by default; enable it before the fight to record the hits.
 
 ### Fractures, Ammunition, Shotguns and Grenades
 
@@ -238,12 +244,13 @@ carry the same record of your hits.
 
 The F12 menu has separate settings for the player, PMC bots and Scavs. Damage,
 bleeding, direct-hit death and critical-organ lethality can be adjusted for
-each group without changing the others. `Damage overflow` decides where the
-damage a destroyed limb or stomach cannot take goes: the game's spread, your
-own shares, only into the attached part, or nowhere.
+each group without changing the others. `Damage overflow` controls how excess
+damage from a destroyed limb or stomach reaches other body parts. Keep the
+vanilla spread, adjust the shares, route it through connected parts or disable
+it.
 
-Ballistics, blood, bot behaviour, obstacle physics and the debug overlay can be enabled
-independently. Disabling one of the gameplay systems restores vanilla behavior
+Ballistics, blood, bot behavior, obstacle physics and the debug overlay can be
+enabled independently. Disabling a gameplay module restores vanilla behavior
 for that system. The blood HUD can display current volume, ATLS shock class and
 loss rate. Its position, scale, color and optional time estimate are
 configurable.
@@ -264,9 +271,8 @@ configurable.
   protect. Even a one-brick wall may be penetrated by full-power rifle rounds.
 - Bleeding must be treated even when the HP display still looks healthy, and
   blood lost in one raid can affect the next.
-- A wounded bot is busy saving its life: treating behind cover, lying down to
-  stop a bleed, or running for an exit. A bot that has nothing left to stop the
-  bleeding fights from the ground.
+- A wounded bot may retreat to heal, help a squadmate or try to extract. Even a
+  bot bleeding out on the ground can still shoot back.
 
 ## Research, Calibration and Limits
 
@@ -362,9 +368,9 @@ Use GitHub Issues for feedback and reports:
 
 For an unexpected hit result, attach the relevant lines from the event log.
 They record the shooter, weapon, projectile, impact energy, wound channel,
-armor calculation and projectile state after the hit. P.L.A.T.E. writes no
-logs by default: turn on `Log events to file` in F12 (section 6. Debug) and
-reproduce the problem.
+armor calculation and projectile state after the hit. Combat logging is off
+by default. Before reproducing the problem, enable `Log events to file` in
+F12 (section 6. Debug). Errors and warnings still go to the normal logs.
 
 Other diagnostics:
 
