@@ -160,9 +160,13 @@ bleeding; a severed femoral or iliac artery always causes a heavy bleed. A wound
 through the lumbar spine can paralyze the legs for the rest of the raid. This
 is enabled for bots and disabled for the player by default.
 
-The optional *Damage lag* setting delays HP loss after a hit. Wounds, bleeding
-and pain still start immediately, and hits that reach an organ are never delayed.
-It is off by default, with separate switches for PMCs, Scavs and the player.
+*Damage lag* keeps a shot body from dropping like a switch. Outside the brain,
+the cord and the heart, a person keeps acting for seconds after a fatal wound,
+until the body runs out of blood pressure. The hit lands at once — wound,
+bleeding, pain — and its HP loss follows after a short random delay, so a target
+hit in the chest can still shoot back or reach cover. Hits that reach an organ
+are never delayed. It is on by default, with separate switches for PMCs, Scavs
+and the player.
 
 ### Blood Is a Separate Resource
 
@@ -218,15 +222,15 @@ running. That includes you. `Armed grenade drops on death` is on by default.
 
 ### See What Killed Them
 
-Enable `Corpse health tab` in F12 to add a HEALTH tab beside LOOT when searching
-a body. It shows the victim's health at death. Hit tooltips explain the HP lost,
+Searching a body adds a HEALTH tab beside LOOT (`Corpse health tab` in F12, on
+by default). It shows the victim's health at death. Hit tooltips explain the HP lost,
 whether the armor held, which organs were hit and which effects the hit caused.
 Blood loss is listed by body part.
 
 With the setting enabled, the same information is available for your kills in
 the after-raid list, even if you never searched the bodies. Your own Health tab
-and after-raid health screens also show your injuries. `Corpse health tab` is
-off by default; enable it before the fight to record the hits.
+and after-raid health screens also show your injuries. Hits made while the
+setting is off are not recorded.
 
 ### Fractures, Ammunition, Shotguns and Grenades
 

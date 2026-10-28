@@ -602,11 +602,18 @@ loss while your body-part HP still looks healthy. Bots use the same system.
   Pellets from one buckshot shell count as one impact. Thresholds are configurable,
   with separate switches for the player and bots. Bots can duck, take cover or
   become dazed in response; see [bot behavior](#bots-they-value-their-life).
-- **HP loss can be delayed if you enable it.** *Damage lag* is off by default,
-  separately for PMCs, Scavs and the player. With it on, wounds, bleeding, pain
-  and flinching happen immediately, but HP loss follows after a random delay:
-  up to about 5 seconds for a pistol round, falling to a fraction of a second
-  for a heavy rifle. Hits reaching an organ always apply HP loss immediately.
+- **A shot body does not drop like a switch.** Outside the brain, the cord and
+  the heart, a person stops when the body runs out of blood pressure to the
+  brain, and that takes time: someone shot through the heart still has seconds of
+  purposeful action left, through a lung or the gut longer. Vanilla takes a hit's
+  HP the instant it lands, so every torso hit stops the target on the spot.
+  *Damage lag* (on by default, separately for PMCs, Scavs and the player) keeps
+  the hit itself immediate — wounds, bleeding, pain and flinching — and takes the
+  HP after a random delay: up to about 5 seconds for a pistol round, falling to a
+  fraction of a second for a heavy rifle. A target hit in the chest can still
+  shoot back or reach cover for that moment, so keep firing until it goes down.
+  Hits reaching the brain, the cord, the heart or another organ apply HP loss
+  immediately.
 
 `Damage overflow` in F12 section 3 controls excess damage from destroyed arms,
 legs and the stomach. It applies to bots too and defaults to vanilla behavior.
@@ -740,10 +747,10 @@ what their game data says they treat, so items from other mods can be used too.
   colour: through, stopped, or bounced. Markers on a body hang off the bone, so
   they follow the target and stay put where he falls, which is the whole point of
   walking up afterwards to see where you hit him.
-- **Find out what killed a body you search.** Enable `Corpse health tab` in F12
-  to add HEALTH beside LOOT. It is off by default. The tab shows the victim's
-  silhouette, HP, effects and hit history at death. Hits before you enabled the
-  setting are not recorded. Bodies placed on the map from the start have no
+- **Find out what killed a body you search.** A searched body gets a HEALTH tab
+  beside LOOT (`Corpse health tab` in F12, on by default). The tab shows the
+  victim's silhouette, HP, effects and hit history at death. If you turn the
+  setting off, hits made while it is off are not recorded. Bodies placed on the map from the start have no
   history and get no tab. Dropping medicine onto a corpse does not consume it.
 
   Hover over a hit icon to see a row for each shot in your game's language.
@@ -819,6 +826,21 @@ sabot) and the published powder charge, which `ammo-reference.jsonc` carries for
 cartridges as `ChargeG`. PLATE itself does not use either.
 
 ## Release history
+
+### Unreleased
+
+- **Damage lag is on by default** for PMCs, Scavs and the player. It exists so a
+  shot body does not drop like a switch: outside the brain, the cord and the heart
+  a person keeps acting until the body runs out of blood pressure, seconds after
+  the hit. The hit lands at once — wound, bleeding, pain, flinch — and its HP
+  follows after a random delay of up to about 5 s for a pistol round and 0.2 s for
+  .50 BMG; organ hits land at once. Expect a target hit in the chest to shoot back
+  or reach cover for that moment. Switches left at the old default are turned on
+  once; turn them off in F12 (`Damage lag: PMC`, `Damage lag: Scav`,
+  `Damage lag: Player`) for the instant drop.
+- **The HEALTH tab on searched bodies is on by default** (`Corpse health tab`), and
+  with it the hit record on your own Health tab, the after-raid health screens and
+  the kill list's victim panel. A switch left at the old default is turned on once.
 
 ### 1.6.0
 

@@ -465,7 +465,7 @@ namespace PLATE.Client
         /// config that already reached 22 must not run 2 to 11 again, so the first
         /// migration after them is 23.
         /// </summary>
-        private const int CurrentConfigVersion = 28;
+        private const int CurrentConfigVersion = 29;
 
         /// <summary>Blood volume of a full body, ml: the body mass times the blood per kilogram.</summary>
         public static float BloodVolumeMl => BodyMassKg.Value * BloodPerKgMl.Value;
@@ -1020,15 +1020,15 @@ namespace PLATE.Client
                 "Movement speed limit of a paralysed body, as a share of full speed. It is " +
                 "prone movement either way; this is how fast the arms can drag it.",
                 new AcceptableValueRange<float>(0.05f, 1f), true);
-            // the ": Player" half lives in section 7, off like these
-            DamageLagPmc = Bind(sBlood, "Damage lag: PMC", false,
+            // the ": Player" half lives in section 7, on like these
+            DamageLagPmc = Bind(sBlood, "Damage lag: PMC", true,
                 "Stopping-power latency: a hit lands at once — the wound, the bleeding, the " +
                 "pain, the flinch — but the health it costs is taken a moment later, a " +
                 "random share of a few seconds that shrinks with the energy the projectile " +
                 "brought. Outside the brain, the cord and the heart nobody drops on the " +
                 "spot. A hit that reached the brain, the cord or the heart, or went through " +
                 "any organ, lands at once. Live.");
-            DamageLagScav = Bind(sBlood, "Damage lag: Scav", false,
+            DamageLagScav = Bind(sBlood, "Damage lag: Scav", true,
                 "Same for all Savage-side NPCs.");
             DamageLagLowEnergyJ = Bind(sBlood, "Damage lag: low energy anchor, J", 500f,
                 "Projectile energy at which the delay can be longest (a service pistol, " +
@@ -1463,7 +1463,7 @@ namespace PLATE.Client
             // like them (it changes nothing in the game), but it is the one a player who
             // never opens a debug panel would want, and it lives here rather than in a
             // section of its own because what it shows is the overlay's numbers.
-            CorpseHealthTab = Bind(sOverlay, "Corpse health tab", false,
+            CorpseHealthTab = Bind(sOverlay, "Corpse health tab", true,
                 "Hit and blood ledger. Searching a body adds a HEALTH tab next to LOOT: " +
                 "the dead bot's silhouette, HP, effects and hit icons, every hit's numbers " +
                 "in the icon tooltip (HP lost, raw damage, wound/BABT split, armor " +
@@ -1598,9 +1598,9 @@ namespace PLATE.Client
                 "Leg fracture without a splint: collapse to prone when trying to walk, " +
                 "and a jump ban (also with a destroyed stomach/leg). A splint lifts the " +
                 "restrictions.");
-            DamageLagPlayer = Bind(sSurv, "Damage lag: Player", false,
+            DamageLagPlayer = Bind(sSurv, "Damage lag: Player", true,
                 "Stopping-power latency on you: the health a hit costs you is taken a moment " +
-                "after the hit, not with it (section 3 has the rest). Off by default, like " +
+                "after the hit, not with it (section 3 has the rest). On by default, like " +
                 "the bots'.");
             LumbarParalysisPlayer = Bind(sSurv, "Lumbar paralysis: Player", false,
                 "A wound channel through your lumbar spine paralyses your legs for the rest " +
@@ -2278,6 +2278,16 @@ namespace PLATE.Client
             if (ConfigVersion.Value < 28)
             {
                 Migrate(OverlayLogHits, true, false);
+            }
+
+            // v29: the damage lag and the corpse health tab are on by default. A switch left at
+            // its old default goes on.
+            if (ConfigVersion.Value < 29)
+            {
+                Migrate(DamageLagPmc, false, true);
+                Migrate(DamageLagScav, false, true);
+                Migrate(DamageLagPlayer, false, true);
+                Migrate(CorpseHealthTab, false, true);
             }
 
             ConfigVersion.Value = CurrentConfigVersion;

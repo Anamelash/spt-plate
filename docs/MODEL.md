@@ -2858,7 +2858,7 @@ shot through a lung or the gut has longer. Only a wound of the brain or the uppe
 cord stops a body at once. The game takes a hit's health the instant it lands, so
 every non-CNS hit stops on the spot, and a burst into the chest reads as a switch.
 
-The damage lag (`Damage lag`, per side, off by default) separates the hit from the
+The damage lag (`Damage lag`, per side, on by default) separates the hit from the
 moment the body gives the health up. The hit happens in full when it lands — the
 wound, the bleeding roll, the pain, the events the AI reacts to, the ledger's row —
 and only the health changes it makes (the struck part's, and the spill the overflow
