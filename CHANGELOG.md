@@ -827,21 +827,6 @@ cartridges as `ChargeG`. PLATE itself does not use either.
 
 ## Release history
 
-### Unreleased
-
-- **Damage lag is on by default** for PMCs, Scavs and the player. It exists so a
-  shot body does not drop like a switch: outside the brain, the cord and the heart
-  a person keeps acting until the body runs out of blood pressure, seconds after
-  the hit. The hit lands at once — wound, bleeding, pain, flinch — and its HP
-  follows after a random delay of up to about 5 s for a pistol round and 0.2 s for
-  .50 BMG; organ hits land at once. Expect a target hit in the chest to shoot back
-  or reach cover for that moment. Switches left at the old default are turned on
-  once; turn them off in F12 (`Damage lag: PMC`, `Damage lag: Scav`,
-  `Damage lag: Player`) for the instant drop.
-- **The HEALTH tab on searched bodies is on by default** (`Corpse health tab`), and
-  with it the hit record on your own Health tab, the after-raid health screens and
-  the kill list's victim panel. A switch left at the old default is turned on once.
-
 ### 1.6.0
 
 Wounded bots now try to save themselves, and you can inspect what killed them
@@ -948,9 +933,13 @@ reaches play a bigger part in whether either of you makes it out.
   no bleeding; a discarded blunt injury causes no winded effect, chest pain,
   contusion or internal bleeding. The hit still registers. Fatal organ wounds
   are exempt from the cutoff.
-- **Optional delay before HP loss.** *Damage lag* is off by default for everyone.
-  With it enabled, wounds, bleeding and pain start immediately, but HP is lost
-  after a random delay. The maximum delay falls with impact energy: about 5 s
+- **A shot body no longer drops like a switch.** Outside the brain, the cord and
+  the heart, a person keeps acting until the body runs out of blood pressure,
+  seconds after the hit; vanilla takes a hit's HP the instant it lands, so every
+  torso hit stopped the target on the spot. *Damage lag* (on by default, with
+  switches for PMCs, Scavs and the player) starts wounds, bleeding and pain
+  immediately and takes the HP after a random delay, so a target hit in the chest
+  can still shoot back or reach cover for that moment. The maximum delay falls with impact energy: about 5 s
   for 9x19 and 0.2 s for .50 BMG. Organ hits, falls, bleeding ticks and
   self-inflicted damage are immediate. Further hits still transfer excess damage
   normally. If another injury kills the target first, pending damage to parts
@@ -969,10 +958,9 @@ reaches play a bigger part in whether either of you makes it out.
 
 #### Health screens
 
-- **Inspect a body's health at death.** Enable `Corpse health tab` in F12
-  section 5 to add HEALTH beside LOOT when searching a body. It is off by
-  default and takes effect immediately; enable it before the fight to record
-  the hits. Hit icons open localized tooltips with a row for each shot: HP lost,
+- **Inspect a body's health at death.** Searching a body adds HEALTH beside
+  LOOT (`Corpse health tab` in F12 section 5, on by default; hits made while it
+  is off are not recorded). Hit icons open localized tooltips with a row for each shot: HP lost,
   armor outcome, organs hit, effects and damage transferred to other parts.
   Direct organ hits are red; wound-channel damage and organs reached only by
   stretch are orange.
