@@ -50,6 +50,28 @@ namespace PLATE.Client.Patches
                 prefix: nameof(ChangeHealthPrefix), finalizer: null);
             PatchSafe(harmony, PatchTargets.Health_Kill,
                 prefix: nameof(KillPrefix), finalizer: null);
+            PatchSafe(harmony, PatchTargets.Player_ApplyCorpseImpulse,
+                prefix: nameof(CorpseImpulsePrefix), finalizer: null);
+        }
+
+        /// <summary>
+        /// The game pushes a fresh corpse with the hit that killed it: LastDamageInfo's
+        /// collider, direction and world point. A death the damage lag delivers comes
+        /// seconds after that hit — the point is where the body stood then, the direction
+        /// where the shooter was — and the push throws a body that was standing still
+        /// sideways for no visible reason. The round's momentum went into the body when
+        /// it struck; what falls later is a body that has run out, and it falls from its
+        /// own motion. docs/MODEL.md, "Stopping power latency".
+        /// </summary>
+        private static bool CorpseImpulsePrefix()
+        {
+            if (!DamageLagSystem.LateDeath)
+            {
+                return true;
+            }
+
+            PatchStats.Hit(nameof(CorpseImpulsePrefix));
+            return false;
         }
 
         /// <summary>

@@ -68,6 +68,13 @@ namespace PLATE.Client.Blood
         /// <summary>A parked change is being handed back: ChangeHealth must take it.</summary>
         public static bool Delivering { get; private set; }
 
+        /// <summary>
+        /// A parked change is falling due (<see cref="Tick"/>, not a flush at death): a death
+        /// it causes comes seconds after any hit, and the corpse is not pushed by one
+        /// (<see cref="SurvivabilityPatches"/>, the corpse impulse).
+        /// </summary>
+        public static bool LateDeath { get; private set; }
+
         public static int Pending => Queue.Count;
 
         // --- What the hit was: its projectile's energy and draw, and the zones' verdict ---
@@ -376,6 +383,7 @@ namespace PLATE.Client.Blood
             var window = e.HitSeq > 0 ? VictimLedgerPatches.OpenDelivery(ahc, e.VictimId) : null;
 
             Delivering = true;
+            LateDeath = true;
             try
             {
                 ahc.ChangeHealth(e.Part, e.Value, e.Info);
@@ -418,6 +426,7 @@ namespace PLATE.Client.Blood
             finally
             {
                 Delivering = false;
+                LateDeath = false;
             }
 
             VictimLedgerPatches.CloseDelivery(ahc, window, e.HitSeq, e.RowSeq);
@@ -590,6 +599,7 @@ namespace PLATE.Client.Blood
             Arrivals.Clear();
             NoLagFrames.Clear();
             Delivering = false;
+            LateDeath = false;
         }
     }
 }

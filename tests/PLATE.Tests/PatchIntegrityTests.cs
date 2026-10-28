@@ -714,6 +714,15 @@ namespace PLATE.Tests
             Assert.NotNull(PatchTargets.Health_TryToKillAfterDestroyPart);
             Assert.NotNull(PatchTargets.Movement_CanStandAt);
 
+            // a death on delivery skips the corpse's push: the parameterless instance call
+            // OnDead makes, which reads the killing hit off LastDamageInfo
+            var impulse = PatchTargets.Player_ApplyCorpseImpulse as MethodInfo;
+            Assert.NotNull(impulse);
+            Assert.Equal(typeof(EFT.Player), impulse.DeclaringType);
+            Assert.False(impulse.IsStatic);
+            Assert.Empty(impulse.GetParameters());
+            Assert.NotNull(AccessTools.Field(typeof(EFT.Player), "LastDamageInfo"));
+
             The_ledger_hooks_still_find_their_arguments_by_name(
                 nameof(PatchTargets.Health_ApplyDamage), "damageInfo");
         }

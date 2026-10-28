@@ -462,6 +462,10 @@ namespace PLATE.Client
             Method(ActiveHealthController, "TryToKillAfterDestroyPart");
         public static MethodBase Health_DoFracture => Method(ActiveHealthController, "DoFracture");
 
+        /// <summary>The push a fresh corpse gets from the hit that killed it, read off
+        /// LastDamageInfo; called from OnDead. Virtual, overridden nowhere.</summary>
+        public static MethodBase Player_ApplyCorpseImpulse => Method(Player, "ApplyCorpseImpulse");
+
         // --- Self-test ---
 
         private static readonly Dictionary<string, Func<object>> All = new Dictionary<string, Func<object>>
@@ -538,6 +542,7 @@ namespace PLATE.Client
             { nameof(Health_DestroyBodyPart), () => Health_DestroyBodyPart },
             { nameof(Health_TryToKillAfterDestroyPart), () => Health_TryToKillAfterDestroyPart },
             { nameof(Health_DoFracture), () => Health_DoFracture },
+            { nameof(Player_ApplyCorpseImpulse), () => Player_ApplyCorpseImpulse },
             { nameof(GrenadeExplosionHelper), () => GrenadeExplosionHelper },
             { nameof(Grenade_Explosion), () => Grenade_Explosion },
             { nameof(BotsGroup), () => BotsGroup },

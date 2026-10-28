@@ -2907,6 +2907,16 @@ dropped, and the ledger gives it up as it gives up any change that never landed.
 destroyed part has nothing left to lose, and on a dead body a row of nothing changes
 nothing.
 
+**A late death falls, it is not thrown.** The game pushes a fresh corpse with the
+hit that killed it — that hit's collider, direction and point in the world. A death
+the lag delivers comes seconds after any hit: the point is where the body stood
+then and the direction where the shooter was, so the push would throw a body that
+stood still sideways for nothing it can be seen to take. The round's momentum went
+into the body when it struck (and is small beside the body's: a few N·s on some
+80 kg); what falls later is a body that has run out, so a death on delivery gets no
+push and the corpse starts from the body's own motion. A death at the moment of a
+hit — including one whose flush hands back parked health — keeps the game's push.
+
 The ledger keeps two times for every record, as the Ledger pattern does:
 `created_at`, when the hit happened and its result was worked out, and
 `effective_at`, when that result was applied to the body's health — its posting.
@@ -3561,6 +3571,9 @@ third, separate knob.
   harder hit can land before an earlier one and leave nothing for it to take. The
   draw is kept as it is — the order of being felt is not the order of being hit —
   and the ledger posts each hit at the moment its health landed.
+- **The push of a corpse.** A death at the moment of a hit keeps the game's own
+  corpse impulse, a fixed force scaled by the round's penetration, not the round's
+  momentum; only a death the damage lag delivers is left without one.
 - **A paralysed bot crawling.** A paralysed player drags himself along on the arms;
   a paralysed bot lies where he fell and fights from there. The game's AI has no
   movement while prone — its prone command begins by stopping the mover — so there
